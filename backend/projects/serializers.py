@@ -3,6 +3,7 @@ from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
 
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -10,6 +11,7 @@ from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
 from accounts.models import Role, RoleAssignment, User, expand_roles
 from accounts.permissions import get_project_capabilities
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
+from jobs.models import ReworkScope
 from teams.models import Team
 
 from .models import (
@@ -209,14 +211,24 @@ class ProjectWriteSerializer(serializers.ModelSerializer):
                 User.objects.filter(pk__in=unique_ids, is_active=True).values_list("id", flat=True)
             )
         elif self.instance is not None:
+            protected_pm_ids = set(
+                RoleAssignment.objects.filter(
+                    project=self.instance,
+                    role=Role.PROJECT_MANAGER,
+                )
+                .filter(Q(user__is_staff=True) | Q(user__is_superuser=True))
+                .values_list("user_id", flat=True)
+            )
+            if not protected_pm_ids.issubset(unique_ids):
+                raise serializers.ValidationError("Không thể gỡ Project Manager là tài khoản quản trị hệ thống.")
             allowed = set(
                 RoleAssignment.objects.filter(
                     project=self.instance,
                     user_id__in=unique_ids,
                     user__is_active=True,
-                    user__is_staff=False,
-                    user__is_superuser=False,
-                ).values_list("user_id", flat=True)
+                )
+                .filter(Q(user__is_staff=False, user__is_superuser=False) | Q(role=Role.PROJECT_MANAGER))
+                .values_list("user_id", flat=True)
             )
         else:
             actor_pk = getattr(actor, "pk", None)
@@ -738,6 +750,11 @@ class DeliveryReopenSerializer(serializers.Serializer):
         child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
         required=False,
         allow_empty=False,
+    )
+    rework_scope = serializers.ChoiceField(
+        choices=ReworkScope.choices,
+        required=False,
+        default=ReworkScope.PARTIAL,
     )
 
     def validate_reason(self, value: str) -> str:

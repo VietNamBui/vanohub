@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from django.db import IntegrityError, transaction
@@ -20,7 +21,7 @@ from quality.issues import (
 )
 from quality.qc2 import ensure_qc2_sample, get_stage_history
 
-from ..schemas import CvatJobPayload
+from ..schemas import CvatJobMetaPayload, CvatJobPayload
 from .common import (
     GATED_CVAT_STATES,
     _is_workflow_frozen,
@@ -29,18 +30,22 @@ from .common import (
 )
 from .objects import _apply_object_count
 
+logger = logging.getLogger(__name__)
+
 
 def _collect_cvat_metadata_updates(
     job: Job,
     cvat_job: CvatJobPayload,
     *,
     object_count: int | None,
+    job_meta: CvatJobMetaPayload | None = None,
 ) -> list[str]:
     """Mutate scalar CVAT metadata fields on job in-memory and return the modified field list."""
     stage, state = cvat_job.stage, cvat_job.state
     assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
     frame_count = cvat_job.resolved_frame_count
     start_frame = cvat_job.start_frame or 0
+    stop_frame = job_meta.resolve_stop_frame(cvat_job.stop_frame) if job_meta is not None else cvat_job.stop_frame
 
     update_fields: list[str] = []
     if job.cvat_stage != stage:
@@ -58,6 +63,24 @@ def _collect_cvat_metadata_updates(
     if job.cvat_start_frame != start_frame:
         job.cvat_start_frame = start_frame
         update_fields.append("cvat_start_frame")
+    if stop_frame is not None and job.cvat_stop_frame != stop_frame:
+        job.cvat_stop_frame = stop_frame
+        update_fields.append("cvat_stop_frame")
+    if job_meta is not None:
+        frame_step = max(1, int(job_meta.frame_step or 1))
+        deleted_frames = sorted(set(job_meta.deleted_frames))
+        included_frames = (
+            sorted(set(job_meta.included_frames)) if job_meta.included_frames is not None else None
+        )
+        if job.cvat_frame_step != frame_step:
+            job.cvat_frame_step = frame_step
+            update_fields.append("cvat_frame_step")
+        if job.cvat_deleted_frames != deleted_frames:
+            job.cvat_deleted_frames = deleted_frames
+            update_fields.append("cvat_deleted_frames")
+        if job.cvat_included_frames != included_frames:
+            job.cvat_included_frames = included_frames
+            update_fields.append("cvat_included_frames")
     if job.source_missing:
         job.source_missing = False
         update_fields.append("source_missing")
@@ -106,6 +129,14 @@ def _resolve_qc1_log_actor(
     if reviewer is not None and job.qc1_reviewer_id is None:
         job.qc1_reviewer = reviewer
         update_fields.append("qc1_reviewer")
+    if new_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2) and reviewer is None:
+        logger.warning(
+            "CVAT sync approved job %s (cvat_job_id=%s) to %s without a linked QC1 reviewer (remote assignee_id=%s).",
+            job.pk,
+            job.cvat_job_id,
+            new_status,
+            assignee_id,
+        )
     return reviewer, False
 
 
@@ -179,6 +210,7 @@ def _apply_cvat_state(
     actor: Any,
     *,
     object_count: int | None = None,
+    job_meta: CvatJobMetaPayload | None = None,
     linked: dict[int, User] | None = None,
     issue_snapshot: CvatIssueSnapshot | None = None,
     issue_fetch_error: str | None = None,
@@ -199,7 +231,9 @@ def _apply_cvat_state(
     assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
     prev_stage, prev_state = job.cvat_stage, job.cvat_state
 
-    update_fields = _collect_cvat_metadata_updates(job, cvat_job, object_count=object_count)
+    update_fields = _collect_cvat_metadata_updates(
+        job, cvat_job, object_count=object_count, job_meta=job_meta
+    )
     new_status = _next_cvat_status(job, stage, state, prev_stage, prev_state)
     hold_post_qc1 = False
     if job.project.issue_gate_enabled and new_status is not None:
@@ -275,6 +309,8 @@ def _new_job(
     cvat_job: CvatJobPayload,
     linked: dict[int, User],
     annotator_ids: set[int],
+    *,
+    job_meta: CvatJobMetaPayload | None = None,
 ) -> Job:
     assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
     candidate = linked.get(assignee_id) if assignee_id is not None else None
@@ -298,6 +334,14 @@ def _new_job(
         initial_first_qc1 = FirstQc1Result.REJECT
     else:
         initial_first_qc1 = ""
+    stop_frame = job_meta.resolve_stop_frame(cvat_job.stop_frame) if job_meta is not None else cvat_job.stop_frame
+    frame_step = max(1, int(job_meta.frame_step or 1)) if job_meta is not None else 1
+    deleted_frames = sorted(set(job_meta.deleted_frames)) if job_meta is not None else []
+    included_frames = (
+        sorted(set(job_meta.included_frames))
+        if (job_meta is not None and job_meta.included_frames is not None)
+        else None
+    )
     return Job(
         project=project,
         dataset=dataset,
@@ -306,6 +350,10 @@ def _new_job(
         cvat_job_id=cvat_job.id,
         cvat_task_id=batch.cvat_task_id,
         cvat_start_frame=cvat_job.start_frame or 0,
+        cvat_stop_frame=stop_frame,
+        cvat_frame_step=frame_step,
+        cvat_deleted_frames=deleted_frames,
+        cvat_included_frames=included_frames,
         annotator=annotator,
         deadline=batch.deadline,
         cvat_stage=initial_stage,
@@ -406,6 +454,7 @@ def _sync_single_remote_job(
     create_note: str,
     custom_job_name: str | None = None,
     object_count: int | None = None,
+    job_meta: CvatJobMetaPayload | None = None,
     issue_snapshot: CvatIssueSnapshot | None = None,
     issue_fetch_error: str | None = None,
     skip_create_if_frozen: bool = False,
@@ -419,7 +468,7 @@ def _sync_single_remote_job(
     if existing_job is None:
         if skip_create_if_frozen:
             return False, False, False
-        job = _new_job(project, dataset, batch, cvat_job, linked, annotator_ids)
+        job = _new_job(project, dataset, batch, cvat_job, linked, annotator_ids, job_meta=job_meta)
         if custom_job_name is not None:
             job.name = custom_job_name
         created_here = False
@@ -469,6 +518,7 @@ def _sync_single_remote_job(
         cvat_job,
         state_actor,
         object_count=object_count,
+        job_meta=job_meta,
         linked=linked,
         issue_snapshot=issue_snapshot,
         issue_fetch_error=issue_fetch_error,

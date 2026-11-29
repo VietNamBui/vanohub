@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 _ACTIVE_QC1_STATUSES: list[str] = [JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING]
 _OUTBOX_ADVISORY_NS = 0x56484F42
 _OUTBOX_ADVISORY_KEY = 1
+_JOB_PUSH_LOCK_NS = 0x56484A50
 _STALE_PROCESSING_MINUTES = 5
 _DEFAULT_MAX_ATTEMPTS = 10
 
@@ -45,6 +46,8 @@ def _try_advisory_lock(namespace: int, key: int) -> bool:
 
 def _release_advisory_lock(namespace: int, key: int) -> None:
     if connection.needs_rollback:
+        with suppress(DatabaseError):
+            connection.close()
         return
     with suppress(DatabaseError), connection.cursor() as cursor:
         cursor.execute("SELECT pg_advisory_unlock(%s, %s)", [namespace, key & 0x7FFFFFFF])
@@ -105,10 +108,15 @@ class _OrgMembers:
     def __init__(self, client: Any) -> None:
         self.client = client
         self.members: dict[int, dict[int | None, bool]] = {}  # org_id → {cvat_user_id: is_active}
+        self._invited_this_run: dict[tuple[int, int], str] = {}
         self._invite_events: list[tuple[Any, int, str]] = []
 
     def ensure(self, project: Any, cvat_user_id: int) -> str | None:
-        """Trả về None nếu ổn, hoặc câu cảnh báo nếu không tự thêm được."""
+        """Trả về None nếu user đã là thành viên active của CVAT organization, ngược lại trả về cảnh báo.
+
+        Không đặt lạc quan `members[cvat_user_id] = True` sau khi mời: CVAT yêu cầu user chấp nhận lời mời
+        (`is_active=True`) trước khi họ thấy job, nên caller phải hoãn `set_job_assignee` vào outbox.
+        """
         if not project.cvat_org_id or not project.cvat_org_slug:
             return None
         members = self.members.get(project.cvat_org_id)
@@ -120,6 +128,9 @@ class _OrgMembers:
             self.members[project.cvat_org_id] = members
         if members.get(cvat_user_id):
             return None
+        key = (project.cvat_org_id, cvat_user_id)
+        if key in self._invited_this_run:
+            return self._invited_this_run[key]
         user = self.client.get_user(cvat_user_id)
         name = user.get("username", f"#{cvat_user_id}")
         if cvat_user_id in members:
@@ -130,9 +141,11 @@ class _OrgMembers:
                 f"{project.cvat_org_slug} được — thêm tay trên CVAT."
             )
         self.client.invite_to_org(project.cvat_org_slug, user["email"], role="worker")
-        members[cvat_user_id] = True
+        members[cvat_user_id] = False
         self._invite_events.append((project, cvat_user_id, str(user["email"])))
-        return None
+        msg = f"Đã gửi lời mời {name} vào organization {project.cvat_org_slug} — sẽ tự gán job sau khi chấp nhận."
+        self._invited_this_run[key] = msg
+        return msg
 
     def pop_invite_events(self, project_id: int) -> list[tuple[Any, int, str]]:
         matched = [ev for ev in self._invite_events if ev[0].pk == project_id]
@@ -195,6 +208,7 @@ def _upsert_pending_outbox(job: Job, holder: Any, target: int | None, now: Any) 
         )
         if existing is not None:
             existing.cvat_job_id = job.cvat_job_id
+            existing.project_id = job.project_id
             existing.target_holder = holder
             existing.target_cvat_user_id = target
             existing.next_retry_at = now
@@ -202,6 +216,7 @@ def _upsert_pending_outbox(job: Job, holder: Any, target: int | None, now: Any) 
             existing.save(
                 update_fields=[
                     "cvat_job_id",
+                    "project",
                     "target_holder",
                     "target_cvat_user_id",
                     "next_retry_at",
@@ -267,12 +282,19 @@ def _record_invite_logs(orgs: _OrgMembers | None, project_id: int) -> None:
         )
 
 
+def _outbox_claim_matches(row: CvatAssigneeOutbox | None, expected_updated_at: Any) -> bool:
+    if row is None or row.status != CvatAssigneeOutbox.Status.PROCESSING:
+        return False
+    return expected_updated_at is None or row.updated_at == expected_updated_at
+
+
 def _persist_push_success(
     job_id: int,
     pushed_target: int | None,
     *,
     orgs: _OrgMembers | None = None,
     outbox_id: int | None = None,
+    expected_updated_at: Any = None,
 ) -> tuple[bool, bool]:
     """Khoá Job, kiểm tra chống ghi đè stale-write, cập nhật cvat_assignee_id và ghi ActivityLog.
 
@@ -291,11 +313,12 @@ def _persist_push_success(
             if outbox_id is not None
             else None
         )
+        claim_valid = _outbox_claim_matches(outbox_row, expected_updated_at)
         if fresh_job is not None:
             _record_invite_logs(orgs, fresh_job.project_id)
 
         if fresh_job is None or fresh_job.cvat_job_id is None:
-            if outbox_row is not None:
+            if outbox_row is not None and claim_valid:
                 outbox_row.status = CvatAssigneeOutbox.Status.DONE
                 outbox_row.last_error = ""
                 outbox_row.save(update_fields=["status", "last_error", "updated_at"])
@@ -310,7 +333,7 @@ def _persist_push_success(
             if fresh_job.cvat_assignee_id == fresh_target and fresh_job.cvat_assignee_id != pushed_target:
                 fresh_job.cvat_assignee_id = pushed_target
                 fresh_job.save(update_fields=["cvat_assignee_id", "updated_at"])
-            if outbox_row is not None:
+            if outbox_row is not None and claim_valid:
                 outbox_row.status = CvatAssigneeOutbox.Status.DONE
                 outbox_row.last_error = "Superseded by newer assignment during HTTP push"
                 outbox_row.save(update_fields=["status", "last_error", "updated_at"])
@@ -330,19 +353,26 @@ def _persist_push_success(
                 before={"cvat_assignee_id": prev_assignee},
                 after={"cvat_assignee_id": fresh_target, "cvat_job_id": fresh_job.cvat_job_id},
             )
-        if outbox_row is not None:
+        if outbox_row is not None and claim_valid:
             outbox_row.status = CvatAssigneeOutbox.Status.DONE
             outbox_row.last_error = ""
             outbox_row.save(update_fields=["status", "last_error", "updated_at"])
         return True, False
 
 
-def _mark_outbox_failed(outbox_id: int, exc: Exception, *, max_attempts: int) -> str:
+def _mark_outbox_failed(
+    outbox_id: int,
+    exc: Exception,
+    *,
+    max_attempts: int,
+    expected_updated_at: Any = None,
+) -> str:
     now = timezone.now()
     with transaction.atomic():
         row = CvatAssigneeOutbox.objects.select_for_update().filter(pk=outbox_id).first()
-        if row is None:
-            return CvatAssigneeOutbox.Status.DONE
+        if not _outbox_claim_matches(row, expected_updated_at):
+            return row.status if row is not None else CvatAssigneeOutbox.Status.DONE
+        assert row is not None
         row.attempts += 1
         row.last_error = str(exc)[:2000]
         if isinstance(exc, CvatNotFoundError):
@@ -397,13 +427,22 @@ def drain_cvat_outbox(
     batch_limit: int = 50,
     job_ids: Iterable[int] | None = None,
     client: Any = None,
-    timeout: int | None = None,
+    timeout: float | int | None = None,
     force: bool = False,
     max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
     max_duration_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Xử lý hàng đợi CvatAssigneeOutbox ngoài DB transaction; lỗi từng job không làm dừng cả lô."""
-    stats: dict[str, Any] = {"claimed": 0, "pushed": 0, "failed": 0, "dead": 0, "skipped": 0, "locked": False}
+    stats: dict[str, Any] = {
+        "claimed": 0,
+        "pushed": 0,
+        "failed": 0,
+        "dead": 0,
+        "skipped": 0,
+        "locked": False,
+        "warnings": [],
+        "errors": [],
+    }
     use_advisory_lock = job_ids is None
     if use_advisory_lock and not _try_advisory_lock(_OUTBOX_ADVISORY_NS, _OUTBOX_ADVISORY_KEY):
         stats["locked"] = True
@@ -412,22 +451,28 @@ def drain_cvat_outbox(
     owned_client: Any = None
     started = time.monotonic()
     try:
-        now = timezone.now()
-        _reclaim_stale_processing(now)
+        claimed_at = timezone.now()
+        if use_advisory_lock:
+            _reclaim_stale_processing(claimed_at)
         with transaction.atomic():
-            due_qs = CvatAssigneeOutbox.objects.select_for_update(skip_locked=True).filter(
-                status=CvatAssigneeOutbox.Status.PENDING
+            in_flight_job_ids = CvatAssigneeOutbox.objects.filter(
+                status=CvatAssigneeOutbox.Status.PROCESSING
+            ).values("job_id")
+            due_qs = (
+                CvatAssigneeOutbox.objects.select_for_update(skip_locked=True)
+                .filter(status=CvatAssigneeOutbox.Status.PENDING)
+                .exclude(job_id__in=in_flight_job_ids)
             )
             if job_ids is not None:
                 due_qs = due_qs.filter(job_id__in=list(job_ids))
             if not force:
-                due_qs = due_qs.filter(next_retry_at__lte=now)
+                due_qs = due_qs.filter(next_retry_at__lte=claimed_at)
             claimed_rows = list(due_qs.order_by("next_retry_at", "id")[:batch_limit])
             if not claimed_rows:
                 return stats
             CvatAssigneeOutbox.objects.filter(pk__in=[r.pk for r in claimed_rows]).update(
                 status=CvatAssigneeOutbox.Status.PROCESSING,
-                updated_at=now,
+                updated_at=claimed_at,
             )
 
         stats["claimed"] = len(claimed_rows)
@@ -436,13 +481,17 @@ def drain_cvat_outbox(
 
         for row in claimed_rows:
             if defer_remaining or (max_duration_seconds is not None and (time.monotonic() - started) >= max_duration_seconds):
-                _requeue_or_supersede(row.pk, timezone.now())
+                _requeue_or_supersede(row.pk, timezone.now(), expected_updated_at=claimed_at)
                 stats["skipped"] += 1
                 continue
             job = _jobs([row.job_id]).first()
             if job is None or job.cvat_job_id is None or job.source_missing:
                 with transaction.atomic():
-                    CvatAssigneeOutbox.objects.filter(pk=row.pk).update(
+                    CvatAssigneeOutbox.objects.filter(
+                        pk=row.pk,
+                        status=CvatAssigneeOutbox.Status.PROCESSING,
+                        updated_at=claimed_at,
+                    ).update(
                         status=CvatAssigneeOutbox.Status.DONE,
                         last_error="",
                         updated_at=timezone.now(),
@@ -454,7 +503,11 @@ def drain_cvat_outbox(
             target = _cvat_user_id(holder)
             if job.cvat_assignee_id == target:
                 with transaction.atomic():
-                    CvatAssigneeOutbox.objects.filter(pk=row.pk).update(
+                    CvatAssigneeOutbox.objects.filter(
+                        pk=row.pk,
+                        status=CvatAssigneeOutbox.Status.PROCESSING,
+                        updated_at=claimed_at,
+                    ).update(
                         status=CvatAssigneeOutbox.Status.DONE,
                         last_error="",
                         updated_at=timezone.now(),
@@ -462,40 +515,77 @@ def drain_cvat_outbox(
                 stats["skipped"] += 1
                 continue
 
-            try:
-                if client is None:
-                    owned_client = CvatClient() if timeout is None else CvatClient(timeout=timeout)
-                    client = owned_client
-                if target is not None:
-                    orgs = orgs or _OrgMembers(client)
-                    try:
-                        warning = orgs.ensure(job.project, target)
-                        if warning:
-                            logger.warning("Job %s: %s", job.pk, warning)
-                    except CvatError as exc:
-                        logger.warning("Không tự thêm được vào organization cho job %s: %s", job.pk, exc)
-                client.set_job_assignee(job.cvat_job_id, target)
-            except CvatError as exc:
-                if orgs is not None:
-                    with transaction.atomic():
-                        _record_invite_logs(orgs, job.project_id)
-                new_status = _mark_outbox_failed(row.pk, exc, max_attempts=max_attempts)
-                if new_status == CvatAssigneeOutbox.Status.DEAD:
-                    stats["dead"] += 1
-                else:
-                    stats["failed"] += 1
-                logger.warning("Outbox #%s (job=%s) lỗi khi đẩy assignee CVAT: %s", row.pk, job.pk, exc)
-                if max_duration_seconds is not None:
-                    defer_remaining = True
+            if not _try_advisory_lock(_JOB_PUSH_LOCK_NS, job.pk):
+                _requeue_or_supersede(row.pk, timezone.now(), expected_updated_at=claimed_at)
+                stats["skipped"] += 1
                 continue
 
-            updated, superseded = _persist_push_success(job.pk, target, orgs=orgs, outbox_id=row.pk)
-            if updated:
-                stats["pushed"] += 1
-            elif superseded:
-                stats["skipped"] += 1
-            else:
-                stats["skipped"] += 1
+            try:
+                try:
+                    if client is None:
+                        owned_client = CvatClient() if timeout is None else CvatClient(timeout=timeout)
+                        client = owned_client
+                    membership_warning: str | None = None
+                    if target is not None:
+                        orgs = orgs or _OrgMembers(client)
+                        try:
+                            membership_warning = orgs.ensure(job.project, target)
+                        except CvatError as exc:
+                            membership_warning = f"Không tự thêm được vào organization: {exc}"
+                    if membership_warning:
+                        if orgs is not None:
+                            with transaction.atomic():
+                                _record_invite_logs(orgs, job.project_id)
+                        logger.warning("Job %s: %s", job.pk, membership_warning)
+                        if membership_warning not in stats["warnings"]:
+                            stats["warnings"].append(membership_warning)
+                        new_status = _mark_outbox_failed(
+                            row.pk,
+                            CvatError(membership_warning),
+                            max_attempts=max_attempts,
+                            expected_updated_at=claimed_at,
+                        )
+                        if new_status == CvatAssigneeOutbox.Status.DEAD:
+                            stats["dead"] += 1
+                        else:
+                            stats["skipped"] += 1
+                        continue
+                    client.set_job_assignee(job.cvat_job_id, target)
+                except CvatError as exc:
+                    if orgs is not None:
+                        with transaction.atomic():
+                            _record_invite_logs(orgs, job.project_id)
+                    new_status = _mark_outbox_failed(
+                        row.pk,
+                        exc,
+                        max_attempts=max_attempts,
+                        expected_updated_at=claimed_at,
+                    )
+                    if new_status == CvatAssigneeOutbox.Status.DEAD:
+                        stats["dead"] += 1
+                    else:
+                        stats["failed"] += 1
+                    stats["errors"].append(str(exc))
+                    logger.warning("Outbox #%s (job=%s) lỗi khi đẩy assignee CVAT: %s", row.pk, job.pk, exc)
+                    if max_duration_seconds is not None:
+                        defer_remaining = True
+                    continue
+
+                updated, superseded = _persist_push_success(
+                    job.pk,
+                    target,
+                    orgs=orgs,
+                    outbox_id=row.pk,
+                    expected_updated_at=claimed_at,
+                )
+                if updated:
+                    stats["pushed"] += 1
+                elif superseded:
+                    stats["skipped"] += 1
+                else:
+                    stats["skipped"] += 1
+            finally:
+                _release_advisory_lock(_JOB_PUSH_LOCK_NS, job.pk)
         return stats
     finally:
         if owned_client is not None:
@@ -504,11 +594,12 @@ def drain_cvat_outbox(
             _release_advisory_lock(_OUTBOX_ADVISORY_NS, _OUTBOX_ADVISORY_KEY)
 
 
-def _requeue_or_supersede(outbox_id: int, now: Any) -> None:
+def _requeue_or_supersede(outbox_id: int, now: Any, *, expected_updated_at: Any = None) -> None:
     with transaction.atomic():
         row = CvatAssigneeOutbox.objects.select_for_update().filter(pk=outbox_id).first()
-        if row is None or row.status != CvatAssigneeOutbox.Status.PROCESSING:
+        if not _outbox_claim_matches(row, expected_updated_at):
             return
+        assert row is not None
         if (
             CvatAssigneeOutbox.objects.select_for_update()
             .filter(job_id=row.job_id, status=CvatAssigneeOutbox.Status.PENDING)
@@ -527,7 +618,7 @@ def drain_cvat_outbox_quietly(
     *,
     job_ids: Iterable[int] | None = None,
     batch_limit: int = 20,
-    timeout: int | None = None,
+    timeout: float | int | None = None,
     max_duration_seconds: float | None = None,
 ) -> None:
     try:
@@ -547,73 +638,54 @@ def push_assignees(
     *,
     raise_on_error: bool = True,
 ) -> dict[str, Any]:
-    """Đặt assignee CVAT cho các job (chỉ gọi CVAT khi khác giá trị đang có).
+    """Đẩy assignee CVAT cho các job qua một luồng duy nhất là CvatAssigneeOutbox.
 
-    Không dừng cả lô khi một job gặp CvatError: ghi lại lỗi từng job, xếp hàng đợi retry vào
-    CvatAssigneeOutbox, khoá Job khi lưu cvat_assignee_id và ghi ActivityLog cho mỗi lần đẩy/mời.
+    Ghi/cập nhật hàng đợi outbox cho các job cần đồng bộ rồi drain ngay với `force=True`,
+    bảo đảm mọi ghi CVAT đều đi qua cùng cơ chế khoá, xác minh membership và chống stale-write.
     """
-    pushed = waiting = 0
-    warnings: list[str] = []
-    errors: list[str] = []
-    orgs: _OrgMembers | None = None
-    owned_client: Any = None
-    try:
-        for job in jobs:
-            if not job.cvat_job_id:
-                continue
-            holder = current_holder(job)
-            target = _cvat_user_id(holder)
-            if holder is not None and target is None:
-                waiting += 1
-            if job.cvat_assignee_id == target:
-                continue
-            try:
-                if client is None:
-                    owned_client = CvatClient()
-                    client = owned_client
-                if target is not None:
-                    orgs = orgs or _OrgMembers(client)
-                    try:
-                        warning = orgs.ensure(job.project, target)
-                    except CvatError as exc:  # không mời được vẫn giao job; chỉ cảnh báo
-                        warning = f"Không tự thêm được vào organization: {exc}"
-                    if warning and warning not in warnings:
-                        warnings.append(warning)
-                client.set_job_assignee(job.cvat_job_id, target)
-            except CvatError as exc:
-                if orgs is not None:
-                    with transaction.atomic():
-                        _record_invite_logs(orgs, job.project_id)
-                errors.append(str(exc))
-                with transaction.atomic():
-                    _upsert_pending_outbox(job, holder, target, timezone.now())
-                logger.warning("Không đẩy được assignee sang CVAT cho job %s: %s", job.pk, exc)
-                continue
+    job_list = [job for job in jobs if job.cvat_job_id]
+    if not job_list:
+        return {"pushed": 0, "waiting": 0, "warnings": []}
 
-            updated, _ = _persist_push_success(job.pk, target, orgs=orgs)
-            if updated:
-                job.cvat_assignee_id = target
-                pushed += 1
-    finally:
-        if owned_client is not None:
-            _close_quietly(owned_client)
+    waiting = 0
+    for job in job_list:
+        holder = current_holder(job)
+        if holder is not None and _cvat_user_id(holder) is None:
+            waiting += 1
 
+    job_ids = [job.pk for job in job_list]
+    enqueued = enqueue_assignee_push(job_ids)
+    if enqueued == 0 and not CvatAssigneeOutbox.objects.filter(
+        job_id__in=job_ids, status=CvatAssigneeOutbox.Status.PENDING
+    ).exists():
+        return {"pushed": 0, "waiting": waiting, "warnings": []}
+
+    stats = drain_cvat_outbox(
+        job_ids=job_ids,
+        client=client,
+        batch_limit=max(len(job_ids), 1),
+        force=True,
+    )
+    refreshed = dict(Job.objects.filter(pk__in=job_ids).values_list("pk", "cvat_assignee_id"))
+    for job in job_list:
+        if job.pk in refreshed:
+            job.cvat_assignee_id = refreshed[job.pk]
+
+    errors: list[str] = stats["errors"]
+    warnings: list[str] = stats["warnings"]
     if errors:
         if raise_on_error:
             raise CvatError("; ".join(errors))
-        return {"pushed": pushed, "waiting": waiting, "warnings": warnings, "errors": errors}
-    return {"pushed": pushed, "waiting": waiting, "warnings": warnings}
+        return {"pushed": stats["pushed"], "waiting": waiting, "warnings": warnings, "errors": errors}
+    return {"pushed": stats["pushed"], "waiting": waiting, "warnings": warnings}
 
 
 def push_assignees_quietly(job_ids: Iterable[int]) -> None:
+    """Đẩy assignee dạng best-effort; lỗi/cảnh báo đã được drain_cvat_outbox ghi log một lần."""
     ids = list(job_ids)
-    try:
-        result = push_assignees(_jobs(ids))
-    except CvatError as exc:
-        logger.warning("Không đẩy được assignee sang CVAT cho job %s: %s", ids, exc)
+    if not ids:
         return
-    for warning in result["warnings"]:
-        logger.warning("Job %s: %s", ids, warning)
+    push_assignees(_jobs(ids), raise_on_error=False)
 
 
 def schedule_assignee_push(job_ids: Iterable[int]) -> None:

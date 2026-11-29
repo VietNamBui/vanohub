@@ -1,11 +1,13 @@
 """Dashboard & KPI. Tổng hợp dữ liệu từ projects, jobs, quality, teams.
 
 QUY ƯỚC:
-- Chỉ số chưa chốt định nghĩa (CL02, CL05, CL11, NS04, DB02/DB03) trả về value=None kèm status="pending_definition".
+- CL02, CL05, CL11 trả về giá trị thực khi đã đồng bộ `AuditSample.checked_object_count` (chỉ fallback `value=None`, `status="pending_definition"` trước khi đồng bộ); NS04, DB02/DB03 chưa chốt định nghĩa nên trả về `value=None` kèm `status="pending_definition"`.
 - Múi giờ nghiệp vụ cắt ngày cố định theo Asia/Ho_Chi_Minh (settings.APP_TIME_ZONE).
 """
 
 from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -93,7 +95,21 @@ def _pending_edge_rate() -> dict[str, Any]:
     )
 
 
-def _error_target_key(err: ReviewError) -> tuple[bool, tuple[object, ...]]:
+@dataclass(frozen=True, slots=True)
+class _ErrorTargetRow:
+    """Bản ghi gọn thay thế ReviewError khi tính CL02/CL05/CL11 từ .values()."""
+
+    id: int | None
+    verdict: str
+    severity: str
+    is_missing_object: bool
+    frame_number: int | None
+    category_id: int | None
+    cvat_object_id: int | None
+    location: str
+
+
+def _error_target_key(err: ReviewError | _ErrorTargetRow) -> tuple[bool, tuple[object, ...]]:
     """Chuẩn hóa định danh mục tiêu lỗi trong 1 AuditSample: (is_missing, unique_key)."""
     if err.is_missing_object:
         if err.frame_number is not None:
@@ -106,7 +122,7 @@ def _error_target_key(err: ReviewError) -> tuple[bool, tuple[object, ...]]:
     return False, ("err", err.id)
 
 
-def _aggregate_sample_targets(errors: list[ReviewError]) -> dict[str, Any]:
+def _aggregate_sample_targets(errors: Sequence[ReviewError | _ErrorTargetRow]) -> dict[str, Any]:
     """Tổng hợp mục tiêu lỗi duy nhất trong 1 AuditSample.
 
     - Nếu cùng mục tiêu có cả FAIL và EDGE, FAIL ghi đè EDGE.
@@ -149,37 +165,49 @@ def _aggregate_sample_targets(errors: list[ReviewError]) -> dict[str, Any]:
     }
 
 
-def _qc2_quality_metrics(samples_qs: Any) -> dict[str, dict[str, Any]]:
-    """CL11 (quality_cl), edge_rate, CL02 (defect_error_rate), CL05 (defect_rate_by_severity) từ AuditSample đã kiểm CVAT."""
-    checked_rows = list(
-        samples_qs.filter(
-            result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
-            checked_object_count__isnull=False,
-            checked_object_count__gte=0,
-        ).values("id", "checked_object_count")
-    )
+def _pending_qc2_quality_metrics() -> dict[str, dict[str, Any]]:
+    return {
+        "quality_cl": _pending_quality_cl(),
+        "edge_rate": _pending_edge_rate(),
+        "defect_error_rate": _pending_defect_error_rate(),
+        "defect_rate_by_severity": _pending_defect_rate_by_severity(),
+    }
+
+
+def _latest_decided_sample_ids(samples_qs: Any) -> list[int]:
+    """Trả về id mẫu QC2 đã chốt (PASS/REJECT) mới nhất cho mỗi job trong samples_qs."""
+    seen_jobs: set[int] = set()
+    latest_ids: list[int] = []
+    for sid, jid in (
+        samples_qs.filter(result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT])
+        .order_by("job_id", "-id")
+        .values_list("id", "job_id")
+    ):
+        if jid not in seen_jobs:
+            seen_jobs.add(jid)
+            latest_ids.append(int(sid))
+    return latest_ids
+
+
+def _build_qc2_quality_metrics(
+    checked_rows: list[dict[str, Any]],
+    errors_by_sample: Mapping[int, Sequence[ReviewError | _ErrorTargetRow]],
+) -> dict[str, dict[str, Any]]:
+    """Tính CL11, edge_rate, CL02, CL05 từ danh sách AuditSample đã kiểm và ReviewError tương ứng."""
     if not checked_rows:
-        return {
-            "quality_cl": _pending_quality_cl(),
-            "edge_rate": _pending_edge_rate(),
-            "defect_error_rate": _pending_defect_error_rate(),
-            "defect_rate_by_severity": _pending_defect_rate_by_severity(),
-        }
+        return _pending_qc2_quality_metrics()
 
     denom = sum(int(r["checked_object_count"] or 0) for r in checked_rows)
-    sample_ids = [r["id"] for r in checked_rows]
-    errors_by_sample: dict[int, list[ReviewError]] = defaultdict(list)
-    for err in ReviewError.objects.filter(audit_sample_id__in=sample_ids, is_voided=False):
-        if err.audit_sample_id is not None:
-            errors_by_sample[err.audit_sample_id].append(err)
-
     total_fail = fail_missing = total_edge = edge_missing = 0
     sev_counts = {
         Severity.MINOR.value: 0,
         Severity.MAJOR.value: 0,
         Severity.CRITICAL.value: 0,
     }
-    for errs in errors_by_sample.values():
+    for row in checked_rows:
+        errs = errors_by_sample.get(int(row["id"]))
+        if not errs:
+            continue
         agg = _aggregate_sample_targets(errs)
         total_fail += agg["fail_total"]
         fail_missing += agg["fail_missing"]
@@ -190,18 +218,13 @@ def _qc2_quality_metrics(samples_qs: Any) -> dict[str, dict[str, Any]]:
 
     gt_denom = denom + fail_missing + edge_missing
     if gt_denom <= 0:
-        return {
-            "quality_cl": _pending_quality_cl(),
-            "edge_rate": _pending_edge_rate(),
-            "defect_error_rate": _pending_defect_error_rate(),
-            "defect_rate_by_severity": _pending_defect_rate_by_severity(),
-        }
+        return _pending_qc2_quality_metrics()
 
     pass_objects = max(0, gt_denom - total_fail - total_edge)
 
     return {
         "quality_cl": _metric(
-            _pct(gt_denom - total_fail, gt_denom),
+            _clamp_pct(_pct(gt_denom - total_fail, gt_denom)),
             formula="(Pass + Edge) ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL11)",
             passed_objects=pass_objects,
             edge_objects=total_edge,
@@ -209,22 +232,22 @@ def _qc2_quality_metrics(samples_qs: Any) -> dict[str, dict[str, Any]]:
             checked_objects=gt_denom,
         ),
         "edge_rate": _metric(
-            _pct(total_edge, gt_denom),
+            _clamp_pct(_pct(total_edge, gt_denom)),
             formula="Mục tiêu EDGE ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100%",
             edge_objects=total_edge,
             checked_objects=gt_denom,
         ),
         "defect_error_rate": _metric(
-            _pct(total_fail, gt_denom),
+            _clamp_pct(_pct(total_fail, gt_denom)),
             formula="Mục tiêu lỗi FAIL ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL02)",
             fail_objects=total_fail,
             checked_objects=gt_denom,
         ),
         "defect_rate_by_severity": _metric(
             {
-                Severity.MINOR.value: _pct(sev_counts[Severity.MINOR.value], gt_denom),
-                Severity.MAJOR.value: _pct(sev_counts[Severity.MAJOR.value], gt_denom),
-                Severity.CRITICAL.value: _pct(sev_counts[Severity.CRITICAL.value], gt_denom),
+                Severity.MINOR.value: _clamp_pct(_pct(sev_counts[Severity.MINOR.value], gt_denom)),
+                Severity.MAJOR.value: _clamp_pct(_pct(sev_counts[Severity.MAJOR.value], gt_denom)),
+                Severity.CRITICAL.value: _clamp_pct(_pct(sev_counts[Severity.CRITICAL.value], gt_denom)),
             },
             formula="Mục tiêu lỗi FAIL theo mức độ ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL05)",
             minor_count=sev_counts[Severity.MINOR.value],
@@ -235,8 +258,83 @@ def _qc2_quality_metrics(samples_qs: Any) -> dict[str, dict[str, Any]]:
     }
 
 
+def _qc2_quality_metrics_for_sample_ids(sample_ids: list[int]) -> dict[str, dict[str, Any]]:
+    """CL11, edge_rate, CL02, CL05 từ danh sách id AuditSample đã chốt mới nhất mỗi job."""
+    if not sample_ids:
+        return _pending_qc2_quality_metrics()
+
+    checked_rows = list(
+        AuditSample.objects.filter(
+            pk__in=sample_ids,
+            checked_object_count__isnull=False,
+            checked_object_count__gte=0,
+        ).values("id", "checked_object_count")
+    )
+    if not checked_rows:
+        return _pending_qc2_quality_metrics()
+
+    checked_ids = [int(r["id"]) for r in checked_rows]
+    errors_by_sample: dict[int, list[_ErrorTargetRow]] = defaultdict(list)
+    for row in ReviewError.objects.filter(audit_sample_id__in=checked_ids, is_voided=False).values(
+        "id",
+        "audit_sample_id",
+        "verdict",
+        "severity",
+        "is_missing_object",
+        "frame_number",
+        "category_id",
+        "cvat_object_id",
+        "location",
+    ):
+        sid = row["audit_sample_id"]
+        if sid is not None:
+            errors_by_sample[int(sid)].append(
+                _ErrorTargetRow(
+                    id=row["id"],
+                    verdict=row["verdict"],
+                    severity=row["severity"],
+                    is_missing_object=bool(row["is_missing_object"]),
+                    frame_number=row["frame_number"],
+                    category_id=row["category_id"],
+                    cvat_object_id=row["cvat_object_id"],
+                    location=row["location"] or "",
+                )
+            )
+
+    return _build_qc2_quality_metrics(checked_rows, errors_by_sample)
+
+
+def _qc2_quality_metrics(
+    samples_qs: Any,
+    *,
+    latest_sample_ids: list[int] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """CL11 (quality_cl), edge_rate, CL02 (defect_error_rate), CL05 (defect_rate_by_severity) trên mẫu QC2 mới nhất mỗi job."""
+    latest_ids = _latest_decided_sample_ids(samples_qs) if latest_sample_ids is None else latest_sample_ids
+    return _qc2_quality_metrics_for_sample_ids(latest_ids)
+
+
 def _pct(part: int | float, whole: int | float, digits: int = 1) -> float | None:
     return round(part * 100 / whole, digits) if whole else None
+
+
+def _clamp_pct(value: float | None) -> float | None:
+    if value is None:
+        return None
+    return max(0.0, min(100.0, value))
+
+
+def _output_date_bounds(since: datetime, until: datetime, request: Any = None) -> tuple[date, date]:
+    """Chuẩn hóa cặp ngày (start_date, end_date) bao gồm 2 đầu mút cho truy vấn DailyOutputRecord.work_date."""
+    end_day = local_date(until)
+    params = getattr(request, "query_params", {}) if request is not None else {}
+    if params.get("date_from") or params.get("date_to"):
+        return local_date(since), end_day
+    period = str(params.get("period") or "week")
+    if period == "day":
+        return end_day, end_day
+    days = PERIODS.get(period, 7)
+    return end_day - timedelta(days=days - 1), end_day
 
 
 def _format_decimal(value: Decimal | None) -> str | None:

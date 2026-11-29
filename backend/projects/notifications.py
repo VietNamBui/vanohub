@@ -160,8 +160,36 @@ def notify_escalated(project: Any, job: Any, *, actor: Any = None) -> list[UserN
     return created
 
 
+def notify_pm_rework_unassigned(
+    project: Any,
+    job: Any,
+    *,
+    previous_username: str = "",
+) -> list[UserNotification]:
+    """Thông báo các PM đang hoạt động khi job về Rework nhưng annotator trước đó đã ngừng hoạt động."""
+    pms = project_users_with_roles(project, Role.PROJECT_MANAGER)
+    who = f" ({previous_username})" if previous_username else ""
+    created: list[UserNotification] = []
+    for recipient in pms:
+        created.append(
+            UserNotification.objects.create(
+                recipient=recipient,
+                project=project,
+                job=job,
+                category=UserNotification.Category.ASSIGNED,
+                title=f"{job.name} cần phân công lại Annotator"[:200],
+                body=f"Annotator trước đó{who} không còn hoạt động — job về Rework đã trả về hàng chờ.",
+                action_url=f"/projects/{project.id}/jobs",
+                is_pinned_pending=True,
+            )
+        )
+    return created
+
+
 def notify_batch_ready_for_qc2(project: Any, batch: Any, *, actor: Any = None) -> list[UserNotification]:
     """Nếu 100% job trong task đã qua QC1 và có job chờ xác nhận, gửi thông báo cần duyệt cho PM."""
+    if batch.qc2_confirmed_at is not None:
+        return []
     if batch.status != DataStatus.ACTIVE or batch.dataset.status != DataStatus.ACTIVE:
         return []
     jobs_qs = batch.jobs.all()
@@ -181,9 +209,23 @@ def notify_batch_ready_for_qc2(project: Any, batch: Any, *, actor: Any = None) -
             return []
 
     pms = project_users_with_roles(project, Role.PROJECT_MANAGER)
+    if not pms:
+        return []
+    existing_pm_ids = set(
+        UserNotification.objects.filter(
+            project=project,
+            batch=batch,
+            category=UserNotification.Category.REVIEW_NEEDED,
+            is_pinned_pending=True,
+            recipient_id__in=[pm.pk for pm in pms],
+        ).values_list("recipient_id", flat=True)
+    )
+    target_pms = [pm for pm in pms if pm.pk not in existing_pm_ids]
+    if not target_pms:
+        return []
     return notify_review_needed(
         project,
-        pms,
+        target_pms,
         title=f"Task {batch.name} sẵn sàng xác nhận chuyển QC2",
         body=f"{passed_count} job đã đạt QC1 (100% task) — cần PM xác nhận chuyển lên QC2.",
         action_url=f"/projects/{project.id}/batches",

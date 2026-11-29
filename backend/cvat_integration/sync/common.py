@@ -76,6 +76,7 @@ PM_ORG_ROLES: set[str] = {"owner", "maintainer"}
 class _RemoteJobEntry:
     payload: CvatJobPayload
     object_count: int | None = None
+    job_meta: Any = None
     missing: bool = False
     issue_snapshot: CvatIssueSnapshot | None = None
     issue_fetch_error: str | None = None

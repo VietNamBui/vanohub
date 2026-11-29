@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from accounts.datetime_utils import parse_int_param
 from accounts.models import Role, RoleAssignment, User, expand_roles
+from accounts.pagination import OptionalPagination
 from accounts.permissions import Cap, HasProjectCapability, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
@@ -38,6 +39,7 @@ class TeamViewSet(
     viewsets.GenericViewSet,
 ):
     serializer_class = TeamSerializer
+    pagination_class = OptionalPagination
     permission_classes: Any = [HasProjectCapability]
     action: Any
     required_capabilities = {

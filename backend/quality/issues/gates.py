@@ -53,7 +53,7 @@ def _evaluate_issue_authority(
     if (
         is_clarification
         and Role.ANNOTATOR in roles
-        and (user.pk in ann_ids or user.pk == job.annotator_id)
+        and user.pk == job.annotator_id
         and not (job.is_escalated and project.escalation_policy == EscalationPolicy.BLOCK)
         and job.status not in (JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED)
     ):
@@ -71,6 +71,7 @@ def _evaluate_issue_authority(
     if (
         Role.QC1 in roles
         and user.pk not in (ann_ids | qc2_ids)
+        and job.status not in (JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED)
         and job.qc1_reviewer_id in (None, user.pk)
         and (
             job.qc1_reviewer_id == user.pk
@@ -99,21 +100,25 @@ def submit_blocking_issues(job: Job) -> list[JobIssue]:
 
 
 def _acceptance_blocking_q() -> Q:
-    return Q(status=JobIssue.Status.UNCLEAR) | (
-        Q(status__in=[JobIssue.Status.OPEN, JobIssue.Status.REOPENED, JobIssue.Status.ADDRESSED])
-        & (Q(severity__in=_BLOCKING_SEVERITIES) | Q(ruled_at__isnull=False))
+    return (
+        Q(tampered=True)
+        | (Q(source_missing=True) & ~Q(status__in=[JobIssue.Status.RESOLVED, JobIssue.Status.NOT_AN_ISSUE]))
+        | Q(status=JobIssue.Status.UNCLEAR)
+        | (
+            Q(status__in=[JobIssue.Status.OPEN, JobIssue.Status.REOPENED, JobIssue.Status.ADDRESSED])
+            & (Q(severity__in=_BLOCKING_SEVERITIES) | Q(ruled_at__isnull=False))
+        )
     )
 
 
 def acceptance_blocking_issues(job: Job) -> list[JobIssue]:
-    """Acceptance Gate: blocks unclear holds and unverified open/reopened/addressed blockers."""
+    """Acceptance Gate: blocks unclear holds, tampered/missing issues, and unverified blockers."""
     if not job.project.issue_gate_enabled:
         return []
     return list(
         JobIssue.objects.filter(
             job=job,
             authority_status=JobIssue.AuthorityStatus.VALID,
-            source_missing=False,
         )
         .filter(_acceptance_blocking_q())
         .order_by("id")
@@ -128,7 +133,6 @@ def acceptance_blocking_issues_for_jobs(project: Project, jobs: list[Job]) -> li
             project=project,
             job_id__in=[j.pk for j in jobs],
             authority_status=JobIssue.AuthorityStatus.VALID,
-            source_missing=False,
         )
         .filter(_acceptance_blocking_q())
         .order_by("id")
@@ -142,7 +146,6 @@ def acceptance_blocking_batch_ids(project: Project) -> set[int]:
         JobIssue.objects.filter(
             project=project,
             authority_status=JobIssue.AuthorityStatus.VALID,
-            source_missing=False,
         )
         .filter(_acceptance_blocking_q())
         .values_list("job__batch_id", flat=True)

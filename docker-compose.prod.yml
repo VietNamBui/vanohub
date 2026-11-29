@@ -31,7 +31,7 @@ services:
              python backend/manage.py collectstatic --noinput &&
              exec gunicorn config.wsgi:application --chdir backend --bind 0.0.0.0:8000 --workers $${GUNICORN_WORKERS:-3} --timeout 120 --access-logfile - --error-logfile -"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/health/ >/dev/null"]
+      test: ["CMD-SHELL", "HOST=\"$${DJANGO_ALLOWED_HOSTS%%,*}\"; curl -fsS -H \"Host: $${HOST:-localhost}\" http://127.0.0.1:8000/api/health/ >/dev/null"]
       interval: 15s
       timeout: 5s
       retries: 5
@@ -47,13 +47,20 @@ services:
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
       DJANGO_DEBUG: "False"
-      OUTBOX_INTERVAL_SECONDS: "60"
-      CVAT_SYNC_INTERVAL_SECONDS: "300"
-      CVAT_SYNC_COUNT_OBJECTS: "false"
+      OUTBOX_INTERVAL_SECONDS: "${OUTBOX_INTERVAL_SECONDS:-60}"
+      CVAT_SYNC_INTERVAL_SECONDS: "${CVAT_SYNC_INTERVAL_SECONDS:-300}"
+      CVAT_SYNC_COUNT_OBJECTS: "${CVAT_SYNC_COUNT_OBJECTS:-true}"
     depends_on:
       backend:
         condition: service_healthy
+    stop_grace_period: 30s
     command: ["/app/deploy/worker_loop.sh"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys, time; p = '/tmp/worker_heartbeat'; sys.exit(0 if os.path.exists(p) and time.time() - os.path.getmtime(p) < 600 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
 
   web:
     build:

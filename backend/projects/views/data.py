@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
 from accounts.models import Role
+from accounts.pagination import OptionalPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from analytics.kpi import evaluate_batch_delivery_cl12
@@ -251,6 +252,7 @@ class BatchViewSet(
     """"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT. PM đặt deadline, team, khoá/mở, xác nhận QC2."""
 
     serializer_class = BatchSerializer
+    pagination_class = OptionalPagination
     required_capabilities = {
         "list": Cap.VIEW_PROJECT,
         "retrieve": Cap.VIEW_JOBS,

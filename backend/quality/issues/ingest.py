@@ -193,32 +193,34 @@ def _check_existing_envelope_tampering(
     """Flag opening-comment tampering, severity downgrades, or 3D anchor swaps on valid issues."""
     if existing.authority_status != JobIssue.AuthorityStatus.VALID:
         return
+    detected_reason = ""
     if existing.first_comment_id is not None and (first_c is None or first_c.id != existing.first_comment_id):
-        existing.tampered = True
-        existing.tamper_reason = "first_comment_deleted"
+        detected_reason = "first_comment_deleted"
     elif should_skip_preqc(env):
-        existing.tampered = True
-        existing.tamper_reason = "preqc_ref_injected"
+        detected_reason = "preqc_ref_injected"
     elif SEV_RANK[env["severity"]] < SEV_RANK[existing.severity] or (
         existing.defect_code and env["eff_code"] != existing.defect_code
     ):
-        existing.tampered = True
-        existing.tamper_reason = "envelope_downgraded"
+        detected_reason = "envelope_downgraded"
     try:
         _, new_tid, new_sid = decode_3d_position(ci.position)
         if (existing.track_id is not None or existing.shape_id is not None) and (
             new_tid is None and new_sid is None
         ):
-            existing.tampered = True
-            existing.tamper_reason = "position_3d_wiped"
+            detected_reason = "position_3d_wiped"
         elif (existing.track_id is not None and new_tid != existing.track_id) or (
             existing.shape_id is not None and new_sid != existing.shape_id
         ):
-            existing.tampered = True
-            existing.tamper_reason = "position_3d_swapped"
+            detected_reason = "position_3d_swapped"
     except ValueError:
+        detected_reason = "invalid_position"
+
+    if detected_reason:
+        # Preserve an explicit PM ruling clearing this exact tamper condition unless a new tamper reason appears.
+        if existing.ruled_at is not None and not existing.tampered and existing.tamper_reason == detected_reason:
+            return
         existing.tampered = True
-        existing.tamper_reason = "invalid_position"
+        existing.tamper_reason = detected_reason
 
 
 def _apply_existing_issue_snapshot(
@@ -346,6 +348,7 @@ def _apply_cvat_lifecycle_comments(
             msg.startswith("[UNCLEAR]")
             and c_user is not None
             and c_uid is not None
+            and not (existing.is_clarification and existing.ruled_at is None)
             and (
                 (
                     c_uid == job.annotator_id
@@ -401,6 +404,7 @@ def _apply_cvat_lifecycle_comments(
         elif (
             msg.startswith(("[RESOLVED]", "[QC-FIXED]"))
             and c_user is not None
+            and not existing.tampered
             and not existing.is_disputed
             and existing.status != JobIssue.Status.UNCLEAR
             and not (existing.is_clarification and existing.ruled_at is None)
@@ -415,6 +419,10 @@ def _apply_cvat_lifecycle_comments(
             )
             and existing.status != JobIssue.Status.NOT_AN_ISSUE
         ):
+            if existing.status == JobIssue.Status.RESOLVED:
+                existing.last_applied_lifecycle_comment_id = comment.id
+                lifecycle_dirty = True
+                continue
             prev_st = existing.status
             existing.status = JobIssue.Status.RESOLVED
             existing.last_applied_lifecycle_comment_id = comment.id

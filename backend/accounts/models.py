@@ -93,6 +93,7 @@ class RoleAssignment(models.Model):
         blank=True,
         related_name="+",
     )
+    is_cvat_managed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -165,16 +165,12 @@ STATIC_ROOT = BASE_DIR / 'staticfiles'
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': os.getenv(
-            'DJANGO_EMAIL_BACKEND',
-            'django.core.mail.backends.console.EmailBackend'
-            if DEBUG
-            else 'django.core.mail.backends.smtp.EmailBackend',
-        ),
-    },
-}
+EMAIL_BACKEND = os.getenv(
+    'DJANGO_EMAIL_BACKEND',
+    'django.core.mail.backends.console.EmailBackend'
+    if DEBUG
+    else 'django.core.mail.backends.smtp.EmailBackend',
+)
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -184,8 +180,10 @@ CSRF_TRUSTED_ORIGINS = _env_list('DJANGO_CSRF_TRUSTED_ORIGINS')
 if _env_bool('DJANGO_SECURE_PROXY_SSL_HEADER', False):
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 SECURE_SSL_REDIRECT = _env_bool('DJANGO_SECURE_SSL_REDIRECT', not DEBUG)
+SECURE_REDIRECT_EXEMPT = [r'^api/health/$']
 SECURE_HSTS_SECONDS = int(os.getenv('DJANGO_SECURE_HSTS_SECONDS', '0' if DEBUG else '31536000'))
-SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool('DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS', False)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool('DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS', not DEBUG)
+SECURE_HSTS_PRELOAD = _env_bool('DJANGO_SECURE_HSTS_PRELOAD', not DEBUG)
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG
 
@@ -218,6 +216,7 @@ REST_FRAMEWORK = {
         'password_change': os.getenv('DJANGO_THROTTLE_PASSWORD_CHANGE', '10/minute'),
     },
     # Hợp đồng API chuẩn ISO 8601 / RFC 3339, lưu trữ UTC (TIME_ZONE='UTC', USE_TZ=True).
+    'EXCEPTION_HANDLER': 'config.exceptions.vanohub_exception_handler',
     'DEFAULT_SCHEMA_CLASS': 'config.schema.DomainScopedAutoSchema',
     'DATETIME_FORMAT': 'iso-8601',
     'DATETIME_INPUT_FORMATS': ['iso-8601'],
@@ -392,6 +391,9 @@ LOGGING = {
         'redact_secrets': {
             '()': SecretRedactionFilter,
         },
+        'skip_logged_api': {
+            '()': 'config.exceptions.SkipAlreadyLoggedApiResponseFilter',
+        },
     },
     'formatters': {
         'standard': {
@@ -412,7 +414,12 @@ LOGGING = {
     },
     'loggers': {
         'django': {'level': os.getenv('DJANGO_FRAMEWORK_LOG_LEVEL', 'WARNING'), 'propagate': True},
-        'django.request': {'level': 'WARNING', 'filters': ['redact_secrets'], 'propagate': True},
+        'django.request': {
+            'level': 'WARNING',
+            'filters': ['skip_logged_api', 'redact_secrets'],
+            'propagate': True,
+        },
+        'config': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
         'accounts': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
         'projects': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
         'teams': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},

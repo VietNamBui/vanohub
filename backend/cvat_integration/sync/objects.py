@@ -9,7 +9,15 @@ from typing import Any
 from django.db import transaction
 from django.utils import timezone
 
-from jobs.models import ACTIVE_ANNOTATOR_STATUSES, DailyOutputRecord, Job, JobStatus, record_daily_output
+from analytics.metrics import _count_unique_error_targets
+from jobs.models import (
+    ACTIVE_ANNOTATOR_STATUSES,
+    DailyOutputRecord,
+    Job,
+    JobStatus,
+    ReworkScope,
+    record_daily_output,
+)
 from projects.models import Batch, DataStatus, Project
 from quality.issues import CvatIssueSnapshot, fetch_cvat_issue_snapshot
 from quality.models import AuditSample
@@ -19,8 +27,34 @@ from ..schemas import CvatJobPayload
 from .common import GATED_CVAT_STATES, SYNCABLE_STATUSES, _is_workflow_frozen, _next_cvat_status, logger
 
 
-def _count_job_objects_safe(client: Any, cvat_job: CvatJobPayload) -> int:
-    if isinstance(client, CvatClient):
+def _uses_batched_annotation_context(client: Any) -> bool:
+    return (
+        isinstance(client, CvatClient)
+        and type(client).count_job_objects is CvatClient.count_job_objects
+        and "count_job_objects" not in vars(client)
+    )
+
+
+def _count_job_objects_safe(
+    client: Any,
+    cvat_job: CvatJobPayload,
+    *,
+    prefetched_contexts: dict[int, tuple[Any, Any]] | None = None,
+) -> int:
+    if _uses_batched_annotation_context(client):
+        if prefetched_contexts is not None and cvat_job.id in prefetched_contexts:
+            payload, meta = prefetched_contexts[cvat_job.id]
+        else:
+            payload, meta = client.fetch_job_annotation_context(cvat_job.id)
+            if prefetched_contexts is not None:
+                prefetched_contexts[cvat_job.id] = (payload, meta)
+        count = client.count_objects_from_context(
+            payload,
+            meta,
+            start_frame=cvat_job.start_frame,
+            stop_frame=cvat_job.stop_frame,
+        )
+    elif isinstance(client, CvatClient):
         count = client.count_job_objects(
             cvat_job.id,
             start_frame=cvat_job.start_frame,
@@ -49,21 +83,40 @@ def _supports_included_frames(client: Any) -> bool:
     )
 
 
+_FROZEN_SAMPLE_BACKFILL_EXCLUDED_JOB_STATUSES: tuple[str, ...] = (
+    JobStatus.PENDING_ANNOTATION,
+    JobStatus.ANNOTATING,
+    JobStatus.REWORK,
+    JobStatus.PENDING_QC1,
+    JobStatus.QC1_REVIEWING,
+)
+
+
 def _sync_checked_sample_counts(
     client: Any,
     cvat_jobs_by_id: dict[int, CvatJobPayload],
     *,
     project: Project,
     batch: Batch | None = None,
+    prefetched_contexts: dict[int, tuple[Any, Any]] | None = None,
 ) -> None:
-    """Điền checked_object_count cho AuditSample có job CVAT và sample.frames ngoài atomic block."""
+    """Điền checked_object_count cho AuditSample có job CVAT và sample.frames ngoài atomic block.
+
+    Không bao giờ ghi bù ngược lại cho mẫu đã REJECT hoặc job đã quay về annotation / rework / QC1,
+    tránh dùng số cuboid hiện tại sau rework để ghi đè mẫu số lịch sử của lượt QC2 cũ.
+    """
     if not _supports_included_frames(client) or not cvat_jobs_by_id:
         return
-    sample_qs = AuditSample.objects.filter(
-        audit__project=project,
-        job__cvat_job_id__in=list(cvat_jobs_by_id),
-        checked_object_count__isnull=True,
-    ).select_related("job")
+    sample_qs = (
+        AuditSample.objects.filter(
+            audit__project=project,
+            job__cvat_job_id__in=list(cvat_jobs_by_id),
+            checked_object_count__isnull=True,
+        )
+        .exclude(result=AuditSample.Result.REJECT)
+        .exclude(job__status__in=_FROZEN_SAMPLE_BACKFILL_EXCLUDED_JOB_STATUSES)
+        .select_related("job")
+    )
     if batch is not None:
         sample_qs = sample_qs.filter(audit__batch=batch)
     candidates = list(sample_qs.only("id", "frames", "job__cvat_job_id").order_by("id"))
@@ -71,12 +124,7 @@ def _sync_checked_sample_counts(
         return
 
     counted: dict[int, tuple[list[int], int]] = {}
-    use_batched_context = (
-        isinstance(client, CvatClient)
-        and type(client).count_job_objects is CvatClient.count_job_objects
-        and "count_job_objects" not in vars(client)
-    )
-    if use_batched_context:
+    if _uses_batched_annotation_context(client):
         grouped: dict[int, list[tuple[AuditSample, list[int], list[int]]]] = {}
         for sample in candidates:
             raw_frames = sample.frames if isinstance(sample.frames, list) else []
@@ -89,10 +137,15 @@ def _sync_checked_sample_counts(
             grouped.setdefault(cjid, []).append((sample, list(raw_frames), frames))
         for cjid, entries in grouped.items():
             cvat_job = cvat_jobs_by_id[cjid]
-            try:
-                payload, meta = client.fetch_job_annotation_context(cvat_job.id)
-            except CvatNotFoundError:
-                continue
+            if prefetched_contexts is not None and cjid in prefetched_contexts:
+                payload, meta = prefetched_contexts[cjid]
+            else:
+                try:
+                    payload, meta = client.fetch_job_annotation_context(cvat_job.id)
+                except CvatNotFoundError:
+                    continue
+                if prefetched_contexts is not None:
+                    prefetched_contexts[cjid] = (payload, meta)
             for sample, raw_copy, frames in entries:
                 cnt = client.count_objects_from_context(
                     payload,
@@ -133,7 +186,10 @@ def _sync_checked_sample_counts(
     with transaction.atomic():
         locked_samples = (
             AuditSample.objects.select_for_update(of=("self",))
+            .select_related("job")
             .filter(pk__in=sorted(counted), checked_object_count__isnull=True)
+            .exclude(result=AuditSample.Result.REJECT)
+            .exclude(job__status__in=_FROZEN_SAMPLE_BACKFILL_EXCLUDED_JOB_STATUSES)
             .order_by("id")
         )
         to_update: list[AuditSample] = []
@@ -176,6 +232,7 @@ def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool 
     if new_count != job.object_count:
         job.object_count = new_count
         changed = True
+    was_sync_pending = bool(job.count_sync_pending)
     if job.count_sync_pending:
         job.count_sync_pending = False
         changed = True
@@ -184,9 +241,27 @@ def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool 
             job.last_counted_objects = new_count
             changed = True
         return changed
-    if new_count > job.last_counted_objects:
-        delta = new_count - job.last_counted_objects
-        is_rework = job.total_rework_rounds > 0 or job.rework_round > 0
+    is_rework = job.total_rework_rounds > 0 or job.rework_round > 0
+    if was_sync_pending:
+        if is_rework:
+            if job.rework_scope == ReworkScope.FULL:
+                credited = max(0, new_count - job.round_credited_objects)
+            else:
+                active_round = max(job.total_rework_rounds, job.rework_round) - 1
+                active_errs = (
+                    list(job.review_errors.filter(rework_round=active_round, is_voided=False).order_by("id"))
+                    if active_round >= 0
+                    else []
+                )
+                existing_targets, missing_targets = _count_unique_error_targets(active_errs)
+                total_added = job.round_credited_objects + max(0, new_count - job.last_counted_objects)
+                target_round_work = existing_targets + max(missing_targets, total_added)
+                credited = max(0, target_round_work - job.round_credited_objects)
+        else:
+            credited = max(0, new_count - job.last_counted_objects)
+    else:
+        credited = max(0, new_count - job.last_counted_objects)
+    if credited > 0:
         credit_at = (
             timezone.now()
             if job.status in ACTIVE_ANNOTATOR_STATUSES
@@ -195,14 +270,16 @@ def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool 
         record_daily_output(
             job=job,
             user=job.annotator,
-            object_count=delta,
+            object_count=credited,
             is_rework=is_rework,
             rework_round=max(job.total_rework_rounds, job.rework_round),
             source=DailyOutputRecord.Source.CVAT_SYNC,
             at=credit_at,
         )
+        job.round_credited_objects += credited
+        changed = True
+    if new_count > job.last_counted_objects:
         job.last_counted_objects = new_count
-        job.round_credited_objects += delta
         changed = True
     return changed
 

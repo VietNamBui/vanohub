@@ -231,6 +231,7 @@ def sync_batch(
 
         # Thực hiện toàn bộ HTTP I/O đếm object NGOÀI transaction.atomic(); 404 theo từng job không làm vỡ cả batch.
         fetched_counts: dict[int, int] = {}
+        prefetched_contexts: dict[int, tuple[Any, Any]] = {}
         missing_job_ids: set[int] = set()
         count_qs = batch.jobs.filter(cvat_job_id__isnull=False)
         if not count_objects:
@@ -240,7 +241,11 @@ def sync_batch(
             if cjid not in by_id:
                 continue
             try:
-                fetched_counts[cjid] = _count_job_objects_safe(client, by_id[cjid])
+                fetched_counts[cjid] = _count_job_objects_safe(
+                    client,
+                    by_id[cjid],
+                    prefetched_contexts=prefetched_contexts,
+                )
             except CvatNotFoundError:
                 missing_job_ids.add(cjid)
 
@@ -283,6 +288,7 @@ def sync_batch(
                     continue
 
                 obj_count = fetched_counts.get(job.cvat_job_id)
+                job_meta = prefetched_contexts.get(job.cvat_job_id, (None, None))[1]
                 issue_snap, issue_err = prefetched_issues.get(job.cvat_job_id, (None, None))
                 prev_status = job.status
                 if _apply_cvat_state(
@@ -290,6 +296,7 @@ def sync_batch(
                     cvat_job,
                     actor,
                     object_count=obj_count,
+                    job_meta=job_meta,
                     linked=linked,
                     issue_snapshot=issue_snap,
                     issue_fetch_error=issue_err,
@@ -317,7 +324,13 @@ def sync_batch(
 
         if count_objects:
             present_by_id = {cjid: payload for cjid, payload in by_id.items() if cjid not in missing_job_ids}
-            _sync_checked_sample_counts(client, present_by_id, project=project, batch=batch)
+            _sync_checked_sample_counts(
+                client,
+                present_by_id,
+                project=project,
+                batch=batch,
+                prefetched_contexts=prefetched_contexts,
+            )
 
         batch.source_missing = locked_batch.source_missing
         batch.last_synced_at = locked_batch.last_synced_at

@@ -464,10 +464,13 @@ class FormulaAndDailyOutputTests(TestCase):
         )
         s_cvat = ensure_qc2_sample(cvat_job)
         assert s_cvat is not None
-        self.qc2.post(
-            self.f.url(f"audit-samples/{s_cvat.id}/reject/"),
-            {"errors": [{"category": self.f.category.id, "verdict": "fail"}]},
-            format="json",
+        self.assertEqual(
+            self.qc2.post(
+                self.f.url(f"audit-samples/{s_cvat.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "frame_number": s_cvat.frames[0], "verdict": "fail"}]},
+                format="json",
+            ).status_code,
+            200,
         )
         qc1_a_after = self.qc1.get(self.f.url("qc1-summary/?scope=mine")).data
         self.assertEqual(qc1_a_after["qc2_escape_errors"], 1)
@@ -1231,6 +1234,83 @@ class KpiCompletionTests(TestCase):
         self.assertIn("open_critical_errors", crit_codes)
         self.assertEqual(ov_crit["quality_gate"]["open_critical_errors"], 1)
 
+    def test_cl12_reconciles_latest_sample_healing_and_critical_parity(self) -> None:
+        from analytics.kpi import evaluate_single_batch_cl12
+
+        now = timezone.now()
+        self.f.project.quality_cl_threshold = Decimal("95.00")
+        self.f.project.defect_rate_threshold = Decimal("5.00")
+        self.f.project.save(update_fields=["quality_cl_threshold", "defect_rate_threshold"])
+
+        # Round 0 fails (90% CL, 10% defect) -> both overview and batch CL12 fail.
+        job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9010)
+        s0 = ensure_qc2_sample(job)
+        assert s0 is not None
+        s0.result = AuditSample.Result.REJECT
+        s0.checked_object_count = 10
+        s0.reviewed_by = self.f.qc2
+        s0.reviewed_at = now
+        s0.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+        ReviewError.objects.create(
+            job=job,
+            audit_sample=s0,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s0.frames[0],
+            cvat_object_id=1,
+            severity=Severity.CRITICAL,
+            verdict=ErrorVerdict.FAIL,
+        )
+
+        # Round 1 rework passes clean (100% CL, 0% defect) -> heals BOTH overview and batch CL12.
+        job.rework_round = 1
+        job.total_rework_rounds = 1
+        job.status = JobStatus.PENDING_QC2
+        job.save(update_fields=["rework_round", "total_rework_rounds", "status"])
+        s1 = ensure_qc2_sample(job)
+        assert s1 is not None
+        s1.result = AuditSample.Result.PASS
+        s1.checked_object_count = 10
+        s1.reviewed_by = self.f.qc2
+        s1.reviewed_at = now + timedelta(minutes=5)
+        s1.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+        job.status = JobStatus.APPROVED
+        job.save(update_fields=["status"])
+
+        ov_healed = self.pm.get(self.f.url("overview/")).data
+        batch_healed = evaluate_single_batch_cl12(self.f.project, self.f.batch.id)
+        self.assertEqual(ov_healed["metrics"]["quality_cl"]["value"], 100.0)
+        self.assertEqual(ov_healed["quality_gate"]["status"], "pass")
+        self.assertEqual(ov_healed["quality_gate"]["open_critical_errors"], 0)
+        self.assertEqual(batch_healed["status"], "pass")
+        self.assertEqual(batch_healed["open_critical_errors"], 0)
+
+        # Latest sample critical error on an APPROVED job fails BOTH overview and batch CL12.
+        ReviewError.objects.create(
+            job=job,
+            audit_sample=s1,
+            stage=ReviewStage.QC2,
+            rework_round=1,
+            category=self.f.category,
+            frame_number=s1.frames[0],
+            cvat_object_id=2,
+            severity=Severity.CRITICAL,
+            verdict=ErrorVerdict.FAIL,
+        )
+        ov_latest_crit = self.pm.get(self.f.url("overview/")).data
+        batch_latest_crit = evaluate_single_batch_cl12(self.f.project, self.f.batch.id)
+        self.assertEqual(ov_latest_crit["quality_gate"]["status"], "fail")
+        self.assertEqual(ov_latest_crit["quality_gate"]["open_critical_errors"], 1)
+        self.assertEqual(batch_latest_crit["status"], "fail")
+        self.assertEqual(batch_latest_crit["open_critical_errors"], 1)
+
+        # Delivered jobs no longer count as open critical errors on overview.
+        job.status = JobStatus.DELIVERED
+        job.save(update_fields=["status"])
+        ov_delivered = self.pm.get(self.f.url("overview/")).data
+        self.assertEqual(ov_delivered["quality_gate"]["open_critical_errors"], 0)
+
     def test_qc1_summary_counts_cvat_synced_decisions(self) -> None:
         job = self.f.job(status=JobStatus.QC1_PASSED, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
         ActivityLog.record(
@@ -1387,3 +1467,605 @@ class KpiCompletionTests(TestCase):
         self.assertEqual(by_day[yesterday.isoformat()]["first_pass_per_hour"], 50.0)
         self.assertEqual(by_day[today.isoformat()]["first_pass_per_hour"], 50.0)
         self.assertEqual(res["avg_productivity"]["measured_objects"], 100)
+
+    def test_workflow_timings_end_to_end_real_http_endpoints(self) -> None:
+        now = timezone.now()
+        job = Job.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=self.f.batch,
+            name="J_E2E",
+            status=JobStatus.PENDING_ANNOTATION,
+            annotator=None,
+            frame_count=5,
+        )
+
+        def at(hours_ago: int):
+            return patch("django.utils.timezone.now", return_value=now - timedelta(hours=hours_ago))
+
+        with at(12):
+            r = self.ann1.post(self.f.url("annotator/jobs/claim/"), {}, format="json")
+            self.assertEqual(r.status_code, 200, r.data)
+            self.assertEqual(r.data["id"], job.id)
+        with at(11):
+            self.assertEqual(self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
+        with at(9):
+            self.assertEqual(
+                self.qc1.post(
+                    self.f.url(f"qc1/jobs/{job.id}/reject/"),
+                    {"errors": [{"category": self.f.category.id, "description": "err1"}]},
+                    format="json",
+                ).status_code,
+                200,
+            )
+        with at(6):
+            self.assertEqual(self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
+        with at(5):
+            self.assertEqual(self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/pass/"), {}, format="json").status_code, 200)
+        with at(4):
+            self.assertEqual(
+                self.pm.post(self.f.url(f"batches/{self.f.batch.id}/confirm-qc2/"), {}, format="json").status_code,
+                200,
+            )
+        s1 = AuditSample.objects.get(job=job, result=AuditSample.Result.PENDING)
+        AuditSample.objects.filter(pk=s1.pk).update(created_at=now - timedelta(hours=4))
+        with at(3):
+            self.assertEqual(
+                self.qc2.post(
+                    self.f.url(f"audit-samples/{s1.id}/reject/"),
+                    {"errors": [{"category": self.f.category.id, "frame_number": s1.frames[0]}]},
+                    format="json",
+                ).status_code,
+                200,
+            )
+        with at(2):
+            self.assertEqual(self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
+        with at(1):
+            self.assertEqual(self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/pass/"), {}, format="json").status_code, 200)
+        s2 = AuditSample.objects.get(job=job, result=AuditSample.Result.PENDING)
+        AuditSample.objects.filter(pk=s2.pk).update(created_at=now - timedelta(hours=1))
+        with at(0):
+            self.assertEqual(self.qc2.post(self.f.url(f"audit-samples/{s2.id}/pass/"), {}, format="json").status_code, 200)
+            ov = self.pm.get(self.f.url("overview/?period=week")).data
+            ann = self.ann1.get(self.f.url("annotator/analytics/?range=7d")).data
+
+        # RW05/RW06: QC1 rework (9h->6h = 3h) + QC2 rework (3h->2h = 1h) => mean 2.0h, median 2.0h, count 2
+        self.assertEqual(ov["metrics"]["avg_rework_hours"]["value"], 2.0)
+        self.assertEqual(ov["metrics"]["avg_rework_hours"]["median_hours"], 2.0)
+        self.assertEqual(ov["metrics"]["avg_rework_hours"]["count"], 2)
+        self.assertEqual(ann["rework_cycle"], {"median_hours": 2.0, "mean_hours": 2.0, "count": 2})
+
+        # NS07: annotation_to_qc1 = [2h, 1h, 1h] => median 1.0, count 3; qc1_passed_to_qc2 = [1h, 0h] => count 2; qc2_review = [1h, 1h] => median 1.0
+        step_wait = ov["workflow_timings"]["step_wait"]
+        self.assertEqual(step_wait["annotation_to_qc1"]["median_hours"], 1.0)
+        self.assertEqual(step_wait["annotation_to_qc1"]["count"], 3)
+        self.assertEqual(step_wait["qc1_passed_to_qc2"]["count"], 2)
+        self.assertEqual(step_wait["qc2_review"]["median_hours"], 1.0)
+        self.assertEqual(step_wait["qc2_review"]["count"], 2)
+
+        # NS08: claim (-12h) -> qc2.pass (0h) = 12.0h
+        self.assertEqual(ov["metrics"]["end_to_end_cycle_hours"]["value"], 12.0)
+        self.assertEqual(ov["metrics"]["end_to_end_cycle_hours"]["count"], 1)
+
+    def test_annotator_rework_cycle_query_scoping_and_out_of_window_samples(self) -> None:
+        from analytics.kpi import annotator_rework_cycle, workflow_timings
+
+        now = timezone.now()
+        since = now - timedelta(days=7)
+
+        # Noise belonging to ann2 + historical AuditSample outside [since, until]
+        j2 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=5, cvat_job_id=9020)
+        l_rej = ActivityLog.record(
+            project=self.f.project, actor=self.f.qc1, action="qc1.reject", target=j2, job=j2, after={"status": JobStatus.REWORK}
+        )
+        l_sub = ActivityLog.record(
+            project=self.f.project, actor=self.f.ann2, action="job.status", target=j2, job=j2, after={"status": JobStatus.PENDING_QC1}
+        )
+        ActivityLog.objects.filter(pk=l_rej.pk).update(created_at=now - timedelta(hours=5))
+        ActivityLog.objects.filter(pk=l_sub.pk).update(created_at=now - timedelta(hours=2))
+
+        old_sample = ensure_qc2_sample(j2)
+        assert old_sample is not None
+        AuditSample.objects.filter(pk=old_sample.pk).update(
+            created_at=now - timedelta(days=30),
+            reviewed_at=now - timedelta(days=29),
+            reviewed_by=self.f.qc2,
+            result=AuditSample.Result.PASS,
+        )
+
+        # ann1 has no submissions in window -> short-circuits in exactly 1 query without scanning other jobs or AuditSample
+        with self.assertNumQueries(1):
+            empty_rc = annotator_rework_cycle(self.f.project, self.f.ann1, since, now)
+        self.assertEqual(empty_rc, {"median_hours": None, "mean_hours": None, "count": 0})
+
+        # ann2 has 1 rework submission -> 2 queries total (distinct job_ids + scoped ActivityLog), zero AuditSample queries
+        with self.assertNumQueries(2):
+            ann2_rc = annotator_rework_cycle(self.f.project, self.f.ann2, since, now)
+        self.assertEqual(ann2_rc, {"median_hours": 3.0, "mean_hours": 3.0, "count": 1})
+
+        # Out-of-window AuditSample is excluded by the bounded DB filter
+        timings = workflow_timings(self.f.project, since, now)
+        self.assertEqual(timings["step_wait"]["qc2_review"]["count"], 0)
+
+    def test_member_kpi_custom_date_range_workdays_and_pm_not_implied_as_qc2(self) -> None:
+        from accounts.datetime_utils import app_timezone
+
+        tz = app_timezone()
+        # 2026-11-23 (Mon) .. 2026-11-29 (Sun) = 7 calendar days -> 6 Mon-Sat workdays
+        mid_ts = datetime(2026, 11, 25, 10, 0, tzinfo=tz)
+
+        self.f.project.kpi_annotation_target = 10
+        self.f.project.kpi_qc1_target = 1
+        self.f.project.kpi_qc2_target = 1
+        self.f.project.save(update_fields=["kpi_annotation_target", "kpi_qc1_target", "kpi_qc2_target"])
+
+        # Give qc1 6 decisions (meets 1*6=6) and qc2 6 reviewed samples (meets 1*6=6); pm reviews 1 sample but is NOT direct QC2
+        for idx in range(6):
+            j = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=3, cvat_job_id=9100 + idx)
+            log = ActivityLog.record(
+                project=self.f.project,
+                actor=self.f.qc1,
+                action="qc1.pass",
+                target=j,
+                job=j,
+                after={"status": JobStatus.QC1_PASSED},
+            )
+            ActivityLog.objects.filter(pk=log.pk).update(created_at=mid_ts)
+            s = ensure_qc2_sample(j)
+            assert s is not None
+            AuditSample.objects.filter(pk=s.pk).update(
+                result=AuditSample.Result.PASS,
+                reviewed_by=self.f.qc2,
+                reviewed_at=mid_ts,
+            )
+
+        pm_job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=3, cvat_job_id=9199)
+        pm_sample = ensure_qc2_sample(pm_job)
+        assert pm_sample is not None
+        AuditSample.objects.filter(pk=pm_sample.pk).update(
+            result=AuditSample.Result.PASS,
+            reviewed_by=self.f.pm,
+            reviewed_at=mid_ts,
+        )
+
+        ov = self.pm.get(self.f.url("overview/?date_from=2026-11-23&date_to=2026-11-29")).data
+        comp = ov["metrics"]["kpi_compliance_rate"]
+        self.assertEqual(comp["workdays"], 6)
+        # 2 annotators (0/60) + 1 qc1 (6/6) + 1 direct qc2 (6/6) = 4 evaluated, 2 met (PM excluded from QC2)
+        self.assertEqual(comp["evaluated"], 4)
+        self.assertEqual(comp["met"], 2)
+        self.assertEqual(comp["value"], 50.0)
+        self.assertEqual(ov["kpi_targets"]["qc2"]["members"], 1)
+        self.assertEqual(ov["kpi_targets"]["qc2"]["actual_total"], 6)
+        self.assertEqual(ov["kpi_targets"]["qc1"]["members"], 1)
+        self.assertEqual(ov["kpi_targets"]["qc1"]["actual_total"], 6)
+        self.assertEqual(ov["kpi_targets"]["annotator"]["members"], 2)
+
+
+class AnalyticsRegressionFixTests(TestCase):
+    """Kiểm thử hồi quy: work_date 7/30 ngày, cross-midnight clamp, multi-day CVAT_SYNC, clamp CL02/CL11, DA03 và tối ưu query."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture()
+        self.pm = self.f.client(self.f.pm)
+        self.qc1 = self.f.client(self.f.qc1)
+        self.qc2 = self.f.client(self.f.qc2)
+        self.ann1 = self.f.client(self.f.ann1)
+
+    def test_output_date_bounds_exact_7_and_30_inclusive_days(self) -> None:
+        from datetime import time as dt_time
+
+        from accounts.datetime_utils import app_timezone, local_date
+
+        tz = app_timezone()
+        fixed_now = datetime(2026, 11, 29, 12, 0, tzinfo=tz)
+        today = local_date(fixed_now)
+
+        self.f.project.kpi_annotation_target = 10
+        self.f.project.save(update_fields=["kpi_annotation_target"])
+        team = Team.objects.create(project=self.f.project, name="Team Window")
+        TeamMember.objects.create(team=team, user=self.f.ann1)
+
+        job = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann1, object_count=500)
+        # Day today - 7 (outside 7-day inclusive window [today-6 .. today], inside 30-day window)
+        record_daily_output(
+            job=job,
+            user=self.f.ann1,
+            object_count=50,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(today - timedelta(days=7), dt_time(10, 0), tzinfo=tz),
+        )
+        # Day today - 6 (boundary day included in 7-day window)
+        record_daily_output(
+            job=job,
+            user=self.f.ann1,
+            object_count=40,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(today - timedelta(days=6), dt_time(10, 0), tzinfo=tz),
+        )
+        # Day today - 30 (outside 30-day inclusive window [today-29 .. today])
+        record_daily_output(
+            job=job,
+            user=self.f.ann1,
+            object_count=100,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(today - timedelta(days=30), dt_time(10, 0), tzinfo=tz),
+        )
+        # Day today - 29 (boundary day included in 30-day window)
+        record_daily_output(
+            job=job,
+            user=self.f.ann1,
+            object_count=30,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(today - timedelta(days=29), dt_time(10, 0), tzinfo=tz),
+        )
+
+        with patch("django.utils.timezone.now", return_value=fixed_now):
+            ov_w = self.pm.get(self.f.url("overview/?period=week")).data
+            self.assertEqual(ov_w["kpi_targets"]["annotator"]["actual_total"], 40)
+
+            ov_m = self.pm.get(self.f.url("overview/?period=month")).data
+            self.assertEqual(ov_m["kpi_targets"]["annotator"]["actual_total"], 40 + 50 + 30)
+
+            tr_w = self.pm.get(self.f.url("team-ranking/?period=week")).data
+            self.assertEqual(tr_w["rows"][0]["period_objects"], 40)
+
+            tr_m = self.pm.get(self.f.url("team-ranking/?period=month")).data
+            self.assertEqual(tr_m["rows"][0]["period_objects"], 120)
+
+            mp_w = self.pm.get(self.f.url("member-performance/?period=week")).data
+            ann1_w = next(r for r in mp_w if r["user"]["id"] == self.f.ann1.id)
+            self.assertEqual(ann1_w["period_objects"], 40)
+
+            ov_d = self.pm.get(self.f.url("overview/?period=day")).data
+            self.assertEqual(ov_d["kpi_targets"]["annotator"]["actual_total"], 0)
+
+    def test_annotator_same_day_late_night_short_session_stays_within_submit_day(self) -> None:
+        from datetime import time as dt_time
+
+        from accounts.datetime_utils import app_timezone, local_date
+
+        tz = app_timezone()
+        fixed_now = datetime(2026, 11, 29, 23, 59, tzinfo=tz)
+        today = local_date(fixed_now)
+
+        # Earlier session on Day D: 23:30 -> 23:50 (20 mins)
+        j1 = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, object_count=60)
+        l1_s = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j1,
+            job=j1,
+            after={"status": JobStatus.ANNOTATING},
+        )
+        l1_e = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j1,
+            job=j1,
+            after={"status": JobStatus.PENDING_QC1, "event": "annotator.submit", "rework_round": 0},
+        )
+        ActivityLog.objects.filter(pk=l1_s.pk).update(created_at=datetime.combine(today, dt_time(23, 30), tzinfo=tz))
+        ActivityLog.objects.filter(pk=l1_e.pk).update(created_at=datetime.combine(today, dt_time(23, 50), tzinfo=tz))
+        record_daily_output(
+            job=j1,
+            user=self.f.ann1,
+            object_count=60,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(today, dt_time(23, 50), tzinfo=tz),
+        )
+
+        # Short late-night session on Day D: 23:55 -> 23:57 (< 15m, must slide backward to [23:45, 24:00) on Day D)
+        j2 = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, object_count=90)
+        l2_s = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j2,
+            job=j2,
+            after={"status": JobStatus.ANNOTATING},
+        )
+        l2_e = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j2,
+            job=j2,
+            after={"status": JobStatus.PENDING_QC1, "event": "annotator.submit", "rework_round": 0},
+        )
+        ActivityLog.objects.filter(pk=l2_s.pk).update(created_at=datetime.combine(today, dt_time(23, 55), tzinfo=tz))
+        ActivityLog.objects.filter(pk=l2_e.pk).update(created_at=datetime.combine(today, dt_time(23, 57), tzinfo=tz))
+        record_daily_output(
+            job=j2,
+            user=self.f.ann1,
+            object_count=90,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(today, dt_time(23, 57), tzinfo=tz),
+        )
+
+        with patch("django.utils.timezone.now", return_value=fixed_now):
+            res = self.ann1.get(self.f.url("annotator/analytics/?range=7d")).data
+        today_row = res["daily_productivity"][-1]
+        # Merged [23:30, 23:50) + [23:45, 24:00) = 30 mins = 0.5h; zero loss of j2's 90 objects!
+        self.assertEqual(today_row["hours"], 0.5)
+        self.assertEqual(today_row["measured_objects"], 150)
+        self.assertEqual(res["avg_productivity"]["measured_objects"], 150)
+
+    def test_annotator_multiday_presubmit_cvat_sync_attributed_without_double_count(self) -> None:
+        from datetime import time as dt_time
+
+        from accounts.datetime_utils import app_timezone
+
+        tz = app_timezone()
+        day_d0 = datetime(2026, 11, 25, 10, 0, tzinfo=tz).date()
+        day_d1 = datetime(2026, 11, 26, 10, 0, tzinfo=tz).date()
+        day_d2 = datetime(2026, 11, 27, 10, 0, tzinfo=tz).date()
+        fixed_now = datetime(2026, 11, 29, 12, 0, tzinfo=tz)
+
+        # First-pass job: started D0 22:00 (CVAT_SYNC=80 on D0), submitted D1 02:00 (SUBMIT=20 on D1) -> 100 measured
+        j_fp = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, object_count=100)
+        l_fp_s = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j_fp,
+            job=j_fp,
+            after={"status": JobStatus.ANNOTATING},
+        )
+        l_fp_e = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j_fp,
+            job=j_fp,
+            after={"status": JobStatus.PENDING_QC1, "event": "annotator.submit", "rework_round": 0},
+        )
+        ActivityLog.objects.filter(pk=l_fp_s.pk).update(created_at=datetime.combine(day_d0, dt_time(22, 0), tzinfo=tz))
+        ActivityLog.objects.filter(pk=l_fp_e.pk).update(created_at=datetime.combine(day_d1, dt_time(2, 0), tzinfo=tz))
+        record_daily_output(
+            job=j_fp,
+            user=self.f.ann1,
+            object_count=80,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=datetime.combine(day_d0, dt_time(23, 0), tzinfo=tz),
+        )
+        record_daily_output(
+            job=j_fp,
+            user=self.f.ann1,
+            object_count=20,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(day_d1, dt_time(2, 0), tzinfo=tz),
+        )
+
+        # Rework job: round 1 submitted on D1 (CVAT_SYNC=10 + SUBMIT=5), round 2 started D1 22:00 and submitted D2 02:00 (SUBMIT=15)
+        j_rw = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, rework_round=2, total_rework_rounds=2)
+        l_rw1_s = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j_rw,
+            job=j_rw,
+            after={"status": JobStatus.ANNOTATING},
+        )
+        l_rw1_e = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j_rw,
+            job=j_rw,
+            after={"status": JobStatus.PENDING_QC1, "event": "annotator.resubmit", "rework_round": 1},
+        )
+        l_rw2_s = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j_rw,
+            job=j_rw,
+            after={"status": JobStatus.ANNOTATING},
+        )
+        l_rw2_e = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=j_rw,
+            job=j_rw,
+            after={"status": JobStatus.PENDING_QC1, "event": "annotator.resubmit", "rework_round": 2},
+        )
+        ActivityLog.objects.filter(pk=l_rw1_s.pk).update(created_at=datetime.combine(day_d1, dt_time(9, 0), tzinfo=tz))
+        ActivityLog.objects.filter(pk=l_rw1_e.pk).update(created_at=datetime.combine(day_d1, dt_time(10, 0), tzinfo=tz))
+        ActivityLog.objects.filter(pk=l_rw2_s.pk).update(created_at=datetime.combine(day_d1, dt_time(22, 0), tzinfo=tz))
+        ActivityLog.objects.filter(pk=l_rw2_e.pk).update(created_at=datetime.combine(day_d2, dt_time(2, 0), tzinfo=tz))
+        record_daily_output(
+            job=j_rw,
+            user=self.f.ann1,
+            object_count=10,
+            is_rework=True,
+            rework_round=1,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=datetime.combine(day_d1, dt_time(9, 30), tzinfo=tz),
+        )
+        record_daily_output(
+            job=j_rw,
+            user=self.f.ann1,
+            object_count=5,
+            is_rework=True,
+            rework_round=1,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(day_d1, dt_time(10, 0), tzinfo=tz),
+        )
+        record_daily_output(
+            job=j_rw,
+            user=self.f.ann1,
+            object_count=15,
+            is_rework=True,
+            rework_round=2,
+            source=DailyOutputRecord.Source.SUBMIT,
+            at=datetime.combine(day_d2, dt_time(2, 0), tzinfo=tz),
+        )
+
+        with patch("django.utils.timezone.now", return_value=fixed_now):
+            res = self.ann1.get(self.f.url("annotator/analytics/?range=7d")).data
+        by_day = {row["date"]: row for row in res["daily_productivity"]}
+        # j_fp: 2h on D0 (50 measured, 25.0/h), 2h on D1 (50 measured, 25.0/h) -> total 100
+        self.assertEqual(by_day[day_d0.isoformat()]["first_pass_per_hour"], 25.0)
+        self.assertEqual(by_day[day_d1.isoformat()]["first_pass_per_hour"], 25.0)
+        # Total measured across D0..D2 = 100 (j_fp) + 10 + 5 + 15 (j_rw, no double count of D1 CVAT_SYNC!) = 130
+        self.assertEqual(res["avg_productivity"]["measured_objects"], 130)
+
+    def test_cl02_cl11_clamped_and_aggregate_sample_targets_compat(self) -> None:
+        from analytics.metrics import _aggregate_sample_targets, _qc2_quality_metrics_for_sample_ids
+
+        job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9501)
+        sample = ensure_qc2_sample(job)
+        assert sample is not None
+        sample.result = AuditSample.Result.REJECT
+        sample.checked_object_count = 2
+        sample.reviewed_by = self.f.qc2
+        sample.reviewed_at = timezone.now()
+        sample.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+
+        # 4 distinct FAIL targets against checked_object_count=2 -> raw 200% defect / -100% quality_cl -> clamped [0.0, 100.0]
+        created_errs = [
+            ReviewError.objects.create(
+                job=job,
+                audit_sample=sample,
+                stage=ReviewStage.QC2,
+                rework_round=0,
+                category=self.f.category,
+                frame_number=sample.frames[0],
+                cvat_object_id=100 + idx,
+                severity=Severity.CRITICAL,
+                verdict=ErrorVerdict.FAIL,
+            )
+            for idx in range(4)
+        ]
+        agg = _aggregate_sample_targets(created_errs)
+        self.assertEqual(agg["fail_total"], 4)
+
+        cl = _qc2_quality_metrics_for_sample_ids([sample.id])
+        self.assertEqual(cl["quality_cl"]["value"], 0.0)
+        self.assertEqual(cl["defect_error_rate"]["value"], 100.0)
+        self.assertEqual(cl["defect_rate_by_severity"]["value"][Severity.CRITICAL], 100.0)
+        self.assertEqual(_qc2_quality_metrics_for_sample_ids([])["quality_cl"]["status"], "pending_definition")
+
+    def test_da03_overdue_datasets_count_in_overview(self) -> None:
+        now = timezone.now()
+        # self.f.dataset has deadline=None -> not overdue
+        ds_empty_overdue = Dataset.objects.create(
+            project=self.f.project, name="DS Empty Overdue", deadline=now - timedelta(hours=2)
+        )
+        ds_open_overdue = Dataset.objects.create(
+            project=self.f.project, name="DS Open Overdue", deadline=now - timedelta(days=1)
+        )
+        ds_done_overdue = Dataset.objects.create(
+            project=self.f.project, name="DS Done Overdue", deadline=now - timedelta(days=1)
+        )
+        ds_future = Dataset.objects.create(
+            project=self.f.project, name="DS Future", deadline=now + timedelta(days=3)
+        )
+        self.assertIsNotNone(ds_empty_overdue.id)
+        self.assertIsNotNone(ds_future.id)
+
+        b_open = Batch.objects.create(project=self.f.project, dataset=ds_open_overdue, name="B_OPEN")
+        b_done = Batch.objects.create(project=self.f.project, dataset=ds_done_overdue, name="B_DONE")
+        Job.objects.create(
+            project=self.f.project, dataset=ds_open_overdue, batch=b_open, name="J_DONE_1", status=JobStatus.APPROVED
+        )
+        Job.objects.create(
+            project=self.f.project, dataset=ds_open_overdue, batch=b_open, name="J_OPEN_1", status=JobStatus.PENDING_QC1
+        )
+        Job.objects.create(
+            project=self.f.project, dataset=ds_done_overdue, batch=b_done, name="J_DONE_2", status=JobStatus.DELIVERED
+        )
+
+        ov = self.pm.get(self.f.url("overview/")).data
+        self.assertEqual(ov["counts"]["datasets"], 5)
+        self.assertEqual(ov["counts"]["overdue_datasets"], 2)
+
+    def test_query_optimizations_qc1_escape_latest_sample_ids_and_prefetched_submit_logs(self) -> None:
+        from analytics.kpi import annotator_rework_cycle
+        from analytics.metrics import _latest_decided_sample_ids
+        from analytics.views.qc import _qc1_escape_summary
+
+        now = timezone.now()
+        since = now - timedelta(days=7)
+
+        # Unrelated job with qc1.pass ActivityLog must not prevent short-circuit when no samples/errors exist in window
+        unrelated = self.f.job(status=JobStatus.QC1_PASSED, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
+        ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.qc1,
+            action="qc1.pass",
+            target=unrelated,
+            job=unrelated,
+            after={"status": JobStatus.QC1_PASSED},
+        )
+        # Empty decided_samples & empty qc2_errors -> only 2 queries (AuditSample + ReviewError), zero ActivityLog queries
+        with self.assertNumQueries(2):
+            res_empty = _qc1_escape_summary(self.f.project, self.f.qc1, "mine", since, now)
+        self.assertEqual(res_empty, (0, 0, None, 0, []))
+
+        # annotator_rework_cycle with prefetched empty submit_logs runs 0 queries
+        with self.assertNumQueries(0):
+            rc_empty = annotator_rework_cycle(self.f.project, self.f.ann1, since, now, submit_logs=[])
+        self.assertEqual(rc_empty, {"median_hours": None, "mean_hours": None, "count": 0})
+
+        # ProjectOverviewView & Qc2SummaryView call _latest_decided_sample_ids at most once per request
+        with patch("analytics.views.pm._latest_decided_sample_ids", wraps=_latest_decided_sample_ids) as spy_pm:
+            self.assertEqual(self.pm.get(self.f.url("overview/")).status_code, 200)
+            self.assertEqual(spy_pm.call_count, 1)
+
+        with patch("analytics.views.qc._latest_decided_sample_ids", wraps=_latest_decided_sample_ids) as spy_qc:
+            self.assertEqual(self.pm.get(self.f.url("qc2-summary/")).status_code, 200)
+            self.assertEqual(spy_qc.call_count, 1)
+
+        with patch("analytics.views.annotator.annotator_rework_cycle", wraps=annotator_rework_cycle) as spy_rc:
+            self.assertEqual(self.ann1.get(self.f.url("annotator/analytics/?range=7d")).status_code, 200)
+            self.assertEqual(spy_rc.call_count, 1)
+            self.assertIsNotNone(spy_rc.call_args.kwargs.get("submit_logs"))
+
+    def test_dh06_does_not_double_count_late_submitted_job_rejected_to_rework(self) -> None:
+        now = timezone.now()
+        past_deadline = now - timedelta(hours=4)
+        job = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            deadline=past_deadline,
+            submitted_at=now - timedelta(hours=2),
+            rework_round=1,
+            total_rework_rounds=1,
+        )
+        ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=job,
+            job=job,
+            after={"status": JobStatus.PENDING_QC1, "deadline": past_deadline.isoformat()},
+        )
+        dash = self.ann1.get(self.f.url("annotator/dashboard/")).data
+        self.assertEqual(dash["counts"]["overdue"], 1)
+        self.assertEqual(dash["kpi_summary"]["on_time_count"], 0)
+        self.assertEqual(dash["kpi_summary"]["submitted_total"], 1)
+        self.assertEqual(dash["kpi_summary"]["on_time_pct"], 0.0)

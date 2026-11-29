@@ -192,18 +192,19 @@ def _prefetch_submit_cvat_state(
     *,
     project: Any,
     client: Any = None,
-) -> tuple[bool, int | None, bool]:
+) -> tuple[bool, int | None, Any, bool]:
     """Refresh CVAT issues (if issue gate enabled) and count CVAT objects outside DB transactions.
 
     Both calls are strictly fail-open on CvatError to protect submitted_at / WIP / DH05 / DH06.
-    Returns `(issue_sync_warning, fetched_object_count, object_count_sync_warning)`.
+    Returns `(issue_sync_warning, fetched_object_count, fetched_job_meta, object_count_sync_warning)`.
     """
     if pre_job.cvat_job_id is None:
-        return False, None, False
+        return False, None, None, False
 
     issue_sync_warning = False
     object_count_sync_warning = False
     fetched_object_count: int | None = None
+    fetched_job_meta: Any = None
 
     owned_client: Any = None
     active_client = client
@@ -223,7 +224,7 @@ def _prefetch_submit_cvat_state(
                     pre_job.cvat_job_id,
                     exc,
                 )
-                return bool(pre_job.project.issue_gate_enabled), None, True
+                return bool(pre_job.project.issue_gate_enabled), None, None, True
 
         if pre_job.project.issue_gate_enabled:
             try:
@@ -248,10 +249,27 @@ def _prefetch_submit_cvat_state(
         count_fn = getattr(active_client, "count_job_objects", None)
         if callable(count_fn):
             try:
-                if isinstance(CvatClient, type) and isinstance(active_client, CvatClient):
+                if (
+                    isinstance(CvatClient, type)
+                    and isinstance(active_client, CvatClient)
+                    and type(active_client).count_job_objects is CvatClient.count_job_objects
+                    and "count_job_objects" not in vars(active_client)
+                ):
+                    payload, fetched_job_meta = active_client.fetch_job_annotation_context(
+                        pre_job.cvat_job_id,
+                        allow_missing_meta=True,
+                    )
+                    raw_count = active_client.count_objects_from_context(
+                        payload,
+                        fetched_job_meta,
+                        start_frame=pre_job.cvat_start_frame,
+                        stop_frame=pre_job.cvat_stop_frame,
+                    )
+                elif isinstance(CvatClient, type) and isinstance(active_client, CvatClient):
                     raw_count = active_client.count_job_objects(
                         pre_job.cvat_job_id,
                         start_frame=pre_job.cvat_start_frame,
+                        stop_frame=pre_job.cvat_stop_frame,
                         allow_missing_meta=True,
                     )
                 else:
@@ -271,7 +289,7 @@ def _prefetch_submit_cvat_state(
         if owned_client is not None:
             owned_client.close()
 
-    return issue_sync_warning, fetched_object_count, object_count_sync_warning
+    return issue_sync_warning, fetched_object_count, fetched_job_meta, object_count_sync_warning
 
 
 def submit_annotation(job_id, *, project, actor, note="", object_count=None, client=None):
@@ -299,10 +317,12 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
             f"Chỉ có thể nộp bài khi job ở trạng thái Đang annotate (hiện tại: {pre_job.get_status_display()})."
         )
 
-    issue_sync_warning, cvat_fetched_count, object_count_sync_warning = _prefetch_submit_cvat_state(
-        pre_job,
-        project=project,
-        client=client,
+    issue_sync_warning, cvat_fetched_count, cvat_fetched_meta, object_count_sync_warning = (
+        _prefetch_submit_cvat_state(
+            pre_job,
+            project=project,
+            client=client,
+        )
     )
 
     with transaction.atomic():
@@ -349,6 +369,27 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
                 update_fields.append("object_count")
             elif object_count_sync_warning:
                 job.count_sync_pending = True
+            if cvat_fetched_meta is not None:
+                resolved_stop = cvat_fetched_meta.resolve_stop_frame(job.cvat_stop_frame)
+                if resolved_stop is not None and job.cvat_stop_frame != resolved_stop:
+                    job.cvat_stop_frame = resolved_stop
+                    update_fields.append("cvat_stop_frame")
+                frame_step = max(1, int(cvat_fetched_meta.frame_step or 1))
+                if job.cvat_frame_step != frame_step:
+                    job.cvat_frame_step = frame_step
+                    update_fields.append("cvat_frame_step")
+                deleted_frames = sorted(set(cvat_fetched_meta.deleted_frames))
+                if job.cvat_deleted_frames != deleted_frames:
+                    job.cvat_deleted_frames = deleted_frames
+                    update_fields.append("cvat_deleted_frames")
+                included_frames = (
+                    sorted(set(cvat_fetched_meta.included_frames))
+                    if cvat_fetched_meta.included_frames is not None
+                    else None
+                )
+                if job.cvat_included_frames != included_frames:
+                    job.cvat_included_frames = included_frames
+                    update_fields.append("cvat_included_frames")
         else:
             job.count_sync_pending = False
             if object_count is not None:
@@ -396,11 +437,16 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
                 at=job.submitted_at,
             )
 
-        # Gỡ ghim thông báo rework/deadline của job sau khi đã nộp xử lý.
+        # Gỡ ghim thông báo rework/deadline/giao việc của job sau khi đã nộp xử lý (giữ nguyên dispute chờ PM).
         UserNotification.objects.filter(
             recipient=actor,
             project=project,
             job=job,
+            category__in=[
+                UserNotification.Category.REWORK,
+                UserNotification.Category.DEADLINE,
+                UserNotification.Category.ASSIGNED,
+            ],
             is_pinned_pending=True,
         ).update(is_pinned_pending=False)
 

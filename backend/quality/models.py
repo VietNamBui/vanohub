@@ -221,6 +221,14 @@ class AuditSample(models.Model):
             ),
         ]
 
+    def clean(self):
+        super().clean()
+        if self.audit_id and self.job_id:
+            if self.audit.project_id != self.job.project_id:
+                raise ValidationError({"job": "Job không thuộc cùng organization với Audit."})
+            if self.audit.batch_id != self.job.batch_id:
+                raise ValidationError({"job": "Job không thuộc cùng task với Audit."})
+
     def __str__(self):
         return f"AuditSample #{self.pk} · {self.job}"
 
@@ -502,6 +510,8 @@ class ReviewError(models.Model):
             raise ValidationError({"job_issue": "JobIssue không thuộc cùng Job với ReviewError."})
         if self.audit_sample_id and self.job_id and self.audit_sample is not None and self.audit_sample.job_id != self.job_id:
             raise ValidationError({"audit_sample": "AuditSample không thuộc cùng Job với ReviewError."})
+        if self.category_id and self.job_id and self.category.project_id != self.job.project_id:
+            raise ValidationError({"category": "Loại lỗi không thuộc cùng organization với Job."})
 
     def __str__(self):
         return f"{self.stage} · {self.category} · {self.job}"

@@ -2,7 +2,7 @@ from datetime import timedelta
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Case, F, IntegerField, Prefetch, Q, When
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Prefetch, Q, When
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -17,7 +17,7 @@ from accounts.datetime_utils import (
     parse_int_param,
 )
 from accounts.models import Role, RoleAssignment, User
-from accounts.pagination import StandardPagination
+from accounts.pagination import OptionalPagination, StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
@@ -182,6 +182,15 @@ class AnnotatorJobViewSet(
                     issues__author_stage__in=[JobIssue.AuthorStage.QC1, JobIssue.AuthorStage.QC2],
                     issues__author=locked_user,
                 )
+                .exclude(
+                    Exists(
+                        ActivityLog.objects.filter(
+                            job=OuterRef("pk"),
+                            action__in=("issue.resolve", "issue.reopen"),
+                            actor=locked_user,
+                        )
+                    )
+                )
             )
             if team_ids:
                 # Chặn chặt theo team: chỉ nhận job thuộc task của team mình hoặc task chung (chưa gán team).
@@ -282,6 +291,7 @@ class AnnotatorRequestViewSet(
     """Yêu cầu của Annotator: phản hồi lỗi QC & báo dữ liệu bị chặn."""
 
     serializer_class = AnnotatorRequestSerializer
+    pagination_class = OptionalPagination
     lookup_value_regex = r"\d+"
     required_capabilities = {
         "list": [Cap.ANNOTATE_JOBS, Cap.MANAGE_JOBS],

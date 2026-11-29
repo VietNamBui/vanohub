@@ -14,7 +14,7 @@ from typing import Any
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 
-from accounts.models import Role, RoleAssignment, User
+from accounts.models import Role, RoleAssignment, User, expand_roles
 from jobs.models import DailyOutputRecord, Job, JobStatus
 from projects.models import ActivityLog, Batch, SamplingMethod
 
@@ -107,6 +107,62 @@ def get_stage_history(job: Job) -> tuple[set[int], set[int], set[int]]:
         elif author_stage == JobIssue.AuthorStage.QC2:
             qc2_ids.add(author_id)
 
+    issue_logs = list(
+        ActivityLog.objects.filter(
+            job=job,
+            action__in=("issue.resolve", "issue.reopen"),
+            actor_id__isnull=False,
+        ).values_list("actor_id", "after")
+    )
+    if issue_logs:
+        actor_ids = sorted({actor_id for actor_id, _ in issue_logs if isinstance(actor_id, int)})
+        raw_roles_by_actor: dict[int, list[str]] = {}
+        for uid, role in RoleAssignment.objects.filter(
+            project=job.project, user_id__in=actor_ids
+        ).values_list("user_id", "role"):
+            raw_roles_by_actor.setdefault(uid, []).append(role)
+        roles_by_actor = {uid: expand_roles(raw_roles_by_actor.get(uid, ())) for uid in actor_ids}
+
+        referenced_issue_ids = sorted({
+            iid
+            for _, after in issue_logs
+            if isinstance(after, dict)
+            and isinstance((iid := after.get("job_issue_id")), int)
+            and not isinstance(iid, bool)
+        })
+        issue_stages: dict[int, str] = {}
+        if referenced_issue_ids:
+            issue_stages = dict(
+                JobIssue.objects.filter(pk__in=referenced_issue_ids).values_list("pk", "author_stage")
+            )
+
+        for actor_id, after in issue_logs:
+            if actor_id is None:
+                continue
+            roles = roles_by_actor.get(actor_id, set())
+            issue_id = after.get("job_issue_id") if isinstance(after, dict) else None
+            issue_stage = issue_stages.get(issue_id) if isinstance(issue_id, int) else None
+            has_qc1 = Role.QC1 in roles
+            has_qc2 = Role.QC2 in roles
+            if has_qc2 and not has_qc1:
+                qc2_ids.add(actor_id)
+            elif has_qc1 and not has_qc2:
+                qc1_ids.add(actor_id)
+            elif has_qc1 and has_qc2:
+                if issue_stage == JobIssue.AuthorStage.QC2 or actor_id in qc2_ids:
+                    qc2_ids.add(actor_id)
+                elif issue_stage == JobIssue.AuthorStage.QC1:
+                    qc1_ids.add(actor_id)
+                elif job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED):
+                    qc2_ids.add(actor_id)
+                else:
+                    qc1_ids.add(actor_id)
+            else:
+                if issue_stage == JobIssue.AuthorStage.QC2 or job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED):
+                    qc2_ids.add(actor_id)
+                else:
+                    qc1_ids.add(actor_id)
+
     return annotator_ids, qc1_ids, qc2_ids
 
 
@@ -119,36 +175,28 @@ def four_eyes_conflicts(job: Job) -> set[int]:
 def pick_auditor(job: Job) -> User | None:
     """Tự giao lượt QC2 cho người có vai trò QC2 (gán trực tiếp, không tính PM kiêm QC2)
     đang giữ ít lượt chờ kiểm nhất, trừ người đã annotate / QC1 job (luật bốn mắt).
-    Khoá dòng User được chọn và kiểm tra lại quyền QC2 để chặn race với gỡ vai trò đồng thời.
+    Khoá dòng User ứng viên trước rồi mới tính tải chờ kiểm để tránh phân lệch khi tranh chấp.
     Không có ai phù hợp → để trống cho PM phân.
     """
     blocked = four_eyes_conflicts(job)
-    ordered_candidate_ids = list(
-        User.objects.filter(
-            is_active=True,
-            role_assignments__project=job.project,
-            role_assignments__role=Role.QC2,
-        )
-        .exclude(pk__in=blocked)
-        .annotate(
-            load=Count(
-                "audit_samples",
-                filter=Q(
-                    audit_samples__result=AuditSample.Result.PENDING,
-                    audit_samples__audit__project=job.project,
-                ),
+    candidate_ids = sorted(
+        set(
+            User.objects.filter(
+                is_active=True,
+                role_assignments__project=job.project,
+                role_assignments__role=Role.QC2,
             )
+            .exclude(pk__in=blocked)
+            .values_list("id", flat=True)
         )
-        .order_by("load", "id")
-        .values_list("id", flat=True)
     )
-    if not ordered_candidate_ids:
+    if not candidate_ids:
         return None
     with transaction.atomic():
         locked_users = {
             u.pk: u
             for u in User.objects.select_for_update(of=("self",))
-            .filter(pk__in=sorted(ordered_candidate_ids), is_active=True)
+            .filter(pk__in=candidate_ids, is_active=True)
             .order_by("id")
         }
         valid_qc2_ids = set(
@@ -158,10 +206,20 @@ def pick_auditor(job: Job) -> User | None:
                 user_id__in=locked_users,
             ).values_list("user_id", flat=True)
         )
-        for candidate_id in ordered_candidate_ids:
-            if candidate_id in valid_qc2_ids and candidate_id in locked_users:
-                return locked_users[candidate_id]
-    return None
+        if not valid_qc2_ids:
+            return None
+        load_by_user = dict(
+            AuditSample.objects.filter(
+                auditor_id__in=valid_qc2_ids,
+                result=AuditSample.Result.PENDING,
+                audit__project=job.project,
+            )
+            .values("auditor_id")
+            .annotate(load=Count("id"))
+            .values_list("auditor_id", "load")
+        )
+        chosen_id = min(valid_qc2_ids, key=lambda uid: (load_by_user.get(uid, 0), uid))
+        return locked_users[chosen_id]
 
 
 def pick_frames(

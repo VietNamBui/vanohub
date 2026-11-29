@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+**/.env
+backend/.env
+frontend/.env
+.venv
+frontend/node_modules
+frontend/dist
+**/__pycache__
+**/*.pyc
+.pytest_cache
+backups
+e2e
+docs
+.vscode
+.semgrep

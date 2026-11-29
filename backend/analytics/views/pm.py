@@ -1,7 +1,7 @@
 """Dashboard & KPI. Tổng hợp dữ liệu từ projects, jobs, quality, teams.
 
 QUY ƯỚC:
-- Chỉ số chưa chốt định nghĩa (CL02, CL05, CL11, NS04, DB02/DB03) trả về value=None kèm status="pending_definition".
+- CL02, CL05, CL11 trả về giá trị thực khi đã đồng bộ `AuditSample.checked_object_count` (chỉ fallback `value=None`, `status="pending_definition"` trước khi đồng bộ); NS04, DB02/DB03 chưa chốt định nghĩa nên trả về `value=None` kèm `status="pending_definition"`.
 - Múi giờ nghiệp vụ cắt ngày cố định theo Asia/Ho_Chi_Minh (settings.APP_TIME_ZONE).
 """
 
@@ -26,7 +26,6 @@ from rest_framework.views import APIView
 from accounts.datetime_utils import (
     format_local_datetime,
     format_rfc3339_utc,
-    local_date,
 )
 from accounts.models import Role, RoleAssignment, User
 from accounts.permissions import Cap, ProjectScopedViewMixin
@@ -63,7 +62,9 @@ from ..metrics import (
     REACHED_QC2,
     _format_decimal,
     _fpy_stats,
+    _latest_decided_sample_ids,
     _metric,
+    _output_date_bounds,
     _pct,
     _period_window,
     _qc2_quality_metrics,
@@ -318,7 +319,8 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
 
         samples = AuditSample.objects.filter(audit__project=project).exclude(result=AuditSample.Result.PENDING)
         qc2 = samples.aggregate(decided=Count("id"), passed=Count("id", filter=Q(result=AuditSample.Result.PASS)))
-        qc2_cl_metrics = _qc2_quality_metrics(samples)
+        latest_sample_ids = _latest_decided_sample_ids(samples)
+        qc2_cl_metrics = _qc2_quality_metrics(samples, latest_sample_ids=latest_sample_ids)
 
         submitted = ActivityLog.objects.filter(
             project=project,
@@ -329,7 +331,7 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
         ).count()
 
         workdays = period_workdays(request, since, until)
-        kpi = member_kpi(project, since, until, workdays)
+        kpi = member_kpi(project, since, until, workdays, request=request)
         timings = workflow_timings(project, since, until)
         last_sync = project.cvat_synced_at
         if last_sync is None:
@@ -344,6 +346,14 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
         dead_outbox_count = CvatAssigneeOutbox.objects.filter(
             project=project, status=CvatAssigneeOutbox.Status.DEAD
         ).count()
+        overdue_datasets = (
+            project.datasets.filter(deadline__lt=now)
+            .filter(
+                ~Exists(Job.objects.filter(dataset_id=OuterRef("pk")))
+                | Exists(Job.objects.filter(dataset_id=OuterRef("pk")).exclude(status__in=DONE))
+            )
+            .count()
+        )
         is_project_overdue = bool(
             project.deadline and project.deadline < now and (total_jobs == 0 or done_jobs < total_jobs)
         )
@@ -351,6 +361,7 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
         return Response({
             "counts": {
                 "datasets": project.datasets.count(),
+                "overdue_datasets": overdue_datasets,
                 "batches": total_batches,
                 "ready_batches": ready_batches,
                 "delivered_batches": delivered_batches,
@@ -465,7 +476,12 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
             "under_threshold_members": kpi["under_threshold_members"],
             "kpi_targets": kpi["kpi_targets"],
             "workflow_timings": timings,
-            "quality_gate": quality_gate(project, qc2_cl_metrics, critical_errors_qs=active_errors),
+            "quality_gate": quality_gate(
+                project,
+                qc2_cl_metrics,
+                critical_errors_qs=active_errors,
+                latest_sample_ids=latest_sample_ids,
+            ),
             "freshness": {
                 "last_cvat_sync_at": format_rfc3339_utc(last_sync),
                 "dead_outbox_count": dead_outbox_count,
@@ -482,6 +498,7 @@ def _period_output_context(project: Any, request: Any, user_ids: set[int]) -> tu
     now = timezone.now()
     since, until, _, _ = _period_window(request, now=now)
     workdays = period_workdays(request, since, until)
+    start_day, end_day = _output_date_bounds(since, until, request)
     period_label = str(params.get("period") or "custom")
     period_outputs: dict[int, int] = {}
     if user_ids:
@@ -490,8 +507,8 @@ def _period_output_context(project: Any, request: Any, user_ids: set[int]) -> tu
             for r in DailyOutputRecord.objects.filter(
                 project=project,
                 user_id__in=user_ids,
-                work_date__gte=local_date(since),
-                work_date__lte=local_date(until),
+                work_date__gte=start_day,
+                work_date__lte=end_day,
             )
             .values("user_id")
             .annotate(total=Sum("object_count"))

@@ -9,7 +9,7 @@ from typing import Any
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -49,22 +49,25 @@ def _assign_org_member_roles(
     linked: dict[int, User],
     auth_actor: User | None,
     pm_added: list[dict[str, Any]],
+    pm_removed: list[dict[str, Any]],
     members_added: list[dict[str, Any]],
 ) -> None:
-    """Create missing PM/Annotator RoleAssignments matching CVAT org memberships."""
+    """Reconcile PM/Annotator RoleAssignments with CVAT org memberships, revoking stale CVAT-managed PMs."""
+    active_pm_user_ids: set[int] = set()
     for membership in memberships:
         uid = _user_id(membership.get("user"))
         user = linked.get(uid) if uid is not None else None
         if user is None:
             continue
         if membership.get("role") in PM_ORG_ROLES:
+            active_pm_user_ids.add(user.pk)
             try:
                 with transaction.atomic():
                     _, added = RoleAssignment.objects.get_or_create(
                         user=user,
                         role=Role.PROJECT_MANAGER,
                         project=project,
-                        defaults={"granted_by": auth_actor},
+                        defaults={"granted_by": auth_actor, "is_cvat_managed": True},
                     )
             except IntegrityError:
                 added = False
@@ -90,6 +93,28 @@ def _assign_org_member_roles(
                 added = False
             if added:
                 members_added.append({"organization": org_name, "organization_id": project.pk, "user": user.username})
+
+    stale_pms = list(
+        RoleAssignment.objects.select_for_update(of=("self",))
+        .select_related("user")
+        .filter(project=project, role=Role.PROJECT_MANAGER, is_cvat_managed=True)
+        .exclude(user_id__in=active_pm_user_ids)
+        .order_by("id")
+    )
+    if stale_pms:
+        revoked_user_ids = sorted({ra.user_id for ra in stale_pms})
+        RoleAssignment.objects.filter(pk__in=[ra.pk for ra in stale_pms]).delete()
+        User.objects.filter(pk__in=revoked_user_ids).update(token_version=F("token_version") + 1)
+        for ra in stale_pms:
+            pm_removed.append({"organization": org_name, "organization_id": project.pk, "user": ra.user.username})
+            ActivityLog.record(
+                project=project,
+                actor=auth_actor,
+                action="member.remove_role",
+                target=ra.user,
+                before={"role": Role.PROJECT_MANAGER},
+                note="Thu hồi PM do không còn là Owner / Maintainer trên CVAT organization",
+            )
 
 
 def sync_organizations(
@@ -119,6 +144,7 @@ def sync_organizations(
         updated: list[str] = []
         updated_ids: list[int] = []
         pm_added: list[dict[str, Any]] = []
+        pm_removed: list[dict[str, Any]] = []
         members_added: list[dict[str, Any]] = []
         waiting: list[dict[str, Any]] = []
 
@@ -173,6 +199,7 @@ def sync_organizations(
                     linked=linked,
                     auth_actor=auth_actor,
                     pm_added=pm_added,
+                    pm_removed=pm_removed,
                     members_added=members_added,
                 )
             if project.cvat_synced_at is None:
@@ -190,6 +217,7 @@ def sync_organizations(
             "updated": updated,
             "updated_ids": updated_ids,
             "pm_added": pm_added,
+            "pm_removed": pm_removed,
             "members_added": members_added,
             "waiting": waiting,
         }
@@ -212,13 +240,19 @@ def _fetch_remote_org_tree(
     client: Any,
     *,
     count_objects: bool = False,
+    timeout_seconds: float | None = None,
+    prefetched_contexts: dict[int, tuple[Any, Any]] | None = None,
 ) -> list[_RemoteProjectEntry]:
     """Kéo toàn bộ dữ liệu project/task/job (+ object_count) từ CVAT NGOÀI transaction DB.
 
     Lỗi 404 (`CvatNotFoundError`) ở từng project/task/job được ghi nhận cục bộ để đánh dấu
     `source_missing=True` mà không làm gián đoạn phần còn lại của organization.
     """
-    sync_deadline = float(getattr(settings, "CVAT_SYNC_TIMEOUT_SECONDS", _DEFAULT_SYNC_TIMEOUT_SECONDS))
+    sync_deadline = (
+        float(timeout_seconds)
+        if timeout_seconds is not None
+        else float(getattr(settings, "CVAT_SYNC_TIMEOUT_SECONDS", _DEFAULT_SYNC_TIMEOUT_SECONDS))
+    )
     started = time.monotonic()
 
     def _check_deadline() -> None:
@@ -281,7 +315,11 @@ def _fetch_remote_org_tree(
                 if count_objects or cvat_job.id in pending_count_cvat_ids:
                     _check_deadline()
                     try:
-                        obj_count = _count_job_objects_safe(client, cvat_job)
+                        obj_count = _count_job_objects_safe(
+                            client,
+                            cvat_job,
+                            prefetched_contexts=prefetched_contexts,
+                        )
                     except CvatNotFoundError:
                         remote_jobs.append(_RemoteJobEntry(payload=cvat_job, missing=True))
                         continue
@@ -295,10 +333,16 @@ def _fetch_remote_org_tree(
                         started=started,
                         sync_deadline=sync_deadline,
                     )
+                job_meta = (
+                    prefetched_contexts.get(cvat_job.id, (None, None))[1]
+                    if prefetched_contexts is not None
+                    else None
+                )
                 remote_jobs.append(
                     _RemoteJobEntry(
                         payload=cvat_job,
                         object_count=obj_count,
+                        job_meta=job_meta,
                         issue_snapshot=issue_snap,
                         issue_fetch_error=issue_err,
                     )
@@ -334,8 +378,9 @@ def _upsert_org_dataset(
     elif dataset.project_id != project.id:
         return None, False
 
-    if dataset.status == DataStatus.ACTIVE:
+    if dataset.status == DataStatus.ACTIVE and not created and dataset.name != name:
         dataset.name = name
+        dataset.save(update_fields=["name"])
     return dataset, created
 
 
@@ -501,6 +546,7 @@ def _sync_org_remote_task(
             create_log_actor=None,
             create_note="Nhập từ CVAT (đồng bộ organization)",
             object_count=remote_job.object_count,
+            job_meta=remote_job.job_meta,
             issue_snapshot=remote_job.issue_snapshot,
             issue_fetch_error=remote_job.issue_fetch_error,
             skip_create_if_frozen=batch_frozen,
@@ -540,6 +586,7 @@ def sync_organization(
     count_objects: bool = False,
     *,
     cooldown_seconds: int | None = None,
+    timeout_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Đồng bộ một organization: CVAT project → Dataset, task → Batch, job → Job."""
     if not project.cvat_org_id:
@@ -568,7 +615,14 @@ def sync_organization(
         if client is None:
             owned_client = pkg.CvatClient(organization=project.cvat_org_slug or None)
             client = owned_client
-        remote_projects = _fetch_remote_org_tree(project, client, count_objects=count_objects)
+        prefetched_contexts: dict[int, tuple[Any, Any]] = {}
+        remote_projects = _fetch_remote_org_tree(
+            project,
+            client,
+            count_objects=count_objects,
+            timeout_seconds=timeout_seconds,
+            prefetched_contexts=prefetched_contexts,
+        )
         linked = _linked_users()
         annotator_ids = set(
             RoleAssignment.objects.filter(project=project, role=Role.ANNOTATOR).values_list("user_id", flat=True)
@@ -586,26 +640,29 @@ def sync_organization(
         seen_task_ids: set[int] = set()
         handled_missing_task_ids: set[int] = set()
 
-        with transaction.atomic():
-            for remote_project in sorted(remote_projects, key=lambda p: p.raw["id"]):
-                summary["projects"] += 1
-                if remote_project.skipped_foreign or remote_project.missing:
-                    continue
+        for remote_project in sorted(remote_projects, key=lambda p: p.raw["id"]):
+            summary["projects"] += 1
+            if remote_project.skipped_foreign or remote_project.missing:
+                continue
+            with transaction.atomic():
                 dataset, ds_created = _upsert_org_dataset(project, remote_project.raw, auth_actor)
-                if dataset is None:
-                    continue
-                if ds_created:
-                    summary["projects_created"] += 1
+            if dataset is None:
+                continue
+            if ds_created:
+                summary["projects_created"] += 1
 
-                dataset_active = dataset.status == DataStatus.ACTIVE
-                for remote_task in sorted(remote_project.tasks, key=lambda t: t.raw["id"]):
-                    summary["tasks"] += 1
-                    if remote_task.skipped_foreign:
+            for remote_task in sorted(remote_project.tasks, key=lambda t: t.raw["id"]):
+                summary["tasks"] += 1
+                if remote_task.skipped_foreign:
+                    continue
+                with transaction.atomic():
+                    locked_dataset = Dataset.objects.select_for_update(of=("self",)).filter(pk=dataset.pk).first()
+                    if locked_dataset is None:
                         continue
                     _sync_org_remote_task(
                         project=project,
-                        dataset=dataset,
-                        dataset_active=dataset_active,
+                        dataset=locked_dataset,
+                        dataset_active=locked_dataset.status == DataStatus.ACTIVE,
                         remote_task=remote_task,
                         actor=actor,
                         auth_actor=auth_actor,
@@ -617,10 +674,13 @@ def sync_organization(
                         handled_missing_task_ids=handled_missing_task_ids,
                     )
 
-                if dataset_active:
-                    dataset.last_synced_at = now
-                    dataset.save(update_fields=["name", "last_synced_at"])
+            with transaction.atomic():
+                locked_dataset = Dataset.objects.select_for_update(of=("self",)).filter(pk=dataset.pk).first()
+                if locked_dataset is not None and locked_dataset.status == DataStatus.ACTIVE:
+                    locked_dataset.last_synced_at = now
+                    locked_dataset.save(update_fields=["last_synced_at"])
 
+        with transaction.atomic():
             # Các task đã gắn CVAT của organization này nhưng không còn tồn tại trên CVAT → đánh dấu source_missing=True.
             absent_batches = (
                 project.batches.select_for_update(of=("self",))
@@ -648,7 +708,12 @@ def sync_organization(
                 for rj in rt.jobs
                 if not rj.missing
             }
-            _sync_checked_sample_counts(client, org_cvat_jobs, project=project)
+            _sync_checked_sample_counts(
+                client,
+                org_cvat_jobs,
+                project=project,
+                prefetched_contexts=prefetched_contexts,
+            )
 
         jobs = (
             project.jobs.filter(cvat_job_id__isnull=False)

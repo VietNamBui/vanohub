@@ -1423,3 +1423,222 @@ class JobIssueWorkflowTests(TestCase):
             format="json",
         )
         self.assertEqual(res_bad_frame.status_code, 400)
+
+    def test_worker3_four_eyes_issue_history_authority_ruling_and_qc2_frame_required(self) -> None:
+        from accounts.models import Role, RoleAssignment, User
+        from cvat_integration.schemas import CvatCommentPayload, CvatIssuePayload
+        from projects.models import ActivityLog
+        from quality.issues import CvatIssueSnapshot, upsert_job_issues
+        from quality.qc2 import ensure_qc2_sample, get_stage_history
+
+        # 1. get_stage_history inspects issue.resolve/reopen without falsely blocking PM as QC1
+        job_pm = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
+        ji_pm = JobIssue.objects.create(
+            project=self.f.project,
+            job=job_pm,
+            cvat_issue_id=94011,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            status=JobIssue.Status.ADDRESSED,
+        )
+        self.assertEqual(self.pm.post(self.f.url(f"issues/{ji_pm.id}/resolve/"), {}, format="json").status_code, 200)
+        _, qc1_ids, qc2_ids = get_stage_history(job_pm)
+        self.assertNotIn(self.f.pm.id, qc1_ids)
+        self.assertIn(self.f.pm.id, qc2_ids)
+
+        # QC1 who resolved/reopened an issue is recorded in qc1_ids -> blocked from QC2 assign
+        dual_qc1_qc2 = User.objects.create_user(username="dual_qc1_issue_hist", password="x")
+        RoleAssignment.objects.create(project=self.f.project, user=dual_qc1_qc2, role=Role.QC1)
+        RoleAssignment.objects.create(project=self.f.project, user=dual_qc1_qc2, role=Role.QC2)
+        job_hist = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, qc1_reviewer=self.f.qc1, frame_count=10)
+        sample_hist = ensure_qc2_sample(job_hist)
+        assert sample_hist is not None
+        ActivityLog.record(
+            project=self.f.project,
+            actor=dual_qc1_qc2,
+            action="issue.reopen",
+            target=job_hist,
+            job=job_hist,
+            after={"job_issue_id": ji_pm.id},
+        )
+        _, h_qc1_ids, _ = get_stage_history(job_hist)
+        self.assertIn(dual_qc1_qc2.id, h_qc1_ids)
+        self.assertEqual(
+            self.pm.post(
+                self.f.url(f"audit-samples/{sample_hist.id}/assign/"),
+                {"auditor": dual_qc1_qc2.id},
+                format="json",
+            ).status_code,
+            400,
+        )
+
+        # 2. _evaluate_issue_authority: former annotator cannot author clarification; QC1 cannot author at PENDING_QC2
+        job_auth = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, qc1_reviewer=self.f.qc1, cvat_job_id=9402)
+        ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=job_auth,
+            job=job_auth,
+            after={"status": JobStatus.PENDING_QC1, "event": "annotator.submit"},
+        )
+        job_auth_pre = self.f.job(status=JobStatus.QC1_REVIEWING, annotator=self.f.ann2, qc1_reviewer=self.f.qc1, cvat_job_id=9403)
+        ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=job_auth_pre,
+            job=job_auth_pre,
+            after={"status": JobStatus.PENDING_QC1, "event": "annotator.submit"},
+        )
+        snap_former_clar = CvatIssueSnapshot(
+            issues=[CvatIssuePayload.model_validate(_raw_issue(94031, job_id=9403, owner_id=9004))],
+            comments=[CvatCommentPayload.model_validate(_raw_comment(1, issue_id=94031, message="[CLS-UNK] Former ann", owner_id=9004))],
+            fetched_at=timezone.now(),
+        )
+        upsert_job_issues(job_auth_pre.pk, self.f.project, snap_former_clar)
+        self.assertEqual(
+            JobIssue.objects.get(job=job_auth_pre, cvat_issue_id=94031).authority_status,
+            JobIssue.AuthorityStatus.REJECTED_AUTHOR,
+        )
+        snap_late_qc1 = CvatIssueSnapshot(
+            issues=[CvatIssuePayload.model_validate(_raw_issue(94021, job_id=9402, owner_id=9003))],
+            comments=[CvatCommentPayload.model_validate(_raw_comment(2, issue_id=94021, message="[E1] Late QC1", owner_id=9003))],
+            fetched_at=timezone.now(),
+        )
+        upsert_job_issues(job_auth.pk, self.f.project, snap_late_qc1)
+        self.assertEqual(
+            JobIssue.objects.get(job=job_auth, cvat_issue_id=94021).authority_status,
+            JobIssue.AuthorityStatus.REJECTED_AUTHOR,
+        )
+
+        # 3. _apply_pm_issue_ruling_locked: block not_an_issue on RESOLVED, and block dual PM+Annotator on non-clarification UNCLEAR
+        ji_resolved = JobIssue.objects.create(
+            project=self.f.project,
+            job=job_pm,
+            cvat_issue_id=94041,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            status=JobIssue.Status.RESOLVED,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url(f"issues/{ji_resolved.id}/rule/"), {"decision": "not_an_issue"}, format="json").status_code,
+            400,
+        )
+        RoleAssignment.objects.get_or_create(project=self.f.project, user=self.f.pm, role=Role.ANNOTATOR)
+        job_pm_own = self.f.job(status=JobStatus.REWORK, annotator=self.f.pm, qc1_reviewer=self.f.qc1)
+        ji_unclear = JobIssue.objects.create(
+            project=self.f.project,
+            job=job_pm_own,
+            cvat_issue_id=94042,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            is_clarification=False,
+            is_disputed=False,
+            status=JobIssue.Status.UNCLEAR,
+        )
+        self.assertEqual(
+            self.pm.post(
+                self.f.url(f"issues/{ji_unclear.id}/rule/"),
+                {"decision": "ruling", "ruling_label": "Car"},
+                format="json",
+            ).status_code,
+            403,
+        )
+
+        # 4. QC2 reject requires non-null frame_number when AuditSample.frames is non-empty
+        self.assertEqual(
+            self.qc2.post(
+                self.f.url(f"audit-samples/{sample_hist.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "description": "missing frame"}]},
+                format="json",
+            ).status_code,
+            400,
+        )
+
+    def test_duplicate_issue_lifecycle_and_ruling_events_are_prevented(self):
+        from projects.models import ActivityLog
+        from quality.issues import upsert_job_issues
+
+        job = self.f.job(status=JobStatus.QC1_REVIEWING, annotator=self.f.ann1, qc1_reviewer=self.f.qc1, cvat_job_id=9500)
+        ji = JobIssue.objects.create(
+            project=self.f.project,
+            job=job,
+            cvat_issue_id=95001,
+            first_comment_id=10,
+            defect_code="E1",
+            severity="major",
+            frame_number=0,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            status=JobIssue.Status.OPEN,
+        )
+
+        # 1. Duplicate API resolve is rejected (400) and records only 1 issue.resolve
+        self.assertEqual(self.qc1.post(self.f.url(f"issues/{ji.id}/resolve/"), {}, format="json").status_code, 200)
+        self.assertEqual(self.qc1.post(self.f.url(f"issues/{ji.id}/resolve/"), {}, format="json").status_code, 400)
+        self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.resolve").count(), 1)
+
+        # 2. Second [RESOLVED] comment from CVAT on already-RESOLVED issue does not emit duplicate issue.resolve
+        snap = CvatIssueSnapshot(
+            issues=[CvatIssuePayload.model_validate(_raw_issue(95001, job_id=9500, owner_id=9003))],
+            comments=[
+                CvatCommentPayload.model_validate(_raw_comment(10, issue_id=95001, message="[E1][major] defect", owner_id=9003)),
+                CvatCommentPayload.model_validate(_raw_comment(25, issue_id=95001, message="[RESOLVED] done again", owner_id=9003)),
+            ],
+            fetched_at=timezone.now(),
+        )
+        upsert_job_issues(job.pk, self.f.project, snap)
+        ji.refresh_from_db()
+        self.assertEqual(ji.last_applied_lifecycle_comment_id, 25)
+        self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.resolve").count(), 1)
+
+        # 3. Duplicate API reopen is rejected (400) and records only 1 issue.reopen
+        self.assertEqual(self.qc1.post(self.f.url(f"issues/{ji.id}/reopen/"), {}, format="json").status_code, 200)
+        self.assertEqual(self.qc1.post(self.f.url(f"issues/{ji.id}/reopen/"), {}, format="json").status_code, 400)
+        self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.reopen").count(), 1)
+
+        # 4. Duplicate PM ruling on same terminal status is rejected unless tampered=True
+        self.assertEqual(
+            self.pm.post(self.f.url(f"issues/{ji.id}/rule/"), {"decision": "resolved"}, format="json").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url(f"issues/{ji.id}/rule/"), {"decision": "resolved"}, format="json").status_code,
+            400,
+        )
+        self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.ruling").count(), 1)
+
+        JobIssue.objects.filter(pk=ji.pk).update(tampered=True, tamper_reason="edited")
+        self.assertEqual(
+            self.pm.post(self.f.url(f"issues/{ji.id}/rule/"), {"decision": "resolved"}, format="json").status_code,
+            200,
+        )
+        ji.refresh_from_db()
+        self.assertFalse(ji.tampered)
+        self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.ruling").count(), 2)
+
+        ji_na = JobIssue.objects.create(
+            project=self.f.project,
+            job=job,
+            cvat_issue_id=95002,
+            defect_code="E1",
+            severity="major",
+            frame_number=1,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            status=JobIssue.Status.OPEN,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url(f"issues/{ji_na.id}/rule/"), {"decision": "not_an_issue"}, format="json").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url(f"issues/{ji_na.id}/rule/"), {"decision": "not_an_issue"}, format="json").status_code,
+            400,
+        )

@@ -1,6 +1,7 @@
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
@@ -240,6 +241,11 @@ class Batch(models.Model):
             ),
         ]
 
+    def clean(self):
+        super().clean()
+        if self.dataset_id and self.project_id and self.dataset.project_id != self.project_id:
+            raise ValidationError({"dataset": "Project không thuộc cùng organization với Task."})
+
     def __str__(self):
         return self.name
 
@@ -280,8 +286,93 @@ class Delivery(models.Model):
             ),
         ]
 
+    def clean(self):
+        super().clean()
+        if self.batch_id and self.project_id and self.batch.project_id != self.project_id:
+            raise ValidationError({"batch": "Task không thuộc cùng organization với bản ghi bàn giao."})
+
     def __str__(self):
         return f"Delivery #{self.pk} · {self.batch}"
+
+
+class ActivityAction(models.TextChoices):
+    """Danh mục hành động chuẩn được phép ghi vào ActivityLog (đồng bộ 1:1 với frontend)."""
+
+    PROJECT_CREATE = "project.create", "Tạo organization"
+    PROJECT_UPDATE = "project.update", "Cập nhật organization"
+    PROJECT_SETTINGS = "project.settings", "Đổi cấu hình organization"
+    PROJECT_ASSIGN_PM = "project.assign_pm", "Gán PM từ CVAT"
+
+    MEMBER_CREATE = "member.create", "Tạo tài khoản thành viên"
+    MEMBER_ADD_ROLE = "member.add_role", "Gán thêm vai trò"
+    MEMBER_REMOVE_ROLE = "member.remove_role", "Gỡ vai trò"
+    MEMBER_VIEW_PASSWORD = "member.view_password", "Xem mật khẩu tạm"
+    MEMBER_RESET_PASSWORD = "member.reset_password", "Cấp lại mật khẩu tạm"
+    MEMBER_OFFBOARD = "member.offboard", "Gỡ thành viên khỏi organization"
+
+    TEAM_CREATE = "team.create", "Tạo team"
+    TEAM_UPDATE = "team.update", "Sửa team"
+    TEAM_DELETE = "team.delete", "Xoá team"
+    TEAM_ADD_MEMBER = "team.add_member", "Thêm thành viên vào team"
+    TEAM_REMOVE_MEMBER = "team.remove_member", "Gỡ thành viên khỏi team"
+    TEAM_SET_CAPACITY = "team.set_capacity", "Đổi định mức team"
+    TEAM_TRANSFER = "team.transfer", "Điều chuyển team"
+
+    DATASET_UPDATE = "dataset.update", "Cập nhật project"
+    DATASET_LOCK = "dataset.lock", "Khoá project"
+    DATASET_UNLOCK = "dataset.unlock", "Mở khoá project"
+
+    BATCH_ASSIGN_TEAM = "batch.assign_team", "Phân team phụ trách task"
+    BATCH_DEADLINE = "batch.deadline", "Đổi deadline task"
+    BATCH_LOCK = "batch.lock", "Khoá task"
+    BATCH_UNLOCK = "batch.unlock", "Mở khoá task"
+    BATCH_CONFIRM_QC2 = "batch.confirm_qc2", "Xác nhận chuyển QC2"
+    BATCH_DELIVER = "batch.deliver", "Bàn giao task"
+
+    DELIVERY_UPDATE = "delivery.update", "Cập nhật bàn giao"
+    DELIVERY_REOPEN = "delivery.reopen", "Mở lại bàn giao"
+
+    JOB_IMPORT = "job.import", "Nhập job từ CVAT"
+    JOB_STATUS = "job.status", "Đổi trạng thái job"
+    JOB_ASSIGN = "job.assign", "Giao / giao lại job"
+    JOB_DEADLINE = "job.deadline", "Đổi deadline job"
+    JOB_LOCK = "job.lock", "Khoá job"
+    JOB_UNLOCK = "job.unlock", "Mở khoá job"
+    JOB_RESOLVE_ESCALATION = "job.resolve_escalation", "Xử lý escalation"
+    JOB_MOVE_BATCH = "job.move_batch", "Chuyển task cho job"
+
+    QC1_START = "qc1.start", "Bắt đầu kiểm tra QC1"
+    QC1_PASS = "qc1.pass", "QC1 Pass"
+    QC1_REJECT = "qc1.reject", "QC1 Reject"
+
+    QC2_PASS = "qc2.pass", "QC2 Pass"
+    QC2_REJECT = "qc2.reject", "QC2 Reject"
+    QC2_ASSIGN_AUDITOR = "qc2.assign_auditor", "Phân auditor QC2"
+
+    ERROR_CATEGORY_CREATE = "error_category.create", "Thêm danh mục lỗi"
+    ERROR_CATEGORY_UPDATE = "error_category.update", "Sửa danh mục lỗi"
+
+    ISSUE_ADDRESS = "issue.address", "Đánh dấu đã sửa issue CVAT"
+    ISSUE_DISPUTE = "issue.dispute", "Phản hồi issue CVAT"
+    ISSUE_RESOLVE = "issue.resolve", "Xác nhận đã xử lý issue CVAT"
+    ISSUE_REOPEN = "issue.reopen", "Mở lại issue CVAT"
+    ISSUE_RULING = "issue.ruling", "Phán quyết PM cho issue CVAT"
+
+    GUIDELINE_PUBLISH = "guideline.publish", "Xuất bản guideline"
+    ANNOUNCEMENT_SEND = "announcement.send", "Gửi thông báo"
+
+    ANNOTATOR_DISPUTE = "annotator.dispute", "Phản hồi lỗi QC"
+    ANNOTATOR_DATA_ISSUE = "annotator.data_issue", "Báo vấn đề dữ liệu"
+    ANNOTATOR_REQUEST_RESOLVE = "annotator.request_resolve", "Xử lý yêu cầu Annotator"
+
+    CVAT_LINK = "cvat.link", "Liên kết tài khoản CVAT"
+    CVAT_UNLINK = "cvat.unlink", "Huỷ liên kết CVAT"
+    CVAT_ASSIGNEE_PUSH = "cvat.assignee_push", "Đẩy người giữ job sang CVAT"
+    CVAT_ORG_INVITE = "cvat.org_invite", "Mời vào CVAT organization"
+    CVAT_OUTBOX_RETRY = "cvat.outbox_retry", "Thử lại hàng đợi assignee CVAT"
+
+
+VALID_ACTIVITY_ACTIONS: frozenset[str] = frozenset(ActivityAction.values)
 
 
 class ActivityLog(models.Model):
@@ -318,10 +409,13 @@ class ActivityLog(models.Model):
 
     @classmethod
     def record(cls, *, project, actor, action, target, before=None, after=None, note="", job=None):
+        action_value = str(action)
+        if action_value not in VALID_ACTIVITY_ACTIONS:
+            raise ValueError(f"Unregistered ActivityLog action: {action!r}")
         return cls.objects.create(
             project=project,
             actor=actor if actor and actor.is_authenticated else None,
-            action=action,
+            action=action_value,
             target_type=target.__class__.__name__.lower(),
             target_id=target.pk,
             target_label=str(target)[:255],

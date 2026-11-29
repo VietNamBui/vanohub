@@ -1115,3 +1115,83 @@ class JobHardeningAndSecurityTests(TestCase):
             format="json",
         )
         self.assertEqual(res_move.status_code, 400)
+
+
+class Worker3JobRegressionTests(TestCase):
+    """Hồi quy Opt-in pagination cho annotator/requests, claim loại trừ issue.resolve/reopen, và giữ ghim DISPUTE khi submit."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("W3J")
+        self.ann1 = self.f.client(self.f.ann1)
+        self.pm = self.f.client(self.f.pm)
+
+    def test_annotator_requests_optional_pagination(self) -> None:
+        j1 = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1)
+        j2 = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1)
+        r1 = self.ann1.post(
+            self.f.url("annotator/requests/"),
+            {"job": j1.id, "request_type": "data_issue", "reason": "Thiếu dữ liệu Lidar frame 1"},
+            format="json",
+        )
+        r2 = self.ann1.post(
+            self.f.url("annotator/requests/"),
+            {"job": j2.id, "request_type": "data_issue", "reason": "Thiếu dữ liệu Lidar frame 2"},
+            format="json",
+        )
+        self.assertEqual(r1.status_code, 201, r1.data)
+        self.assertEqual(r2.status_code, 201, r2.data)
+
+        plain = self.ann1.get(self.f.url("annotator/requests/"))
+        self.assertEqual(plain.status_code, 200)
+        self.assertIsInstance(plain.data, list)
+        self.assertEqual(len(plain.data), 2)
+
+        paged = self.ann1.get(self.f.url("annotator/requests/?page=1&page_size=1"))
+        self.assertEqual(paged.status_code, 200)
+        self.assertEqual(paged.data["count"], 2)
+        self.assertEqual(len(paged.data["results"]), 1)
+
+    def test_claim_excludes_jobs_with_issue_resolve_or_reopen_activity_and_submit_keeps_dispute_pinned(self) -> None:
+        dual = make_user("dual_issue_claim", Role.ANNOTATOR, Role.QC1, project=self.f.project)
+        pool_job = Job.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=self.f.batch,
+            name="ISSUE-HIST-POOL",
+            status=JobStatus.PENDING_ANNOTATION,
+        )
+        ActivityLog.record(
+            project=self.f.project,
+            actor=dual,
+            action="issue.resolve",
+            target=pool_job,
+            job=pool_job,
+            after={"status": "resolved"},
+        )
+        res_claim = self.f.client(dual).post(self.f.url("annotator/jobs/claim/"), {}, format="json")
+        self.assertEqual(res_claim.status_code, 400)
+
+        # submit_annotation unpins REWORK/DEADLINE/ASSIGNED but preserves DISPUTE pinned
+        sub_job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
+        n_rework = UserNotification.objects.create(
+            recipient=self.f.ann1,
+            project=self.f.project,
+            job=sub_job,
+            category=UserNotification.Category.REWORK,
+            title="Rework",
+            is_pinned_pending=True,
+        )
+        n_dispute = UserNotification.objects.create(
+            recipient=self.f.ann1,
+            project=self.f.project,
+            job=sub_job,
+            category=UserNotification.Category.DISPUTE,
+            title="Dispute pending",
+            is_pinned_pending=True,
+        )
+        res_sub = self.ann1.post(self.f.url(f"annotator/jobs/{sub_job.id}/submit/"), {}, format="json")
+        self.assertEqual(res_sub.status_code, 200, res_sub.data)
+        n_rework.refresh_from_db()
+        n_dispute.refresh_from_db()
+        self.assertFalse(n_rework.is_pinned_pending)
+        self.assertTrue(n_dispute.is_pinned_pending)

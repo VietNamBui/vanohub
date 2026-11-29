@@ -1,7 +1,7 @@
 """Dashboard & KPI. Tổng hợp dữ liệu từ projects, jobs, quality, teams.
 
 QUY ƯỚC:
-- Chỉ số chưa chốt định nghĩa (CL02, CL05, CL11, NS04, DB02/DB03) trả về value=None kèm status="pending_definition".
+- CL02, CL05, CL11 trả về giá trị thực khi đã đồng bộ `AuditSample.checked_object_count` (chỉ fallback `value=None`, `status="pending_definition"` trước khi đồng bộ); NS04, DB02/DB03 chưa chốt định nghĩa nên trả về `value=None` kèm `status="pending_definition"`.
 - Múi giờ nghiệp vụ cắt ngày cố định theo Asia/Ho_Chi_Minh (settings.APP_TIME_ZONE).
 """
 
@@ -48,7 +48,7 @@ from projects.models import ActivityLog, Batch
 from quality.models import Audit, AuditSample, ReviewError
 from teams.models import TeamMember
 
-from ..kpi import workflow_timings
+from ..kpi import annotator_rework_cycle
 from ..metrics import (
     DONE,
     _count_unique_error_targets,
@@ -155,7 +155,15 @@ def _annotator_on_time_stats(
             dated_events.append((ev.created_at, dl))
     if dated_events:
         on_time = sum(1 for created_at, dl in dated_events if created_at <= dl)
-        evaluated = len(dated_events) + active_overdue_count
+        # Chỉ cộng thêm các job đang làm đã quá hạn CHƯA có sự kiện nộp (tránh đếm trùng job nộp muộn bị trả rework).
+        unlogged_active_overdue = (
+            jobs.filter(status__in=ACTIVE_ANNOTATOR_STATUSES, deadline__lt=now)
+            .exclude(pk__in=logged_job_ids)
+            .count()
+            if active_overdue_count > 0
+            else 0
+        )
+        evaluated = len(dated_events) + unlogged_active_overdue
         # Bổ sung các job cũ / import sẵn có submitted_at nhưng chưa có dòng ActivityLog PENDING_QC1.
         legacy_sub = jobs.filter(deadline__isnull=False, submitted_at__isnull=False).exclude(
             pk__in=logged_job_ids
@@ -444,24 +452,32 @@ def _collect_session_intervals(
     start_date: date,
     today: date,
     now: datetime,
+    *,
+    submit_logs: list[ActivityLog] | None = None,
 ) -> tuple[
     dict[date, list[tuple[datetime, datetime]]],
     dict[date, list[tuple[datetime, datetime]]],
     dict[date, dict[tuple[date, int], float]],
     dict[date, dict[tuple[date, int], float]],
+    dict[date, float],
+    dict[date, float],
 ]:
-    """Collect clamped per-day session intervals and cross-day proration weights (NS01, NS03)."""
-    logs = list(
-        ActivityLog.objects.filter(
-            project=project,
-            actor=user,
-            action="job.status",
-            after__status=JobStatus.PENDING_QC1,
-            created_at__gte=start_dt,
-            created_at__lte=now,
+    """Collect clamped per-day session intervals, cross-day shares, and pre-submit CVAT_SYNC attribution (NS01, NS03)."""
+    logs = (
+        list(
+            ActivityLog.objects.filter(
+                project=project,
+                actor=user,
+                action="job.status",
+                after__status=JobStatus.PENDING_QC1,
+                created_at__gte=start_dt,
+                created_at__lte=now,
+            )
+            .select_related("job")
+            .order_by("created_at", "id")
         )
-        .select_related("job")
-        .order_by("created_at")
+        if submit_logs is None
+        else submit_logs
     )
     job_ids = {log.job_id for log in logs if log.job_id}
     start_times_by_job: dict[int, list[datetime]] = {}
@@ -487,6 +503,7 @@ def _collect_session_intervals(
     # Tổng thời lượng phiên theo (submit_day, job_id) để phân bổ tỷ lệ khi phiên vắt qua nửa đêm.
     fp_job_day_secs: dict[tuple[date, int], dict[date, float]] = defaultdict(lambda: defaultdict(float))
     rw_job_day_secs: dict[tuple[date, int], dict[date, float]] = defaultdict(lambda: defaultdict(float))
+    multiday_sessions: list[tuple[bool, date, date, int, dict[date, float]]] = []
 
     for log in logs:
         after = log.after or {}
@@ -512,14 +529,30 @@ def _collect_session_intervals(
                 session_start + timedelta(minutes=15),
                 min(log.created_at, session_start + timedelta(hours=10)),
             )
+            session_day = local_date(session_start)
             submit_day = local_date(log.created_at)
-            cur = session_start
-            while cur < clamped_end:
+            # Phiên bắt đầu và nộp trong cùng 1 ngày (<15 phút sát nửa đêm): giữ đủ 15 phút trong ngày đó.
+            if submit_day == session_day:
+                next_midnight = _local_day_start(submit_day + timedelta(days=1))
+                if clamped_end > next_midnight:
+                    effective_end = next_midnight
+                    effective_start = max(_local_day_start(submit_day), effective_end - timedelta(minutes=15))
+                else:
+                    effective_start = session_start
+                    effective_end = clamped_end
+            else:
+                effective_start = session_start
+                effective_end = clamped_end
+
+            session_per_day_secs: dict[date, float] = defaultdict(float)
+            cur = effective_start
+            while cur < effective_end:
                 cur_day = local_date(cur)
                 next_midnight = _local_day_start(cur_day + timedelta(days=1))
-                seg_end = min(clamped_end, next_midnight)
+                seg_end = min(effective_end, next_midnight)
                 seg_secs = (seg_end - cur).total_seconds()
                 if seg_secs > 0:
+                    session_per_day_secs[cur_day] += seg_secs
                     if log.job_id is not None:
                         target_map = rw_job_day_secs if is_rw else fp_job_day_secs
                         target_map[(submit_day, log.job_id)][cur_day] += seg_secs
@@ -530,6 +563,58 @@ def _collect_session_intervals(
                         else:
                             day_fp_intervals[cur_day].append(interval)
                 cur = seg_end
+
+            if log.job_id is not None and submit_day > session_day and session_per_day_secs:
+                multiday_sessions.append((is_rw, session_day, submit_day, log.job_id, dict(session_per_day_secs)))
+
+    # Gán thêm sản lượng CVAT_SYNC trước ngày nộp trong [session_day .. submit_day) cho phiên nhiều ngày,
+    # tránh cộng trùng nếu cùng (is_rework, work_date, job_id) đã thuộc ngày nộp hoặc phiên khác.
+    claimed_sync_keys: set[tuple[bool, date, int]] = set()
+    for s_day, jid in fp_job_day_secs:
+        claimed_sync_keys.add((False, s_day, jid))
+    for s_day, jid in rw_job_day_secs:
+        claimed_sync_keys.add((True, s_day, jid))
+
+    extra_fp_by_day: dict[date, float] = defaultdict(float)
+    extra_rw_by_day: dict[date, float] = defaultdict(float)
+    if multiday_sessions:
+        multiday_job_ids = {jid for _, _, _, jid, _ in multiday_sessions}
+        min_session_day = min(s_day for _, s_day, _, _, _ in multiday_sessions)
+        max_submit_day = max(sub_day for _, _, sub_day, _, _ in multiday_sessions)
+        cvat_sync_rows: dict[tuple[bool, date, int], int] = {}
+        for row in (
+            DailyOutputRecord.objects.filter(
+                project=project,
+                user=user,
+                user__is_active=True,
+                source=DailyOutputRecord.Source.CVAT_SYNC,
+                job_id__in=multiday_job_ids,
+                work_date__gte=min_session_day,
+                work_date__lt=max_submit_day,
+            )
+            .values("is_rework", "work_date", "job_id")
+            .annotate(total=Sum("object_count"))
+        ):
+            cvat_sync_rows[(bool(row["is_rework"]), row["work_date"], int(row["job_id"]))] = int(row["total"] or 0)
+
+        for is_rw, s_day, sub_day, jid, per_day_secs in multiday_sessions:
+            total_s = sum(per_day_secs.values())
+            if total_s <= 0:
+                continue
+            sync_total = 0
+            cur_d = s_day
+            while cur_d < sub_day:
+                key = (is_rw, cur_d, jid)
+                if key not in claimed_sync_keys:
+                    claimed_sync_keys.add(key)
+                    sync_total += cvat_sync_rows.get(key, 0)
+                cur_d += timedelta(days=1)
+            if sync_total <= 0:
+                continue
+            target_extra = extra_rw_by_day if is_rw else extra_fp_by_day
+            for cur_day, secs in per_day_secs.items():
+                if start_date <= cur_day <= today:
+                    target_extra[cur_day] += sync_total * (secs / total_s)
 
     def _to_day_shares(
         job_day_secs: dict[tuple[date, int], dict[date, float]],
@@ -549,6 +634,8 @@ def _collect_session_intervals(
         day_rw_intervals,
         _to_day_shares(fp_job_day_secs),
         _to_day_shares(rw_job_day_secs),
+        extra_fp_by_day,
+        extra_rw_by_day,
     )
 
 
@@ -560,6 +647,9 @@ def _build_daily_productivity(
     measured_rw_shares: dict[date, dict[tuple[date, int], float]],
     start_date: date,
     days: int,
+    *,
+    extra_fp_by_day: dict[date, float] | None = None,
+    extra_rw_by_day: dict[date, float] | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     daily_productivity = []
     total_objects = 0
@@ -587,11 +677,11 @@ def _build_daily_productivity(
         fp_measured = sum(
             out["fp_by_job"].get(src_day, {}).get(jid, 0) * share
             for (src_day, jid), share in measured_fp_shares.get(d, {}).items()
-        )
+        ) + (extra_fp_by_day or {}).get(d, 0.0)
         rw_measured = sum(
             out["rw_by_job"].get(src_day, {}).get(jid, 0) * share
             for (src_day, jid), share in measured_rw_shares.get(d, {}).items()
-        )
+        ) + (extra_rw_by_day or {}).get(d, 0.0)
 
         if day_total > 0:
             active_days += 1
@@ -727,12 +817,39 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
 
         # 1. Sản lượng theo ngày từ DailyOutputRecord (tách rõ first_pass/rework & SUBMIT vs CVAT_SYNC)
         out = _daily_output_breakdown(project, user, query_start_date, today)
+        submit_logs = list(
+            ActivityLog.objects.filter(
+                project=project,
+                actor=user,
+                action="job.status",
+                after__status=JobStatus.PENDING_QC1,
+                created_at__gte=start_dt,
+                created_at__lte=now,
+            )
+            .select_related("job")
+            .order_by("created_at", "id")
+        )
         # 2. Giờ làm phiên thực tế theo từng loại (NS01, NS03)
-        day_fp_intervals, day_rw_intervals, measured_fp_jobs, measured_rw_jobs = _collect_session_intervals(
-            project, user, start_dt, start_date, today, now
+        (
+            day_fp_intervals,
+            day_rw_intervals,
+            measured_fp_jobs,
+            measured_rw_jobs,
+            extra_fp_by_day,
+            extra_rw_by_day,
+        ) = _collect_session_intervals(
+            project, user, start_dt, start_date, today, now, submit_logs=submit_logs
         )
         daily_productivity, stats = _build_daily_productivity(
-            out, day_fp_intervals, day_rw_intervals, measured_fp_jobs, measured_rw_jobs, start_date, days
+            out,
+            day_fp_intervals,
+            day_rw_intervals,
+            measured_fp_jobs,
+            measured_rw_jobs,
+            start_date,
+            days,
+            extra_fp_by_day=extra_fp_by_day,
+            extra_rw_by_day=extra_rw_by_day,
         )
         total_hours = stats["total_hours"]
         objects_per_hour = round(stats["measured_objects"] / total_hours) if total_hours > 0 else None
@@ -746,13 +863,7 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
         current_rank, previous_rank, total_annotators = _compute_annotator_ranks(
             project, user, start_date, today, prev_start_date
         )
-        timings = workflow_timings(project, start_dt, now, submit_actor=user)
-        rc = timings["rework_cycle"]
-        rework_cycle = {
-            "median_hours": rc["median_hours"],
-            "mean_hours": rc["mean_hours"],
-            "count": rc["count"],
-        }
+        rework_cycle = annotator_rework_cycle(project, user, start_dt, now, submit_logs=submit_logs)
 
         return Response({
             "range": range_key,

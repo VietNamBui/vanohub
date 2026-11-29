@@ -33,7 +33,11 @@ from .schemas import (
     CvatIssuePayload,
     CvatJobMetaPayload,
     CvatJobPayload,
+    CvatLabelPayload,
+    CvatOrganizationPayload,
+    CvatProjectPayload,
     CvatTaskPayload,
+    CvatUserPayload,
 )
 
 logger = logging.getLogger(__name__)
@@ -142,7 +146,7 @@ class CvatClient:
         username: str | None = None,
         password: str | None = None,
         organization: str | None = None,
-        timeout: int = 15,
+        timeout: float | int | None = 15,
         max_duration_seconds: float | None = None,
         max_response_bytes: int | None = None,
     ) -> None:
@@ -157,7 +161,12 @@ class CvatClient:
             base_url=self.base_url,
         )
 
-        resolved_token = (token or settings.CVAT_ACCESS_TOKEN or "").strip()
+        if token is not None:
+            resolved_token = token.strip()
+        elif username and password:
+            resolved_token = ""
+        else:
+            resolved_token = (settings.CVAT_ACCESS_TOKEN or "").strip()
         resolved_username = username or settings.CVAT_USERNAME
         resolved_password = password or settings.CVAT_PASSWORD
         if resolved_token:
@@ -166,7 +175,8 @@ class CvatClient:
         elif not (resolved_username and resolved_password):
             raise CvatError("Chưa cấu hình tài khoản CVAT (CVAT_ACCESS_TOKEN hoặc CVAT_USERNAME/CVAT_PASSWORD).")
 
-        self.timeout = timeout
+        self.timeout: float | int = 15 if timeout is None else timeout
+        self._last_response_bytes = 0
         self.max_duration_seconds = float(
             max_duration_seconds
             if max_duration_seconds is not None
@@ -225,7 +235,9 @@ class CvatClient:
                     raise CvatError(f"Phản hồi CVAT vượt quá giới hạn dung lượng cho {path}.")
                 chunks.append(chunk)
             if total == 0:
+                self._last_response_bytes = 0
                 return None
+            self._last_response_bytes = total
             try:
                 return json_module.loads(b"".join(chunks).decode("utf-8"))
             except (UnicodeDecodeError, ValueError) as exc:
@@ -233,6 +245,7 @@ class CvatClient:
 
         content = getattr(response, "content", b"")
         if isinstance(content, (bytes, bytearray)):
+            self._last_response_bytes = len(content)
             if len(content) > max_bytes:
                 raise CvatError(f"Phản hồi CVAT vượt quá giới hạn dung lượng cho {path}.")
             if not content:
@@ -255,6 +268,7 @@ class CvatClient:
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         effective_timeout = self.timeout if timeout is None else timeout
         effective_max_bytes = self.max_response_bytes if max_bytes is None else max_bytes
+        self._last_response_bytes = 0
         response: Any = None
         try:
             response = self.session.request(
@@ -310,21 +324,42 @@ class CvatClient:
         *,
         timeout: float | None = None,
         max_duration_seconds: float | None = None,
+        max_total_bytes: int | None = None,
     ) -> list[Any]:
-        """CVAT phân trang (results + next). Gom hết các trang an toàn, giới hạn MAX_PAGES và tổng thời gian."""
+        """CVAT phân trang (results + next). Gom hết các trang an toàn, giới hạn MAX_PAGES, thời gian và tổng dung lượng."""
         query: dict[str, Any] = {**(params or {}), "page_size": 100, "page": 1}
         items: list[Any] = []
         started = time.monotonic()
-        base_timeout = self.timeout if timeout is None else float(timeout)
+        base_timeout = float(self.timeout) if timeout is None else float(timeout)
         budget = self.max_duration_seconds if max_duration_seconds is None else float(max_duration_seconds)
+        byte_budget = (
+            max(self.max_response_bytes * 4, 200 * 1024 * 1024)
+            if max_total_bytes is None
+            else int(max_total_bytes)
+        )
+        cumulative_bytes = 0
         for _ in range(MAX_PAGES):
             elapsed = time.monotonic() - started
             if budget > 0 and elapsed >= budget:
                 raise CvatError(f"Quá thời gian phản hồi khi phân trang CVAT cho {path}.")
             page_timeout = min(base_timeout, max(0.1, budget - elapsed)) if budget > 0 else base_timeout
-            data = self._get(path, query, timeout=page_timeout)
+            page_max_bytes = (
+                min(self.max_response_bytes, max(0, byte_budget - cumulative_bytes))
+                if byte_budget > 0
+                else self.max_response_bytes
+            )
+            data = self._get(path, query, timeout=page_timeout, max_bytes=page_max_bytes)
             if not isinstance(data, dict) or not isinstance(data.get("results", []), list):
                 raise CvatError(f"CVAT trả cấu trúc phân trang không hợp lệ cho {path}")
+            page_bytes = getattr(self, "_last_response_bytes", 0)
+            if page_bytes <= 0:
+                try:
+                    page_bytes = len(json_module.dumps(data, ensure_ascii=False).encode("utf-8"))
+                except TypeError:
+                    page_bytes = 0
+            cumulative_bytes += page_bytes
+            if byte_budget > 0 and cumulative_bytes > byte_budget:
+                raise CvatError(f"Phản hồi CVAT vượt quá giới hạn dung lượng phân trang cho {path}.")
             items.extend(data.get("results", []))
             if not data.get("next"):
                 return items
@@ -336,17 +371,15 @@ class CvatClient:
 
     def get_self(self) -> dict[str, Any]:
         """User CVAT sở hữu token/tài khoản đang dùng: {"id", "username", ...}."""
-        data = self._get("users/self")
-        if not isinstance(data, dict):
-            raise CvatError("CVAT trả dữ liệu người dùng không hợp lệ.")
-        return data
+        return _validate_model(CvatUserPayload, self._get("users/self"), "users/self").model_dump()
 
     def me(self) -> dict[str, Any]:
         """Alias của get_self()."""
         return self.get_self()
 
     def list_organizations(self) -> list[dict[str, Any]]:
-        return self._get_all("organizations")
+        raw_items = self._get_all("organizations")
+        return [_validate_model(CvatOrganizationPayload, item, "organization").model_dump() for item in raw_items]
 
     def list_memberships(self, org_id: int) -> list[dict[str, Any]]:
         if self.session.headers.get("X-Organization"):
@@ -364,15 +397,20 @@ class CvatClient:
 
         CVAT tự chấp nhận ngay khi ORG_INVITATION_CONFIRM = "No" (mặc định) và email thuộc một tài khoản có sẵn.
         """
+        if role != "worker":
+            raise CvatError("Chỉ được phép mời vai trò worker trên CVAT.")
         if self.session.headers.get("X-Organization") == org_slug:
             return self._request("POST", "invitations", json={"role": role, "email": email})
         return self._request("POST", "invitations", params={"org": org_slug}, json={"role": role, "email": email})
 
     def list_org_projects(self, org_id: int) -> list[dict[str, Any]]:
         """CVAT project thuộc một organization (tránh gửi đồng thời X-Organization và ?org_id= gây 400 trên CVAT)."""
-        if self.session.headers.get("X-Organization"):
-            return self._get_all("projects")
-        return self._get_all("projects", {"org_id": org_id})
+        raw_items = (
+            self._get_all("projects")
+            if self.session.headers.get("X-Organization")
+            else self._get_all("projects", {"org_id": org_id})
+        )
+        return [_validate_model(CvatProjectPayload, item, "project").model_dump() for item in raw_items]
 
     def list_projects(self) -> list[dict[str, Any]]:
         return self._get_all("projects")
@@ -387,7 +425,11 @@ class CvatClient:
         return self._get_all("tasks", {"project_id": project_id})
 
     def list_project_labels(self, project_id: int) -> list[dict[str, Any]]:
-        return self._get_all("labels", {"project_id": project_id})
+        raw_items = self._get_all("labels", {"project_id": project_id})
+        return [
+            _validate_model(CvatLabelPayload, item, f"labels(project={project_id})").model_dump()
+            for item in raw_items
+        ]
 
     def list_tasks(self, project_id: int | None = None, search: str | None = None) -> list[dict[str, Any]]:
         params: dict[str, Any] = {}

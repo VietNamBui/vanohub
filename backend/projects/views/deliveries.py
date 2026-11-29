@@ -13,6 +13,7 @@ from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
 from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
+from accounts.pagination import OptionalPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from analytics.kpi import evaluate_batch_delivery_cl12, evaluate_single_batch_cl12
@@ -29,7 +30,7 @@ from ..models import (
     Delivery,
     UserNotification,
 )
-from ..notifications import notify_escalated, notify_rework
+from ..notifications import notify_escalated, notify_pm_rework_unassigned, notify_rework
 from ..serializers import (
     DeliveryReopenSerializer,
     DeliverySerializer,
@@ -48,6 +49,7 @@ class DeliveryViewSet(
     """Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không bị khoá, không còn lượt QC2 chờ kiểm."""
 
     serializer_class = DeliverySerializer
+    pagination_class = OptionalPagination
     required_capabilities = {
         "list": [Cap.MANAGE_DELIVERY, Cap.VIEW_DASHBOARD],
         "retrieve": [Cap.MANAGE_DELIVERY, Cap.VIEW_DASHBOARD],
@@ -302,6 +304,7 @@ class DeliveryViewSet(
         data = validated_dict(DeliveryReopenSerializer(data=request.data))
         reason = data["reason"]
         requested_job_ids: list[int] | None = data.get("job_ids")
+        rework_scope: str = data["rework_scope"]
 
         refs = (
             Delivery.objects.filter(pk=delivery_pk, project=self.project)
@@ -375,13 +378,35 @@ class DeliveryViewSet(
                     status=JobStatus.APPROVED,
                     updated_at=now,
                 )
+                for other_job in other_jobs:
+                    ActivityLog.record(
+                        project=self.project,
+                        actor=request.user,
+                        action="job.status",
+                        target=other_job,
+                        job=other_job,
+                        before={"status": JobStatus.DELIVERED},
+                        after={
+                            "status": JobStatus.APPROVED,
+                            "event": "delivery.reopen",
+                            "delivery_id": delivery.pk,
+                        },
+                        note=reason,
+                    )
 
             rework_job_ids: list[int] = []
             for job in target_jobs:
                 prev_status = job.status
+                cleared_inactive = False
+                prev_annotator_name = ""
+                if job.annotator is not None and not job.annotator.is_active:
+                    prev_annotator_name = job.annotator.username
+                    job.annotator = None
+                    cleared_inactive = True
                 job.status = JobStatus.REWORK
                 job.rework_round += 1
                 job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
+                job.rework_scope = rework_scope
                 job.round_credited_objects = 0
                 job.last_counted_objects = max(job.last_counted_objects, job.object_count)
                 newly_escalated = False
@@ -389,18 +414,30 @@ class DeliveryViewSet(
                     job.is_escalated = True
                     newly_escalated = True
                 job.updated_at = now
-                job.save(
-                    update_fields=[
-                        "status",
-                        "rework_round",
-                        "total_rework_rounds",
-                        "round_credited_objects",
-                        "last_counted_objects",
-                        "is_escalated",
-                        "updated_at",
-                    ]
-                )
+                update_fields = [
+                    "status",
+                    "rework_round",
+                    "total_rework_rounds",
+                    "rework_scope",
+                    "round_credited_objects",
+                    "last_counted_objects",
+                    "is_escalated",
+                    "updated_at",
+                ]
+                if cleared_inactive:
+                    update_fields.append("annotator")
+                job.save(update_fields=update_fields)
                 rework_job_ids.append(job.pk)
+                after_payload: dict[str, Any] = {
+                    "status": JobStatus.REWORK,
+                    "event": "delivery.reopen",
+                    "delivery_id": delivery.pk,
+                    "rework_round": job.rework_round,
+                    "rework_scope": rework_scope,
+                    "escalated": job.is_escalated,
+                }
+                if cleared_inactive:
+                    after_payload["annotator_cleared_inactive"] = True
                 ActivityLog.record(
                     project=self.project,
                     actor=request.user,
@@ -408,13 +445,7 @@ class DeliveryViewSet(
                     target=job,
                     job=job,
                     before={"status": prev_status},
-                    after={
-                        "status": JobStatus.REWORK,
-                        "event": "delivery.reopen",
-                        "delivery_id": delivery.pk,
-                        "rework_round": job.rework_round,
-                        "escalated": job.is_escalated,
-                    },
+                    after=after_payload,
                     note=reason,
                 )
                 notify_rework(
@@ -425,6 +456,8 @@ class DeliveryViewSet(
                     actor=request.user,
                     include_qc1=True,
                 )
+                if cleared_inactive:
+                    notify_pm_rework_unassigned(self.project, job, previous_username=prev_annotator_name)
                 if newly_escalated:
                     notify_escalated(self.project, job, actor=request.user)
 

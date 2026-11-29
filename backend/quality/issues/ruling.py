@@ -115,9 +115,31 @@ def _apply_pm_issue_ruling_locked(
         raise ValidationError(f"Không thể đặt phán quyết nhãn cho issue ở trạng thái {issue.get_status_display()}.")
     if decision == "resolved" and issue.status == JobIssue.Status.NOT_AN_ISSUE:
         raise ValidationError("Issue đã được phán quyết không phải lỗi (not_an_issue).")
+    if decision == "not_an_issue" and issue.status == JobIssue.Status.RESOLVED:
+        raise ValidationError("Issue đã được xác nhận đã xử lý (resolved), không thể chuyển thành không phải lỗi.")
+    if (
+        decision == "resolved"
+        and issue.status == JobIssue.Status.RESOLVED
+        and not issue.tampered
+        and not issue.is_disputed
+        and not pending_reqs
+    ):
+        raise ValidationError("Issue đã được xác nhận đã xử lý (resolved).")
+    if (
+        decision == "not_an_issue"
+        and issue.status == JobIssue.Status.NOT_AN_ISSUE
+        and not issue.tampered
+        and not issue.is_disputed
+        and not pending_reqs
+    ):
+        raise ValidationError("Issue đã được phán quyết không phải lỗi (not_an_issue).")
     ann_ids, qc1_ids, qc2_ids = get_stage_history(job)
     if actor.pk in ann_ids and (
-        decision in ("not_an_issue", "resolved") or issue.is_disputed or bool(pending_reqs) or issue.is_clarification
+        decision in ("not_an_issue", "resolved")
+        or issue.is_disputed
+        or bool(pending_reqs)
+        or issue.is_clarification
+        or issue.status == JobIssue.Status.UNCLEAR
     ):
         raise PermissionDenied("Luật bốn mắt: không thể tự phán quyết / xóa lỗi trên job do chính mình annotate.")
     if actor.pk in qc1_ids and (
@@ -139,9 +161,12 @@ def _apply_pm_issue_ruling_locked(
 
     now = timezone.now()
     prev_status = issue.status
+    was_tampered = issue.tampered
+    cleared_tamper_reason = issue.tamper_reason if was_tampered else ""
     issue.ruled_by = actor
     issue.ruled_at = now
     issue.ruling_note = ruling_note
+    issue.tampered = False
 
     voided_error_ids: list[int] = []
     if decision == "ruling":
@@ -219,6 +244,7 @@ def _apply_pm_issue_ruling_locked(
             "status": issue.status,
             "ruling_label": issue.ruling_label,
             "voided_error_ids": voided_error_ids,
+            **({"cleared_tamper_reason": cleared_tamper_reason} if cleared_tamper_reason else {}),
         },
         note=ruling_note,
     )
@@ -355,6 +381,15 @@ def resolve_annotator_request_atomic(
                 raise PermissionDenied(
                     "Luật bốn mắt: không thể tự bác bỏ phản hồi lỗi trên job do chính mình đã kiểm tra."
                 )
+            if (
+                new_status == AnnotatorRequest.Status.REJECTED
+                and actor.pk in qc1_ids
+                and (
+                    job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED)
+                    or (issue is not None and issue.author_stage == JobIssue.AuthorStage.QC2)
+                )
+            ):
+                raise PermissionDenied("Luật bốn mắt: QC1 của job không thể phán quyết issue ở giai đoạn QC2/Đã duyệt.")
 
         if req.request_type == AnnotatorRequest.RequestType.ERROR_DISPUTE and issue is not None:
             pending_reqs = [

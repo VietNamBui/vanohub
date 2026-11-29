@@ -24,7 +24,7 @@ describe('jobs constants & countdown helper', () => {
 
   it('includes Hybrid A2 confirm-qc2 action and uses Project/Task terminology', () => {
     expect(ACTION_LABELS['batch.confirm_qc2']).toBe('Xác nhận chuyển QC2')
-    expect(ACTION_LABELS['dataset.create']).toBe('Tạo project')
+    expect(ACTION_LABELS['dataset.update']).toBe('Cập nhật project')
     expect(ACTION_LABELS['batch.deliver']).toBe('Bàn giao task')
   })
 

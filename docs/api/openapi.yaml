@@ -239,8 +239,8 @@ paths:
       description: |-
         POST /api/cvat/sync-organizations/ — kéo CVAT organization (và vai trò thành viên) về VanoHub.
 
-        Chỉ PM (của ít nhất một organization) hoặc superuser được kích hoạt; non-superuser chỉ thấy
-        kết quả của các organization mà mình thuộc về.
+        Superuser đồng bộ toàn hệ thống; PM thông thường chỉ đồng bộ các CVAT organization mà tài khoản
+        CVAT đã liên kết của chính mình là thành viên (tránh side-effect sang organization khác).
       tags:
       - cvat
       security:
@@ -656,6 +656,18 @@ paths:
       operationId: jobs_projects_annotator_requests_list
       description: 'Yêu cầu của Annotator: phản hồi lỗi QC & báo dữ liệu bị chặn.'
       parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
       - name: project_id
         in: path
         required: true
@@ -671,9 +683,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/AnnotatorRequest'
+                $ref: '#/components/schemas/PaginatedAnnotatorRequestList'
           description: ''
     post:
       operationId: jobs_projects_annotator_requests_create
@@ -840,6 +850,18 @@ paths:
       description: 'Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM
         phân auditor.'
       parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
       - name: project_id
         in: path
         required: true
@@ -855,9 +877,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/AuditSample'
+                $ref: '#/components/schemas/PaginatedAuditSampleList'
           description: ''
   /api/projects/{project_id}/audit-samples/{id}/:
     get:
@@ -1042,6 +1062,18 @@ paths:
         Đợt QC2 tự tạo khi job đầu tiên của task vào Chờ QC2 (quality/qc2.py) và tự chốt khi task bàn giao.
         PM (Cap.MANAGE_AUDITS / Cap.VIEW_DASHBOARD) thấy mọi đợt; QC2 chuyên trách chỉ thấy đợt có lượt của mình.
       parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
       - name: project_id
         in: path
         required: true
@@ -1057,9 +1089,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Audit'
+                $ref: '#/components/schemas/PaginatedAuditList'
           description: ''
   /api/projects/{project_id}/audits/{id}/:
     get:
@@ -1098,6 +1128,18 @@ paths:
       description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
         PM đặt deadline, team, khoá/mở, xác nhận QC2.'
       parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
       - name: project_id
         in: path
         required: true
@@ -1113,9 +1155,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Batch'
+                $ref: '#/components/schemas/PaginatedBatchList'
           description: ''
   /api/projects/{project_id}/batches/{id}/:
     get:
@@ -1672,6 +1712,18 @@ paths:
       description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
         bị khoá, không còn lượt QC2 chờ kiểm.'
       parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
       - name: project_id
         in: path
         required: true
@@ -1687,9 +1739,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Delivery'
+                $ref: '#/components/schemas/PaginatedDeliveryList'
           description: ''
     post:
       operationId: projects_deliveries_create
@@ -3260,6 +3310,18 @@ paths:
         - self.capabilities: các capability của user trong organization.
         - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
       parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
       - name: project_id
         in: path
         required: true
@@ -3275,9 +3337,7 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Team'
+                $ref: '#/components/schemas/PaginatedTeamList'
           description: ''
     post:
       operationId: teams_projects_teams_create
@@ -4520,6 +4580,10 @@ components:
             type: integer
             maximum: 2147483647
             minimum: 1
+        rework_scope:
+          allOf:
+          - $ref: '#/components/schemas/ReworkScopeEnum'
+          default: partial
       required:
       - reason
     DeliveryRequest:
@@ -5343,6 +5407,121 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ActivityLog'
+    PaginatedAnnotatorRequestList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AnnotatorRequest'
+    PaginatedAuditList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Audit'
+    PaginatedAuditSampleList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditSample'
+    PaginatedBatchList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Batch'
+    PaginatedDeliveryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Delivery'
     PaginatedJobIssueList:
       type: object
       required:
@@ -5389,6 +5568,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Job'
+    PaginatedTeamList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Team'
     PatchedBatchRequest:
       type: object
       description: '"Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM

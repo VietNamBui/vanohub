@@ -1,5 +1,4 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView
 
 from . import views
 from .serializers import VanoHubTokenObtainPairSerializer, VanoHubTokenRefreshSerializer
@@ -14,7 +13,7 @@ urlpatterns = [
     # Gửi refresh token → nhận access token mới khi access token cũ hết hạn.
     path(
         "token/refresh/",
-        TokenRefreshView.as_view(serializer_class=VanoHubTokenRefreshSerializer),
+        views.VanoHubTokenRefreshView.as_view(serializer_class=VanoHubTokenRefreshSerializer),
         name="token_refresh",
     ),
     path("logout/", views.LogoutView.as_view(), name="logout"),

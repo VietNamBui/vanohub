@@ -1,7 +1,7 @@
 """Dashboard & KPI. Tổng hợp dữ liệu từ projects, jobs, quality, teams.
 
 QUY ƯỚC:
-- Chỉ số chưa chốt định nghĩa (CL02, CL05, CL11, NS04, DB02/DB03) trả về value=None kèm status="pending_definition".
+- CL02, CL05, CL11 trả về giá trị thực khi đã đồng bộ `AuditSample.checked_object_count` (chỉ fallback `value=None`, `status="pending_definition"` trước khi đồng bộ); NS04, DB02/DB03 chưa chốt định nghĩa nên trả về `value=None` kèm `status="pending_definition"`.
 - Múi giờ nghiệp vụ cắt ngày cố định theo Asia/Ho_Chi_Minh (settings.APP_TIME_ZONE).
 """
 
@@ -49,6 +49,7 @@ from ..metrics import (
     _extract_log_deadline,
     _fpy_stats,
     _kpi_progress,
+    _latest_decided_sample_ids,
     _local_day_start,
     _metric,
     _pct,
@@ -178,7 +179,8 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
                 "errors": daily_errors.get(day, 0),
             })
 
-        qc2_cl_metrics = _qc2_quality_metrics(reviewed_samples)
+        latest_sample_ids = _latest_decided_sample_ids(reviewed_samples)
+        qc2_cl_metrics = _qc2_quality_metrics(reviewed_samples, latest_sample_ids=latest_sample_ids)
         critical_errors_qs = ReviewError.objects.filter(job__project=project)
         if scope == "mine":
             critical_errors_qs = critical_errors_qs.filter(reported_by=user)
@@ -207,7 +209,12 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
             "quality_cl": qc2_cl_metrics["quality_cl"],
             "edge_rate": qc2_cl_metrics["edge_rate"],
             "defect_rate_by_severity": qc2_cl_metrics["defect_rate_by_severity"],
-            "quality_gate": quality_gate(project, qc2_cl_metrics, critical_errors_qs=critical_errors_qs),
+            "quality_gate": quality_gate(
+                project,
+                qc2_cl_metrics,
+                critical_errors_qs=critical_errors_qs,
+                latest_sample_ids=latest_sample_ids,
+            ),
             "on_time_pct": _pct(on_time_count, on_time_total),
             "on_time_count": on_time_count,
             "on_time_total": on_time_total,
@@ -313,9 +320,51 @@ def _qc1_escape_summary(
     until: datetime,
 ) -> tuple[int, int, float | int | None, int, list[dict[str, Any]]]:
     """Compute QC1 escape error metrics and top-20 escape error payloads attributed at sample creation."""
+    decided_samples = list(
+        AuditSample.objects.filter(
+            audit__project=project,
+            result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
+        )
+        .filter(
+            Q(reviewed_at__gte=since, reviewed_at__lte=until)
+            | Q(reviewed_at__isnull=True, created_at__gte=since, created_at__lte=until)
+        )
+        .select_related("job")
+    )
+
+    err_filter = Q(audit_sample__isnull=True, created_at__gte=since, created_at__lte=until)
+    if decided_samples:
+        err_filter |= Q(
+            audit_sample__isnull=False,
+            audit_sample__result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
+        ) & (
+            Q(audit_sample__reviewed_at__gte=since, audit_sample__reviewed_at__lte=until)
+            | Q(
+                audit_sample__reviewed_at__isnull=True,
+                audit_sample__created_at__gte=since,
+                audit_sample__created_at__lte=until,
+            )
+        )
+
+    qc2_errors_all = list(
+        ReviewError.objects.filter(
+            job__project=project,
+            stage=ReviewStage.QC2,
+            is_voided=False,
+            verdict=ErrorVerdict.FAIL,
+        )
+        .filter(err_filter)
+        .select_related("job", "job__batch", "audit_sample", "category", "reported_by")
+        .order_by("-created_at", "-id")
+    )
+
+    candidate_job_ids = {sample.job_id for sample in decided_samples} | {err.job_id for err in qc2_errors_all}
+    if not candidate_job_ids:
+        return 0, 0, None, 0, []
+
     qc1_pass_history: dict[int, tuple[list[datetime], list[int | None]]] = {}
     for jid, action, after, passed_at, actor_id, job_qc1_id in (
-        ActivityLog.objects.filter(project=project, job_id__isnull=False)
+        ActivityLog.objects.filter(project=project, job_id__in=candidate_job_ids)
         .filter(
             Q(action="qc1.pass", actor_id__isnull=False)
             | Q(action="job.status", after__status__in=[JobStatus.QC1_PASSED, JobStatus.PENDING_QC2])
@@ -349,46 +398,7 @@ def _qc1_escape_summary(
             return True if scope == "project" else job_obj.qc1_reviewer_id == user.id
         return scope == "project"
 
-    decided_samples = list(
-        AuditSample.objects.filter(
-            audit__project=project,
-            result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
-        )
-        .filter(
-            Q(reviewed_at__gte=since, reviewed_at__lte=until)
-            | Q(reviewed_at__isnull=True, created_at__gte=since, created_at__lte=until)
-        )
-        .select_related("job")
-    )
     audited_job_ids = {sample.job_id for sample in decided_samples if _matches_scope(sample.job, sample.created_at)}
-
-    qc2_errors_all = list(
-        ReviewError.objects.filter(
-            job__project=project,
-            stage=ReviewStage.QC2,
-            is_voided=False,
-            verdict=ErrorVerdict.FAIL,
-        )
-        .filter(
-            (
-                Q(
-                    audit_sample__isnull=False,
-                    audit_sample__result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
-                )
-                & (
-                    Q(audit_sample__reviewed_at__gte=since, audit_sample__reviewed_at__lte=until)
-                    | Q(
-                        audit_sample__reviewed_at__isnull=True,
-                        audit_sample__created_at__gte=since,
-                        audit_sample__created_at__lte=until,
-                    )
-                )
-            )
-            | Q(audit_sample__isnull=True, created_at__gte=since, created_at__lte=until)
-        )
-        .select_related("job", "job__batch", "audit_sample", "category", "reported_by")
-        .order_by("-created_at", "-id")
-    )
     matched_escape_errors = [
         err
         for err in qc2_errors_all

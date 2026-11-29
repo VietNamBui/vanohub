@@ -386,3 +386,157 @@ class SecurityAndBoundaryTests(TestCase):
         self.assertEqual(logout_res.status_code, 204)
         self.assertEqual(auth_client.get(reverse("me")).status_code, 401)
         self.assertNotIn("secret-pat-val", redact_secrets("token=secret-pat-val"))
+
+    def test_activity_log_rejects_unregistered_action(self):
+        from projects.models import ActivityAction, ActivityLog
+
+        with self.assertRaises(ValueError):
+            ActivityLog.record(
+                project=self.project,
+                actor=self.pm,
+                action="unregistered.action",
+                target=self.project,
+            )
+
+        row = ActivityLog.record(
+            project=self.project,
+            actor=self.pm,
+            action=ActivityAction.PROJECT_SETTINGS,
+            target=self.project,
+        )
+        self.assertEqual(row.action, "project.settings")
+
+    def test_auth_views_emit_operational_logs_without_leaking_secrets(self):
+        client = APIClient()
+        self.pm.set_password("PmStrong#123")
+        self.pm.save(update_fields=["password"])
+
+        with self.assertLogs("accounts.views", level="INFO") as logs:
+            bad_login = client.post(
+                reverse("token_obtain_pair"),
+                {"username": self.pm.username, "password": "WrongPassword#999"},
+                format="json",
+            )
+            self.assertEqual(bad_login.status_code, 401)
+
+            ok_login = client.post(
+                reverse("token_obtain_pair"),
+                {"username": self.pm.username, "password": "PmStrong#123"},
+                format="json",
+            )
+            self.assertEqual(ok_login.status_code, 200)
+            refresh_tok = ok_login.json()["refresh"]
+            access_tok = ok_login.json()["access"]
+
+            auth_client = APIClient()
+            auth_client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_tok}")
+
+            bad_pw = auth_client.post(
+                reverse("change-password"),
+                {"current_password": "WrongPassword#999", "new_password": "NewStrong#456"},
+                format="json",
+            )
+            self.assertEqual(bad_pw.status_code, 400)
+
+            ok_pw = auth_client.post(
+                reverse("change-password"),
+                {"current_password": "PmStrong#123", "new_password": "NewStrong#456"},
+                format="json",
+            )
+            self.assertEqual(ok_pw.status_code, 204)
+
+            revoked_refresh = client.post(
+                reverse("token_refresh"),
+                {"refresh": refresh_tok},
+                format="json",
+            )
+            self.assertEqual(revoked_refresh.status_code, 401)
+
+            relogin = client.post(
+                reverse("token_obtain_pair"),
+                {"username": self.pm.username, "password": "NewStrong#456"},
+                format="json",
+            )
+            self.assertEqual(relogin.status_code, 200)
+            auth_client.credentials(HTTP_AUTHORIZATION=f"Bearer {relogin.json()['access']}")
+            logout_res = auth_client.post(reverse("logout"), {}, format="json")
+            self.assertEqual(logout_res.status_code, 204)
+
+        joined = "\n".join(logs.output)
+        self.assertIn("auth.login_failed", joined)
+        self.assertIn(f"auth.login_succeeded user_id={self.pm.pk}", joined)
+        self.assertIn(f"auth.password_change_failed user_id={self.pm.pk}", joined)
+        self.assertIn(f"auth.password_changed user_id={self.pm.pk}", joined)
+        self.assertIn("auth.refresh_failed code=token_revoked", joined)
+        self.assertIn(f"auth.logout user_id={self.pm.pk}", joined)
+        for secret in ("PmStrong#123", "WrongPassword#999", "NewStrong#456", refresh_tok, access_tok):
+            self.assertNotIn(secret, joined)
+
+    def test_vanohub_exception_handler_logs_5xx_and_403_and_ignores_404(self):
+        from types import SimpleNamespace
+
+        from rest_framework.exceptions import NotFound, PermissionDenied, Throttled
+
+        from config.exceptions import vanohub_exception_handler
+
+        req = SimpleNamespace(method="POST", path="/api/projects/1/jobs/", user=self.pm)
+        view = SimpleNamespace(basename="job", action="create")
+        ctx = {"request": req, "view": view}
+
+        with self.assertLogs("config.exceptions", level="WARNING") as logs:
+            res_500 = vanohub_exception_handler(RuntimeError("boom"), ctx)
+            self.assertIsNone(res_500)
+
+            res_403 = vanohub_exception_handler(PermissionDenied("denied"), ctx)
+            self.assertIsNotNone(res_403)
+            assert res_403 is not None
+            self.assertEqual(res_403.status_code, 403)
+
+            res_429 = vanohub_exception_handler(Throttled(wait=30), ctx)
+            self.assertIsNotNone(res_429)
+            assert res_429 is not None
+            self.assertEqual(res_429.status_code, 429)
+
+        joined = "\n".join(logs.output)
+        self.assertIn("api.exception method=POST path=/api/projects/1/jobs/ view=job action=create", joined)
+        self.assertIn("status=500 exc=RuntimeError", joined)
+        self.assertIn("api.denied method=POST path=/api/projects/1/jobs/ view=job action=create", joined)
+        self.assertIn("status=403 exc=PermissionDenied", joined)
+        self.assertIn("status=429 exc=Throttled", joined)
+
+        with self.assertNoLogs("config.exceptions", level="WARNING"):
+            res_404 = vanohub_exception_handler(NotFound("missing"), ctx)
+            self.assertIsNotNone(res_404)
+            assert res_404 is not None
+            self.assertEqual(res_404.status_code, 404)
+
+        with (
+            patch("config.exceptions._log_api_exception", side_effect=RuntimeError("log failure")),
+            self.assertLogs("config.exceptions", level="WARNING"),
+        ):
+            res_safe = vanohub_exception_handler(PermissionDenied("still works"), ctx)
+        self.assertIsNotNone(res_safe)
+        assert res_safe is not None
+        self.assertEqual(res_safe.status_code, 403)
+
+    def test_skip_already_logged_api_response_filter_deduplicates_django_request(self):
+        from types import SimpleNamespace
+
+        from config.exceptions import SkipAlreadyLoggedApiResponseFilter, mark_request_logged
+
+        filt = SkipAlreadyLoggedApiResponseFilter()
+        raw_req = SimpleNamespace()
+        wrapped_req = SimpleNamespace(_request=raw_req)
+
+        rec_403 = logging.LogRecord("django.request", logging.WARNING, __file__, 1, "Forbidden", (), None)
+        rec_403.request = raw_req
+        rec_403.status_code = 403
+        self.assertTrue(filt.filter(rec_403))
+
+        mark_request_logged(wrapped_req, 403)
+        self.assertFalse(filt.filter(rec_403))
+
+        rec_500 = logging.LogRecord("django.request", logging.ERROR, __file__, 1, "ISE", (), None)
+        rec_500.request = raw_req
+        rec_500.status_code = 500
+        self.assertTrue(filt.filter(rec_500))

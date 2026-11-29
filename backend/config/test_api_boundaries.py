@@ -12,13 +12,15 @@ is automatically checked for:
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from django.conf import settings
-from django.test import SimpleTestCase
+from django.core.mail import get_connection
+from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver
 from drf_spectacular.generators import SchemaGenerator
 from drf_spectacular.renderers import OpenApiYamlRenderer
@@ -27,6 +29,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from accounts.models import Role
 from accounts.permissions import CAPABILITY_ROLES, Cap, HasProjectCapability, ProjectScopedViewMixin
 from config.schema import DOMAIN_TAG_MAP
+from projects.models import ActivityAction
 from projects.views.members import GRANTABLE_ROLES
 
 VALID_CAPS = set(CAPABILITY_ROLES.keys())
@@ -294,3 +297,88 @@ class ApiBoundaryEnforcementTests(SimpleTestCase):
             [str(r) for r in GRANTABLE_ROLES],
             "Frontend GRANTABLE_ROLES drifted from backend GRANTABLE_ROLES.",
         )
+
+    def test_frontend_activity_actions_match_backend(self) -> None:
+        repo_root = Path(settings.BASE_DIR).parent
+        helpers_ts = (repo_root / "frontend" / "src" / "features" / "projects" / "projectHelpers.ts").read_text(
+            encoding="utf-8"
+        )
+        jobs_const_ts = (repo_root / "frontend" / "src" / "features" / "jobs" / "constants.ts").read_text(
+            encoding="utf-8"
+        )
+
+        valid_actions = set(ActivityAction.values)
+
+        labels_block = re.search(
+            r"export const ACTIVITY_ACTION_LABELS:\s*Record<string,\s*string>\s*=\s*\{(.*?)\n\}",
+            helpers_ts,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(labels_block, "Could not parse ACTIVITY_ACTION_LABELS in projectHelpers.ts")
+        assert labels_block is not None
+        fe_activity_actions = set(re.findall(r"'([a-z0-9_]+\.[a-z0-9_]+)':", labels_block.group(1)))
+        self.assertEqual(
+            fe_activity_actions,
+            valid_actions,
+            f"Frontend ACTIVITY_ACTION_LABELS drifted from backend ActivityAction: "
+            f"only_fe={sorted(fe_activity_actions - valid_actions)}, "
+            f"only_be={sorted(valid_actions - fe_activity_actions)}",
+        )
+
+        prefix_block = re.search(
+            r"export const ACTIVITY_ACTION_PREFIX_OPTIONS\s*=\s*\[(.*?)\n\]",
+            helpers_ts,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(prefix_block, "Could not parse ACTIVITY_ACTION_PREFIX_OPTIONS in projectHelpers.ts")
+        assert prefix_block is not None
+        for prefix in re.findall(r"id:\s*'([a-z0-9_]+\.)'", prefix_block.group(1)):
+            self.assertTrue(
+                any(action.startswith(prefix) for action in valid_actions),
+                f"ACTIVITY_ACTION_PREFIX_OPTIONS contains dead prefix {prefix!r}.",
+            )
+
+        job_labels_block = re.search(
+            r"export const ACTION_LABELS:\s*Record<string,\s*string>\s*=\s*\{(.*?)\n\}",
+            jobs_const_ts,
+            flags=re.DOTALL,
+        )
+        self.assertIsNotNone(job_labels_block, "Could not parse ACTION_LABELS in jobs/constants.ts")
+        assert job_labels_block is not None
+        fe_job_actions = set(re.findall(r"'([a-z0-9_]+\.[a-z0-9_]+)':", job_labels_block.group(1)))
+        self.assertTrue(
+            fe_job_actions.issubset(valid_actions),
+            f"Frontend jobs/constants.ts ACTION_LABELS has unregistered actions: "
+            f"{sorted(fe_job_actions - valid_actions)}",
+        )
+
+
+class SecurityAndEmailSettingsTests(TestCase):
+    def test_email_backend_configured_and_mailers_absent(self) -> None:
+        self.assertFalse(hasattr(settings, "MAILERS"))
+        self.assertTrue(settings.EMAIL_BACKEND)
+        connection = get_connection()
+        self.assertIsNotNone(connection)
+
+    @override_settings(SECURE_SSL_REDIRECT=True, ALLOWED_HOSTS=["testserver", "localhost"])
+    def test_health_endpoint_exempt_from_ssl_redirect(self) -> None:
+        self.assertIn(r"^api/health/$", settings.SECURE_REDIRECT_EXEMPT)
+        client = Client()
+        non_exempt = client.get("/api/projects/")
+        self.assertEqual(non_exempt.status_code, 301)
+
+        health_resp = client.get("/api/health/")
+        self.assertEqual(health_resp.status_code, 200)
+
+    def test_hsts_subdomains_and_preload_match_debug_default(self) -> None:
+        from config.settings import DEBUG as IMPORT_DEBUG
+        from config.settings import _env_bool
+
+        self.assertTrue(hasattr(settings, "SECURE_HSTS_INCLUDE_SUBDOMAINS"))
+        self.assertTrue(hasattr(settings, "SECURE_HSTS_PRELOAD"))
+        if "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS" not in os.environ:
+            self.assertEqual(settings.SECURE_HSTS_INCLUDE_SUBDOMAINS, not IMPORT_DEBUG)
+        if "DJANGO_SECURE_HSTS_PRELOAD" not in os.environ:
+            self.assertEqual(settings.SECURE_HSTS_PRELOAD, not IMPORT_DEBUG)
+        self.assertTrue(_env_bool("__UNSET_HSTS_TEST_VAR__", True))
+        self.assertFalse(_env_bool("__UNSET_HSTS_TEST_VAR__", False))

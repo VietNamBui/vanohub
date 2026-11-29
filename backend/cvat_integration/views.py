@@ -144,11 +144,19 @@ def link(request: Request) -> Response:
                 raise ValidationError(
                     {"token": f"Tài khoản CVAT “{cvat_username}” đã được liên kết với một người khác trên VanoHub."}
                 )
+            clean_username = str(cvat_username or "")
+            existing_account = CvatAccount.objects.filter(user=locked_user).first()
+            changed = (
+                existing_account is None
+                or existing_account.cvat_user_id != cvat_id
+                or existing_account.cvat_username != clean_username
+            )
             CvatAccount.objects.update_or_create(
                 user=locked_user,
-                defaults={"cvat_user_id": cvat_id, "cvat_username": str(cvat_username or "")},
+                defaults={"cvat_user_id": cvat_id, "cvat_username": clean_username},
             )
-            _log(locked_user, "cvat.link", cvat_username=cvat_username, cvat_user_id=cvat_id)
+            if changed:
+                _log(locked_user, "cvat.link", cvat_username=clean_username, cvat_user_id=cvat_id)
     except IntegrityError as exc:
         raise ValidationError(
             {"token": f"Tài khoản CVAT “{cvat_username}” đã được liên kết hoặc đang được cập nhật đồng thời."}
@@ -188,6 +196,7 @@ def _filter_sync_result_for_user(user: User, result: dict[str, Any]) -> dict[str
         "created": _filter_named(result.get("created", []), result.get("created_ids", [])),
         "updated": _filter_named(result.get("updated", []), result.get("updated_ids", [])),
         "pm_added": _filter_entries(result.get("pm_added", [])),
+        "pm_removed": _filter_entries(result.get("pm_removed", [])),
         "members_added": _filter_entries(result.get("members_added", [])),
         "waiting": result.get("waiting", []) if user.is_superuser else [],
     }
@@ -198,14 +207,24 @@ def _filter_sync_result_for_user(user: User, result: dict[str, Any]) -> dict[str
 def sync_organizations_view(request: Request) -> Response:
     """POST /api/cvat/sync-organizations/ — kéo CVAT organization (và vai trò thành viên) về VanoHub.
 
-    Chỉ PM (của ít nhất một organization) hoặc superuser được kích hoạt; non-superuser chỉ thấy
-    kết quả của các organization mà mình thuộc về.
+    Superuser đồng bộ toàn hệ thống; PM thông thường chỉ đồng bộ các CVAT organization mà tài khoản
+    CVAT đã liên kết của chính mình là thành viên (tránh side-effect sang organization khác).
     """
     user = cast(User, request.user)
     if not user.is_pm():
         raise PermissionDenied("Chỉ Project Manager hoặc quản trị viên mới có quyền đồng bộ organization từ CVAT.")
+    only_cvat_user_id: int | None = None
+    if not user.is_superuser:
+        account = CvatAccount.objects.filter(user=user).first()
+        if account is None:
+            raise ValidationError({"detail": "Vui lòng liên kết tài khoản CVAT trước khi đồng bộ organization."})
+        only_cvat_user_id = account.cvat_user_id
     try:
-        result = sync_organizations(user)
+        result = (
+            sync_organizations(user)
+            if only_cvat_user_id is None
+            else sync_organizations(user, only_cvat_user_id=only_cvat_user_id)
+        )
         return Response(_filter_sync_result_for_user(user, result))
     except CvatError as exc:
         logger.warning("CVAT org sync failed: %s", exc)

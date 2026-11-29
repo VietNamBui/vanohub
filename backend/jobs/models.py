@@ -122,8 +122,12 @@ class Job(models.Model):
     # --- Liên kết CVAT (CVAT là nguồn dữ liệu annotation; trạng thái do VanoHub quản lý) ---
     cvat_job_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     cvat_task_id = models.PositiveIntegerField(null=True, blank=True)
-    # Frame đầu của job trong task (CVAT đánh số frame theo task) — để chỉ đúng frame cần QC2 kiểm.
+    # Frame đầu/cuối và cấu hình lọc frame của job trong task (CVAT đánh số frame theo task) — để chỉ đúng frame cần QC2 kiểm.
     cvat_start_frame = models.PositiveIntegerField(default=0)
+    cvat_stop_frame = models.PositiveIntegerField(null=True, blank=True)
+    cvat_frame_step = models.PositiveIntegerField(default=1)
+    cvat_deleted_frames = models.JSONField(default=list, blank=True)
+    cvat_included_frames = models.JSONField(null=True, blank=True)
     cvat_stage = models.CharField(max_length=30, blank=True)
     cvat_state = models.CharField(max_length=30, blank=True)
     source_missing = models.BooleanField(
@@ -154,6 +158,10 @@ class Job(models.Model):
             models.CheckConstraint(
                 condition=models.Q(cvat_task_id__isnull=True) | models.Q(cvat_task_id__gte=1),
                 name="job_cvat_task_id_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(cvat_frame_step__gte=1),
+                name="job_cvat_frame_step_positive",
             ),
             models.CheckConstraint(
                 condition=(
@@ -348,6 +356,11 @@ class DailyOutputRecord(models.Model):
                 name="daily_output_object_count_gte_1",
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        if self.job_id and self.project_id and self.job.project_id != self.project_id:
+            raise ValidationError({"job": "Job không thuộc cùng organization với DailyOutputRecord."})
 
     def __str__(self):
         kind = "rework" if self.is_rework else "first_pass"

@@ -60,7 +60,10 @@ def materialize_reject_errors(
         issue_pk = item.get("job_issue")
         if issue_pk is None:
             raw_frame = item.get("frame_number")
-            if allowed_frames and raw_frame is not None and raw_frame not in allowed_frames:
+            if allowed_frames is not None and (
+                (bool(allowed_frames) and (raw_frame is None or raw_frame not in allowed_frames))
+                or (not allowed_frames and raw_frame is not None)
+            ):
                 raise ValidationError(
                     {"errors": f"Frame {raw_frame} không thuộc danh sách frame mẫu AuditSample.frames."}
                 )
@@ -101,7 +104,18 @@ def materialize_reject_errors(
         if stage == ReviewStage.QC1 and ji.author_stage == JobIssue.AuthorStage.QC2:
             raise ValidationError({"errors": f"Không thể dùng issue QC2 (#{ji.cvat_issue_id}) cho lượt reject QC1."})
         frame_num = item.get("frame_number") if item.get("frame_number") is not None else ji.frame_number
-        if allowed_frames is not None and (ji.frame_number not in allowed_frames or frame_num not in allowed_frames):
+        if allowed_frames is not None and (
+            (
+                bool(allowed_frames)
+                and (
+                    ji.frame_number is None
+                    or ji.frame_number not in allowed_frames
+                    or frame_num is None
+                    or frame_num not in allowed_frames
+                )
+            )
+            or (not allowed_frames and (ji.frame_number is not None or frame_num is not None))
+        ):
             raise ValidationError(
                 {"errors": f"Frame {frame_num} của issue #{ji.cvat_issue_id} không thuộc AuditSample.frames."}
             )

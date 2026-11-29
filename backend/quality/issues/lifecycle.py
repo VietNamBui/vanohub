@@ -217,6 +217,8 @@ def resolve_job_issue(
             raise ValidationError("Issue này không hợp lệ.")
         if issue.status == JobIssue.Status.NOT_AN_ISSUE:
             raise ValidationError("Issue đã được PM chốt không phải lỗi (not_an_issue).")
+        if issue.status == JobIssue.Status.RESOLVED:
+            raise ValidationError("Issue đã được xác nhận đã xử lý (resolved).")
         if issue.is_disputed or issue.status == JobIssue.Status.UNCLEAR:
             raise ValidationError("Issue đang tranh chấp hoặc chờ PM phán quyết (UNCLEAR) — cần PM xử lý qua màn hình phán quyết.")
 
@@ -270,6 +272,8 @@ def reopen_job_issue(
             raise ValidationError("Issue này không hợp lệ.")
         if issue.status == JobIssue.Status.NOT_AN_ISSUE:
             raise ValidationError("Issue đã được PM chốt không phải lỗi (not_an_issue).")
+        if issue.status == JobIssue.Status.REOPENED:
+            raise ValidationError("Issue đã đang ở trạng thái mở lại (reopened).")
         if issue.is_disputed or issue.status == JobIssue.Status.UNCLEAR:
             raise ValidationError("Issue đang tranh chấp hoặc chờ PM phán quyết (UNCLEAR), không thể mở lại.")
 

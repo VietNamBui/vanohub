@@ -16,9 +16,32 @@ from jobs.models import DailyOutputRecord, JobStatus
 from projects.models import ActivityLog, Project
 from quality.models import AuditSample, ReviewError, Severity
 
-from .metrics import DONE, QC1_DECISION_Q, _format_decimal, _metric, _pct, _qc2_quality_metrics, _reworked_q
+from .metrics import (
+    DONE,
+    QC1_DECISION_Q,
+    _build_qc2_quality_metrics,
+    _ErrorTargetRow,
+    _format_decimal,
+    _latest_decided_sample_ids,
+    _metric,
+    _output_date_bounds,
+    _pct,
+    _reworked_q,
+)
 
 PERIOD_WORKDAYS = {"day": 1, "week": 6, "month": 26}
+
+_TIMING_ACTIONS = (
+    "job.import",
+    "job.assign",
+    "job.status",
+    "qc1.start",
+    "qc1.pass",
+    "qc1.reject",
+    "qc2.pass",
+    "qc2.reject",
+)
+_REWORK_CYCLE_ACTIONS = ("qc1.reject", "qc2.reject", "job.status")
 
 
 def _count_workdays(start_day: date, end_day: date) -> int:
@@ -48,18 +71,20 @@ def _fetch_role_outputs(
     role_users: dict[str, set[int]],
     since: datetime,
     until: datetime,
+    request: Any = None,
 ) -> dict[str, dict[int, int]]:
     """Truy vấn sản lượng thực tế theo từng vai trò bằng query gộp (không N+1)."""
     outputs: dict[str, dict[int, int]] = {}
     ann_ids = role_users.get(Role.ANNOTATOR, set())
     if ann_ids:
+        start_day, end_day = _output_date_bounds(since, until, request)
         outputs[Role.ANNOTATOR] = {
             int(r["user_id"]): int(r["total"] or 0)
             for r in DailyOutputRecord.objects.filter(
                 project=project,
                 user_id__in=ann_ids,
-                work_date__gte=local_date(since),
-                work_date__lte=local_date(until),
+                work_date__gte=start_day,
+                work_date__lte=end_day,
             )
             .values("user_id")
             .annotate(total=Sum("object_count"))
@@ -125,7 +150,13 @@ def _build_under_threshold_members(
     return under_members[:20]
 
 
-def member_kpi(project: Project, since: datetime, until: datetime, workdays: int) -> dict[str, Any]:
+def member_kpi(
+    project: Project,
+    since: datetime,
+    until: datetime,
+    workdays: int,
+    request: Any = None,
+) -> dict[str, Any]:
     """KPI05 (đạt KPI), KPI06 (dưới ngưỡng 50%) và KPI11 (chỉ tiêu theo vai trò)."""
     configured: dict[str, int] = {}
     role_targets = (
@@ -160,7 +191,7 @@ def member_kpi(project: Project, since: datetime, until: datetime, workdays: int
     ).values_list("role", "user_id"):
         role_users[role_val].add(uid)
 
-    outputs = _fetch_role_outputs(project, role_users, since, until)
+    outputs = _fetch_role_outputs(project, role_users, since, until, request=request)
 
     evaluated = met = under = 0
     compliance_by_role: dict[str, dict[str, Any]] = {}
@@ -318,6 +349,62 @@ def _process_job_events(
     }
 
 
+def annotator_rework_cycle(
+    project: Project,
+    user: Any,
+    since: datetime,
+    until: datetime,
+    *,
+    submit_logs: list[Any] | None = None,
+) -> dict[str, Any]:
+    """RW05/RW06 riêng cho 1 annotator: chỉ quét các job người đó có nộp trong kỳ (không quét toàn dự án)."""
+    if submit_logs is None:
+        submitted_job_ids = list(
+            ActivityLog.objects.filter(
+                project=project,
+                actor=user,
+                action="job.status",
+                job_id__isnull=False,
+                after__status=JobStatus.PENDING_QC1,
+                created_at__gte=since,
+                created_at__lte=until,
+            )
+            .values_list("job_id", flat=True)
+            .distinct()
+        )
+    else:
+        seen_ids: set[int] = set()
+        for log in submit_logs:
+            jid = log.get("job_id") if isinstance(log, dict) else getattr(log, "job_id", None)
+            if jid is not None:
+                seen_ids.add(int(jid))
+        submitted_job_ids = sorted(seen_ids)
+    if not submitted_job_ids:
+        return _stats([])
+
+    lookback_since = since - timedelta(days=90)
+    logs_by_job: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for row in (
+        ActivityLog.objects.filter(
+            project=project,
+            job_id__in=submitted_job_ids,
+            action__in=_REWORK_CYCLE_ACTIONS,
+            created_at__gte=lookback_since,
+            created_at__lte=until,
+        )
+        .order_by("job_id", "created_at", "id")
+        .values("job_id", "action", "after", "actor_id", "created_at")
+    ):
+        logs_by_job[int(row["job_id"])].append(row)
+
+    rework_hours: list[float] = []
+    for jid, rows in logs_by_job.items():
+        res = _process_job_events(jid, rows, since, until, user.pk)
+        for _, hrs in res["rework_entries"]:
+            rework_hours.append(hrs)
+    return _stats(rework_hours)
+
+
 def workflow_timings(
     project: Project,
     since: datetime,
@@ -332,6 +419,7 @@ def workflow_timings(
         ActivityLog.objects.filter(
             project=project,
             job_id__isnull=False,
+            action__in=_TIMING_ACTIONS,
             created_at__gte=lookback_since,
             created_at__lte=until,
         )
@@ -359,7 +447,11 @@ def workflow_timings(
 
     qc1_to_qc2_hours: list[float] = []
     qc2_review_hours: list[float] = []
-    for sample in AuditSample.objects.filter(audit__project=project).values("job_id", "created_at", "reviewed_at"):
+    for sample in (
+        AuditSample.objects.filter(audit__project=project)
+        .filter(Q(reviewed_at__gte=since, reviewed_at__lte=until) | Q(created_at__gte=since, created_at__lte=until))
+        .values("job_id", "created_at", "reviewed_at")
+    ):
         created_at = sample["created_at"]
         reviewed_at = sample["reviewed_at"]
         if reviewed_at and created_at and since <= reviewed_at <= until:
@@ -392,24 +484,30 @@ def workflow_timings(
     }
 
 
-def quality_gate(
+def _open_critical_errors_q(latest_sample_ids: list[int]) -> Q:
+    """Điều kiện thống nhất cho lỗi CRITICAL chưa được xử lý (loại trừ job đã bàn giao).
+
+    - Job đang REWORK/ANNOTATING: lỗi thuộc vòng kích hoạt rework (max_round - 1).
+    - Mọi job chưa DELIVERED: lỗi thuộc vòng hiện tại (>= max_round) hoặc gắn với mẫu QC2 mới nhất.
+    """
+    max_round = Greatest(F("job__total_rework_rounds"), F("job__rework_round"))
+    active_rework_q = (
+        Q(job__status__in=[JobStatus.REWORK, JobStatus.ANNOTATING])
+        & (Q(job__rework_round__gt=0) | Q(job__total_rework_rounds__gt=0))
+        & Q(rework_round=max_round - 1)
+    )
+    q = active_rework_q | Q(rework_round__gte=max_round)
+    if latest_sample_ids:
+        q |= Q(audit_sample_id__in=latest_sample_ids)
+    return q & ~Q(job__status=JobStatus.DELIVERED)
+
+
+def _evaluate_cl12(
     project: Project,
     cl_metrics: dict[str, dict[str, Any]],
-    *,
-    critical_errors_qs: Any,
+    open_critical: int,
 ) -> dict[str, Any]:
-    """CL12 (read-only): đánh giá đạt/chưa đạt theo ngưỡng dự án và lỗi nghiêm trọng chưa xử lý."""
-    open_critical = (
-        critical_errors_qs.filter(
-            severity=Severity.CRITICAL,
-            is_voided=False,
-            job__status__in=[JobStatus.REWORK, JobStatus.ANNOTATING],
-        )
-        .filter(Q(job__rework_round__gt=0) | Q(job__total_rework_rounds__gt=0))
-        .filter(rework_round=Greatest(F("job__total_rework_rounds"), F("job__rework_round")) - 1)
-        .count()
-    )
-
+    """Đánh giá trạng thái CL12 thống nhất từ ngưỡng dự án, bộ chỉ số CL và số lỗi CRITICAL đang mở."""
     reasons: list[dict[str, str]] = []
     q_metric = cl_metrics["quality_cl"]
     d_metric = cl_metrics["defect_error_rate"]
@@ -448,28 +546,54 @@ def quality_gate(
         d_thresh is not None and d_metric.get("status") != "ok"
     )
     if reasons:
-        status = "fail"
+        gate_status = "fail"
     elif has_pending:
-        status = "pending"
+        gate_status = "pending"
     elif q_thresh is None and d_thresh is None:
-        status = "unconfigured"
+        gate_status = "unconfigured"
     else:
-        status = "pass"
+        gate_status = "pass"
 
     return {
-        "status": status,
+        "status": gate_status,
         "reasons": reasons,
+        "quality_cl": q_metric.get("value"),
+        "defect_error_rate": d_metric.get("value"),
         "quality_cl_threshold": _format_decimal(q_thresh),
         "defect_rate_threshold": _format_decimal(d_thresh),
         "open_critical_errors": open_critical,
     }
 
 
-def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict[int, dict[str, Any]]:
-    """Đánh giá cổng chất lượng CL12 theo từng Batch khi bàn giao (P5A).
+def quality_gate(
+    project: Project,
+    cl_metrics: dict[str, dict[str, Any]],
+    *,
+    critical_errors_qs: Any,
+    samples_qs: Any = None,
+    latest_sample_ids: list[int] | None = None,
+) -> dict[str, Any]:
+    """CL12 (cảnh báo tổng quan/QC2): dùng chung quy tắc đánh giá và lỗi CRITICAL với cổng bàn giao."""
+    resolved_ids = (
+        latest_sample_ids
+        if latest_sample_ids is not None
+        else (_latest_decided_sample_ids(samples_qs) if samples_qs is not None else [])
+    )
+    open_critical = (
+        critical_errors_qs.filter(severity=Severity.CRITICAL, is_voided=False)
+        .filter(_open_critical_errors_q(resolved_ids))
+        .values("id")
+        .distinct()
+        .count()
+    )
+    return _evaluate_cl12(project, cl_metrics, open_critical)
 
-    Chỉ xét mẫu QC2 mới nhất đã chốt (PASS/REJECT) của từng job trong batch và các lỗi CRITICAL
-    chưa bị void gắn với mẫu đó hoặc vòng hiện tại của job — tránh lỗi vòng 0 đã rework xong chặn bàn giao.
+
+def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict[int, dict[str, Any]]:
+    """Đánh giá cổng chất lượng CL12 theo từng Batch khi bàn giao (P5A, truy vấn gộp không N+1).
+
+    Chỉ xét mẫu QC2 mới nhất đã chốt (PASS/REJECT) của từng job trong batch và dùng chung quy tắc
+    lỗi CRITICAL chưa xử lý với `quality_gate`.
     """
     unique_ids = sorted(set(batch_ids))
     if not unique_ids:
@@ -486,18 +610,51 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
         .values_list("id", "job_id", "audit__batch_id")
     ):
         if jid not in latest_sample_id_by_job:
-            latest_sample_id_by_job[jid] = (sid, bid)
+            latest_sample_id_by_job[jid] = (int(sid), int(bid))
 
-    latest_sample_ids_by_batch: dict[int, list[int]] = defaultdict(list)
-    all_latest_sample_ids: list[int] = []
-    for sid, bid in latest_sample_id_by_job.values():
-        latest_sample_ids_by_batch[bid].append(sid)
-        all_latest_sample_ids.append(sid)
+    sample_to_batch = {sid: bid for sid, bid in latest_sample_id_by_job.values()}
+    all_latest_sample_ids = list(sample_to_batch.keys())
+
+    checked_rows_by_batch: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    errors_by_sample: dict[int, list[_ErrorTargetRow]] = defaultdict(list)
+    if all_latest_sample_ids:
+        checked_ids: list[int] = []
+        for row in AuditSample.objects.filter(
+            pk__in=all_latest_sample_ids,
+            checked_object_count__isnull=False,
+            checked_object_count__gte=0,
+        ).values("id", "checked_object_count"):
+            sid = int(row["id"])
+            checked_ids.append(sid)
+            checked_rows_by_batch[sample_to_batch[sid]].append(row)
+        if checked_ids:
+            for row in ReviewError.objects.filter(audit_sample_id__in=checked_ids, is_voided=False).values(
+                "id",
+                "audit_sample_id",
+                "verdict",
+                "severity",
+                "is_missing_object",
+                "frame_number",
+                "category_id",
+                "cvat_object_id",
+                "location",
+            ):
+                err_sid = row["audit_sample_id"]
+                if err_sid is not None:
+                    errors_by_sample[int(err_sid)].append(
+                        _ErrorTargetRow(
+                            id=row["id"],
+                            verdict=row["verdict"],
+                            severity=row["severity"],
+                            is_missing_object=bool(row["is_missing_object"]),
+                            frame_number=row["frame_number"],
+                            category_id=row["category_id"],
+                            cvat_object_id=row["cvat_object_id"],
+                            location=row["location"] or "",
+                        )
+                    )
 
     critical_by_batch: dict[int, int] = defaultdict(int)
-    current_round_crit_q = Q(rework_round__gte=Greatest(F("job__total_rework_rounds"), F("job__rework_round")))
-    if all_latest_sample_ids:
-        current_round_crit_q |= Q(audit_sample_id__in=all_latest_sample_ids)
     for row in (
         ReviewError.objects.filter(
             job__project=project,
@@ -505,75 +662,20 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
             severity=Severity.CRITICAL,
             is_voided=False,
         )
-        .filter(current_round_crit_q)
+        .filter(_open_critical_errors_q(all_latest_sample_ids))
         .values("job__batch_id")
         .annotate(n=Count("id", distinct=True))
     ):
         critical_by_batch[int(row["job__batch_id"])] = int(row["n"] or 0)
 
-    q_thresh = project.quality_cl_threshold
-    d_thresh = project.defect_rate_threshold
-    results: dict[int, dict[str, Any]] = {}
-    for bid in unique_ids:
-        sids = latest_sample_ids_by_batch.get(bid, [])
-        cl_metrics = _qc2_quality_metrics(
-            AuditSample.objects.filter(pk__in=sids) if sids else AuditSample.objects.none()
+    return {
+        bid: _evaluate_cl12(
+            project,
+            _build_qc2_quality_metrics(checked_rows_by_batch.get(bid, []), errors_by_sample),
+            critical_by_batch.get(bid, 0),
         )
-        open_critical = critical_by_batch.get(bid, 0)
-        reasons: list[dict[str, str]] = []
-        q_metric = cl_metrics["quality_cl"]
-        d_metric = cl_metrics["defect_error_rate"]
-
-        if (
-            q_thresh is not None
-            and q_metric.get("status") == "ok"
-            and q_metric.get("value") is not None
-            and float(q_metric["value"]) < float(q_thresh)
-        ):
-            reasons.append({
-                "code": "quality_cl_below_threshold",
-                "message": f"Quality CL {q_metric['value']}% < ngưỡng {q_thresh}%",
-            })
-
-        if (
-            d_thresh is not None
-            and d_metric.get("status") == "ok"
-            and d_metric.get("value") is not None
-            and float(d_metric["value"]) > float(d_thresh)
-        ):
-            reasons.append({
-                "code": "defect_rate_above_threshold",
-                "message": f"Tỷ lệ lỗi {d_metric['value']}% > ngưỡng {d_thresh}%",
-            })
-
-        if open_critical > 0:
-            reasons.append({
-                "code": "open_critical_errors",
-                "message": f"Còn {open_critical} lỗi nghiêm trọng chưa xử lý ở vòng hiện tại",
-            })
-
-        has_pending = (q_thresh is not None and q_metric.get("status") != "ok") or (
-            d_thresh is not None and d_metric.get("status") != "ok"
-        )
-        if reasons:
-            gate_status = "fail"
-        elif has_pending:
-            gate_status = "pending"
-        elif q_thresh is None and d_thresh is None:
-            gate_status = "unconfigured"
-        else:
-            gate_status = "pass"
-
-        results[bid] = {
-            "status": gate_status,
-            "reasons": reasons,
-            "quality_cl": q_metric.get("value"),
-            "defect_error_rate": d_metric.get("value"),
-            "quality_cl_threshold": _format_decimal(q_thresh),
-            "defect_rate_threshold": _format_decimal(d_thresh),
-            "open_critical_errors": open_critical,
-        }
-    return results
+        for bid in unique_ids
+    }
 
 
 def evaluate_single_batch_cl12(project: Project, batch_id: int) -> dict[str, Any]:

@@ -221,7 +221,7 @@ class Qc2ReviewTests(TestCase):
         self.f.project.escalation_policy = EscalationPolicy.WARN_ONLY
         self.f.project.save(update_fields=["escalation_policy"])
 
-        body = {"errors": [{"category": self.f.category.id}]}
+        body = {"errors": [{"category": self.f.category.id, "frame_number": self.sample.frames[0]}]}
         res = self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/reject/"), body, format="json")
         self.assertEqual(res.status_code, 200, res.data)
 
@@ -998,7 +998,7 @@ class P0RegressionTests(TestCase):
         )
         res = self.f.client(self.f.qc2).post(
             self.f.url(f"audit-samples/{sample.id}/reject/"),
-            {"errors": [{"category": self.f.category.id, "description": "sai"}]},
+            {"errors": [{"category": self.f.category.id, "frame_number": sample.frames[0], "description": "sai"}]},
             format="json",
         )
         self.assertEqual(res.status_code, 200, res.data)
@@ -1083,3 +1083,126 @@ class P0RegressionTests(TestCase):
         AuditSample.objects.filter(pk=sample.pk).update(auditor=None)
         self.assertEqual(other_client.post(self.f.url(f"audit-samples/{sample.id}/pass/"), {}, format="json").status_code, 404)
         self.assertEqual(self.f.client(self.f.pm).post(self.f.url(f"audit-samples/{sample.id}/pass/"), {}, format="json").status_code, 200)
+
+
+class Worker3QualityRegressionTests(TestCase):
+    """Hồi quy Opt-in pagination cho audits/audit-samples, start_qc1 lock/role check, và inactive annotator cleanup."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("W3Q")
+        self.pm = self.f.client(self.f.pm)
+        self.qc1 = self.f.client(self.f.qc1)
+        self.qc2 = self.f.client(self.f.qc2)
+
+    def test_audits_and_audit_samples_optional_pagination(self) -> None:
+        b2 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B2")
+        j1 = self.f.job(batch=self.f.batch, status=JobStatus.PENDING_QC2, frame_count=10)
+        j2 = self.f.job(batch=b2, status=JobStatus.PENDING_QC2, frame_count=10)
+        ensure_qc2_sample(j1)
+        ensure_qc2_sample(j2)
+
+        for ep in ("audits/", "audit-samples/"):
+            plain = self.pm.get(self.f.url(ep))
+            self.assertEqual(plain.status_code, 200)
+            self.assertIsInstance(plain.data, list)
+            self.assertEqual(len(plain.data), 2)
+
+            paged = self.pm.get(self.f.url(f"{ep}?page=1&page_size=1"))
+            self.assertEqual(paged.status_code, 200)
+            self.assertEqual(paged.data["count"], 2)
+            self.assertEqual(len(paged.data["results"]), 1)
+
+    def test_start_qc1_locks_job_then_user_and_rejects_inactive_or_revoked_actor(self) -> None:
+        from rest_framework.exceptions import PermissionDenied
+
+        from quality.qc1 import start_qc1
+
+        job = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, qc1_reviewer=None)
+        with CaptureQueriesContext(connection) as ctx:
+            started = self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/start/"), {}, format="json")
+        self.assertEqual(started.status_code, 200, started.data)
+        locks = [q["sql"] for q in ctx if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(locks), 2)
+        self.assertIn("jobs_job", locks[0])
+        self.assertIn("accounts_user", locks[1])
+
+        # Revoked QC1 role or inactive actor raises PermissionDenied inside start_qc1
+        pool_job = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, qc1_reviewer=None)
+        RoleAssignment.objects.filter(project=self.f.project, user=self.f.qc1, role=Role.QC1).delete()
+        with self.assertRaises(PermissionDenied):
+            start_qc1(pool_job.id, project=self.f.project, actor=self.f.qc1)
+
+        RoleAssignment.objects.create(project=self.f.project, user=self.f.qc1, role=Role.QC1)
+        self.f.qc1.is_active = False
+        self.f.qc1.save(update_fields=["is_active"])
+        with self.assertRaises(PermissionDenied):
+            start_qc1(pool_job.id, project=self.f.project, actor=self.f.qc1)
+
+    def test_qc1_and_qc2_reject_clear_inactive_annotator_and_notify_pm(self) -> None:
+        inactive_ann = make_user("inactive_qc_ann", Role.ANNOTATOR, project=self.f.project)
+        j_qc1 = self.f.job(status=JobStatus.QC1_REVIEWING, annotator=inactive_ann, qc1_reviewer=self.f.qc1)
+        j_qc2 = self.f.job(status=JobStatus.PENDING_QC2, annotator=inactive_ann, frame_count=10)
+        sample = ensure_qc2_sample(j_qc2)
+        assert sample is not None
+
+        inactive_ann.is_active = False
+        inactive_ann.save(update_fields=["is_active"])
+
+        with patch("quality.qc1.schedule_assignee_push"):
+            r1 = self.qc1.post(
+                self.f.url(f"qc1/jobs/{j_qc1.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "description": "loi"}]},
+                format="json",
+            )
+        self.assertEqual(r1.status_code, 200, r1.data)
+        j_qc1.refresh_from_db()
+        self.assertIsNone(j_qc1.annotator)
+        log1 = ActivityLog.objects.filter(job=j_qc1, action="qc1.reject").latest("id")
+        assert log1.after is not None
+        self.assertTrue(log1.after["annotator_cleared_inactive"])
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.pm, job=j_qc1, category=UserNotification.Category.ASSIGNED, is_pinned_pending=True
+            ).exists()
+        )
+        self.assertFalse(UserNotification.objects.filter(recipient=inactive_ann, job=j_qc1).exists())
+
+        with patch("quality.views.audits.schedule_assignee_push"):
+            r2 = self.qc2.post(
+                self.f.url(f"audit-samples/{sample.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "frame_number": sample.frames[0]}]},
+                format="json",
+            )
+        self.assertEqual(r2.status_code, 200, r2.data)
+        j_qc2.refresh_from_db()
+        self.assertIsNone(j_qc2.annotator)
+        log2 = ActivityLog.objects.filter(job=j_qc2, action="qc2.reject").latest("id")
+        assert log2.after is not None
+        self.assertTrue(log2.after["annotator_cleared_inactive"])
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.pm, job=j_qc2, category=UserNotification.Category.ASSIGNED, is_pinned_pending=True
+            ).exists()
+        )
+        self.assertFalse(UserNotification.objects.filter(recipient=inactive_ann, job=j_qc2).exists())
+
+    def test_qc2_reject_empty_sample_frames_blocks_out_of_sample_frame_number(self) -> None:
+        job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=0)
+        sample = ensure_qc2_sample(job)
+        assert sample is not None
+        self.assertEqual(sample.frames, [])
+
+        bad = self.qc2.post(
+            self.f.url(f"audit-samples/{sample.id}/reject/"),
+            {"errors": [{"category": self.f.category.id, "frame_number": 5, "description": "ngoai mau"}]},
+            format="json",
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        with patch("quality.views.audits.schedule_assignee_push"):
+            ok = self.qc2.post(
+                self.f.url(f"audit-samples/{sample.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "description": "loi chung 0 frame"}]},
+                format="json",
+            )
+        self.assertEqual(ok.status_code, 200, ok.data)

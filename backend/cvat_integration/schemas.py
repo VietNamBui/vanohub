@@ -5,12 +5,14 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_left, bisect_right
+from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from accounts.datetime_utils import PG_INT32_MAX
 
-_FRAME_STEP_RE = re.compile(r"step\s*=\s*([1-9]\d*)")
+_FRAME_STEP_RE = re.compile(r"(?:^|[;&,\s])step\s*=\s*([1-9]\d*)(?:$|[;&,\s])")
+NonNegativeStrictInt = Annotated[int, Field(ge=0)]
 
 
 def _none_to_empty_str(value: object) -> object:
@@ -31,10 +33,69 @@ class CvatAboutPayload(BaseModel):
     version: str | None = None
 
 
+class CvatUserPayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: int = Field(gt=0, le=PG_INT32_MAX)
+    username: str = ""
+    email: str = ""
+    is_superuser: bool = False
+
+    @field_validator("username", "email", mode="before")
+    @classmethod
+    def normalize_strings(cls, value: object) -> object:
+        return _none_to_empty_str(value)
+
+    @field_validator("is_superuser", mode="before")
+    @classmethod
+    def normalize_is_superuser(cls, value: object) -> object:
+        return False if value is None else value
+
+
+class CvatOrganizationPayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: int = Field(gt=0, le=PG_INT32_MAX)
+    slug: str = ""
+    name: str = ""
+
+    @field_validator("slug", "name", mode="before")
+    @classmethod
+    def normalize_strings(cls, value: object) -> object:
+        return _none_to_empty_str(value)
+
+
+class CvatProjectPayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: int = Field(gt=0, le=PG_INT32_MAX)
+    name: str = ""
+    organization: Annotated[int, Field(gt=0, le=PG_INT32_MAX)] | CvatOrganizationPayload | None = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: object) -> object:
+        return _none_to_empty_str(value)
+
+
+class CvatLabelPayload(BaseModel):
+    model_config = ConfigDict(strict=True, extra="ignore")
+
+    id: int = Field(gt=0, le=PG_INT32_MAX)
+    name: str = ""
+    color: str | None = None
+    type: str | None = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def normalize_name(cls, value: object) -> object:
+        return _none_to_empty_str(value)
+
+
 class CvatAssigneePayload(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
-    id: int = Field(gt=0)
+    id: int = Field(gt=0, le=PG_INT32_MAX)
     username: str = ""
 
     @field_validator("username", mode="before")
@@ -46,7 +107,7 @@ class CvatAssigneePayload(BaseModel):
 class CvatTaskPayload(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
-    id: int = Field(gt=0)
+    id: int = Field(gt=0, le=PG_INT32_MAX)
     name: str = ""
     project_id: int | None = Field(default=None, gt=0)
     status: str = ""
@@ -67,7 +128,7 @@ class CvatTaskPayload(BaseModel):
 class CvatJobPayload(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
-    id: int = Field(gt=0)
+    id: int = Field(gt=0, le=PG_INT32_MAX)
     type: str = "annotation"
     stage: str = ""
     state: str = ""
@@ -108,8 +169,8 @@ class CvatJobMetaPayload(BaseModel):
     start_frame: int | None = Field(default=None, ge=0)
     stop_frame: int | None = Field(default=None, ge=0)
     frame_filter: str = ""
-    deleted_frames: list[int] = Field(default_factory=list)
-    included_frames: list[int] | None = None
+    deleted_frames: list[NonNegativeStrictInt] = Field(default_factory=list)
+    included_frames: list[NonNegativeStrictInt] | None = None
 
     @field_validator("size", mode="before")
     @classmethod
@@ -138,7 +199,7 @@ class CvatJobMetaPayload(BaseModel):
         return int(match.group(1)) if match else 1
 
     def resolve_stop_frame(self, job_stop_frame: int | None = None) -> int | None:
-        if self.stop_frame is not None and self.stop_frame > 0:
+        if self.stop_frame is not None and (self.stop_frame > 0 or self.size <= 1):
             if job_stop_frame is not None:
                 return min(job_stop_frame, self.stop_frame)
             return self.stop_frame
@@ -149,8 +210,6 @@ class CvatJobMetaPayload(BaseModel):
         if self.size > 0:
             base = self.start_frame or 0
             return base + (self.size - 1) * self.frame_step
-        if self.stop_frame == 0:
-            return 0
         return None
 
     @property
@@ -282,7 +341,7 @@ class CvatIssuePayload(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
     id: int = Field(ge=1, le=PG_INT32_MAX)
-    job: int = Field(ge=1)
+    job: int = Field(ge=1, le=PG_INT32_MAX)
     frame: int = Field(ge=0, le=PG_INT32_MAX)
     position: list[float] = Field(min_length=1)
     resolved: bool = False
@@ -311,7 +370,7 @@ class CvatCommentPayload(BaseModel):
     model_config = ConfigDict(strict=True, extra="ignore")
 
     id: int = Field(ge=1, le=PG_INT32_MAX)
-    issue: int = Field(ge=1)
+    issue: int = Field(ge=1, le=PG_INT32_MAX)
     message: str
     owner: CvatAssigneePayload | None = None
     created_date: str | None = None

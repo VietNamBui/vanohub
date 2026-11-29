@@ -6,6 +6,7 @@ from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc
+from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
 from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, ReworkScope
 from jobs.services import ensure_editable, ensure_not_escalated, lock_job, lock_job_with_batch
@@ -14,6 +15,7 @@ from projects.notifications import (
     notify_assigned,
     notify_batch_ready_for_qc2,
     notify_escalated,
+    notify_pm_rework_unassigned,
     notify_rework,
     user_team_ids,
 )
@@ -126,7 +128,12 @@ def _check_qc1_access(job: Job, actor: Any) -> None:
 def start_qc1(job_id: int, *, project: Any, actor: Any, note: str = "") -> Job:
     """QC1 bắt đầu kiểm tra job: PENDING_QC1 -> QC1_REVIEWING (tự nhận nếu chưa có qc1_reviewer)."""
     job = lock_job(project, job_id)
-    _check_qc1_access(job, actor)
+    locked_actor = User.objects.select_for_update().get(pk=actor.pk)
+    if not locked_actor.is_active or (
+        not locked_actor.is_superuser and Role.QC1 not in locked_actor.get_project_roles(project)
+    ):
+        raise PermissionDenied("Bạn không còn vai trò QC1 hoạt động trong organization.")
+    _check_qc1_access(job, locked_actor)
     if job.status != JobStatus.PENDING_QC1:
         raise ValidationError(
             f"Chỉ bắt đầu QC1 khi job ở trạng thái Chờ QC1 (hiện tại: {job.get_status_display()})."
@@ -135,18 +142,18 @@ def start_qc1(job_id: int, *, project: Any, actor: Any, note: str = "") -> Job:
     job.status = JobStatus.QC1_REVIEWING
     update_fields = ["status", "updated_at"]
     if not job.qc1_reviewer_id:
-        job.qc1_reviewer = actor
+        job.qc1_reviewer = locked_actor
         update_fields.append("qc1_reviewer")
     job.save(update_fields=update_fields)
     schedule_assignee_push([job.pk])
     ActivityLog.record(
         project=project,
-        actor=actor,
+        actor=locked_actor,
         action="qc1.start",
         target=job,
         job=job,
         before={"status": JobStatus.PENDING_QC1},
-        after={"status": JobStatus.QC1_REVIEWING, "qc1_reviewer": actor.username},
+        after={"status": JobStatus.QC1_REVIEWING, "qc1_reviewer": locked_actor.username},
         note=note,
     )
     return job
@@ -264,6 +271,12 @@ def qc1_reject(
         errors=errors,
     )
 
+    cleared_inactive = False
+    prev_annotator_name = ""
+    if job.annotator is not None and not job.annotator.is_active:
+        prev_annotator_name = job.annotator.username
+        job.annotator = None
+        cleared_inactive = True
     job.status = JobStatus.REWORK
     job.rework_round += 1
     job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
@@ -284,6 +297,8 @@ def qc1_reject(
         "is_escalated",
         "updated_at",
     ]
+    if cleared_inactive:
+        update_fields.append("annotator")
     if was_first_qc1:
         job.first_qc1_result = FirstQc1Result.REJECT
         update_fields.append("first_qc1_result")
@@ -300,6 +315,16 @@ def qc1_reject(
     ).update(is_pinned_pending=False)
     schedule_assignee_push([job.pk])
 
+    after_payload: dict[str, Any] = {
+        "status": JobStatus.REWORK,
+        "rework_round": job.rework_round,
+        "rework_scope": rework_scope,
+        "errors": err_count,
+        "escalated": job.is_escalated,
+        "deadline": format_rfc3339_utc(job.deadline),
+    }
+    if cleared_inactive:
+        after_payload["annotator_cleared_inactive"] = True
     ActivityLog.record(
         project=project,
         actor=actor,
@@ -307,18 +332,13 @@ def qc1_reject(
         target=job,
         job=job,
         before={"status": prev_status},
-        after={
-            "status": JobStatus.REWORK,
-            "rework_round": job.rework_round,
-            "rework_scope": rework_scope,
-            "errors": err_count,
-            "escalated": job.is_escalated,
-            "deadline": format_rfc3339_utc(job.deadline),
-        },
+        after=after_payload,
         note=comment,
     )
     with timezone.override(app_timezone()):
         notify_rework(project, job, error_count=err_count, stage_label="QC1", reason=comment, actor=actor)
+    if cleared_inactive:
+        notify_pm_rework_unassigned(project, job, previous_username=prev_annotator_name)
     if newly_escalated:
         notify_escalated(project, job, actor=actor)
     return job

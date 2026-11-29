@@ -2,7 +2,7 @@ from collections import defaultdict
 from typing import Any
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count
+from django.db.models import Count, Q
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -202,6 +202,29 @@ class ProjectMemberRolesView(ProjectScopedViewMixin, APIView):
         return Response(_roles_payload(parsed_user_id, current | {role}), status=status.HTTP_201_CREATED)
 
 
+def _lock_member_work_and_user(project: Any, user_id: int) -> User | None:
+    """Khoá theo thứ tự chuẩn AuditSample → Job → User trước khi gỡ vai trò / offboard."""
+    list(
+        AuditSample.objects.select_for_update(of=("self",))
+        .filter(
+            audit__project=project,
+            audit__status=Audit.Status.IN_PROGRESS,
+            auditor_id=user_id,
+            result=AuditSample.Result.PENDING,
+        )
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    list(
+        Job.objects.select_for_update(of=("self",))
+        .filter(project=project, status__in=OPEN_STATUSES)
+        .filter(Q(annotator_id=user_id) | Q(qc1_reviewer_id=user_id))
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    return User.objects.select_for_update(of=("self",)).filter(pk=user_id).first()
+
+
 def _role_removal_blocker(project, user, role):
     """Lý do KHÔNG được gỡ vai trò (None = gỡ được) — tránh để job / audit mồ côi."""
     if role == Role.QC1 and Job.objects.filter(
@@ -232,7 +255,7 @@ class ProjectMemberRoleDetailView(ProjectScopedViewMixin, APIView):
         project = self.project
         parsed_user_id = _parse_user_pk(user_id)
         with transaction.atomic():
-            user = User.objects.select_for_update().filter(pk=parsed_user_id).first()
+            user = _lock_member_work_and_user(project, parsed_user_id)
             if user is None:
                 raise NotFound("Người này không thuộc organization.")
             assignments = RoleAssignment.objects.filter(project=project, user=user)
@@ -339,7 +362,7 @@ class MemberOffboardView(ProjectScopedViewMixin, APIView):
         project = self.project
         parsed_user_id = _parse_user_pk(user_id)
         with transaction.atomic():
-            user = User.objects.select_for_update().filter(pk=parsed_user_id).first()
+            user = _lock_member_work_and_user(project, parsed_user_id)
             if user is None:
                 raise NotFound("Người này không thuộc organization.")
             assignments = RoleAssignment.objects.filter(project=project, user=user)

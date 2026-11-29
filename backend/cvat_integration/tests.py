@@ -639,7 +639,24 @@ class CvatLinkTests(TestCase):
         self.assertTrue(response.data["linked"])
         account = CvatAccount.objects.get(user=self.f.ann1)
         self.assertEqual((account.cvat_user_id, account.cvat_username), (11, "cvat_ann1"))
-        self.assertTrue(ActivityLog.objects.filter(action="cvat.link", actor=self.f.ann1).exists())
+        self.assertEqual(ActivityLog.objects.filter(action="cvat.link", actor=self.f.ann1).count(), 1)
+
+        # Re-linking the exact same CVAT account must not emit a duplicate cvat.link row
+        repeat = self.client.post("/api/cvat/link/", {"token": "tok-ann1"}, format="json")
+        self.assertEqual(repeat.status_code, 200)
+        self.assertEqual(ActivityLog.objects.filter(action="cvat.link", actor=self.f.ann1).count(), 1)
+
+    def test_push_assignees_quietly_logs_failure_once(self):
+        from cvat_integration.assignee import push_assignees_quietly
+
+        job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=509)
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=11, cvat_username="cvat_ann1")
+        with (
+            mock.patch.object(FakeCvatClient, "set_job_assignee", side_effect=CvatError("boom")),
+            self.assertLogs("cvat_integration.assignee", level="WARNING") as logs,
+        ):
+            push_assignees_quietly([job.pk])
+        self.assertEqual(len(logs.records), 1)
 
     def test_invalid_or_non_string_token_is_rejected(self):
         for bad in ("sai", "", None, ["tok-ann1"], 12345):
@@ -787,25 +804,50 @@ class AutoOrgMembershipTests(TestCase):
         CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=11, cvat_username="a1")
         CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=33, cvat_username="q1")
 
-    def test_non_member_is_invited_once_then_assigned(self):
+    def test_non_member_is_invited_once_and_deferred_until_active(self):
         client = FakeOrgCvat()
         jobs = [self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=n) for n in (1, 2)]
         result = push_assignees(jobs, client)
         self.assertEqual(client.invited, [("acme", "a1@example.com", "worker")])  # mời một lần cho cả hai job
-        self.assertEqual(client.pushed, [(1, 11), (2, 11)])
-        self.assertEqual(result["warnings"], [])
+        self.assertEqual(client.pushed, [])  # không gán lạc quan trước khi user chấp nhận lời mời
+        self.assertEqual(result["pushed"], 0)
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("Đã gửi lời mời", result["warnings"][0])
+        self.assertEqual(
+            CvatAssigneeOutbox.objects.filter(
+                job_id__in=[j.pk for j in jobs], status=CvatAssigneeOutbox.Status.PENDING
+            ).count(),
+            2,
+        )
+        # Khi user đã chấp nhận lời mời (is_active=True), lần drain tiếp theo mới gán job.
+        active_client = FakeOrgCvat(members=[11])
+        retry_res = push_assignees(jobs, active_client)
+        self.assertEqual(retry_res["pushed"], 2)
+        self.assertEqual(retry_res["warnings"], [])
+        self.assertEqual(active_client.pushed, [(1, 11), (2, 11)])
 
     def test_existing_member_is_not_invited(self):
         client = FakeOrgCvat(members=[11])
-        push_assignees([self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=3)], client)
+        job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=3)
+        res = push_assignees([job], client)
         self.assertEqual(client.invited, [])
+        self.assertEqual(client.pushed, [(3, 11)])
+        self.assertEqual(res["pushed"], 1)
+        self.assertTrue(
+            CvatAssigneeOutbox.objects.filter(job=job, status=CvatAssigneeOutbox.Status.DONE).exists()
+        )
 
-    def test_user_without_email_still_gets_job_with_warning(self):
+    def test_user_without_email_is_deferred_with_warning(self):
         client = FakeOrgCvat()
-        result = push_assignees([self.f.job(status=JobStatus.PENDING_QC1, cvat_job_id=4)], client)
-        self.assertEqual(client.pushed, [(4, 33)])
+        job = self.f.job(status=JobStatus.PENDING_QC1, cvat_job_id=4)
+        result = push_assignees([job], client)
+        self.assertEqual(client.pushed, [])
+        self.assertEqual(result["pushed"], 0)
         self.assertEqual(len(result["warnings"]), 1)
         self.assertIn("chưa có email", result["warnings"][0])
+        self.assertTrue(
+            CvatAssigneeOutbox.objects.filter(job=job, status=CvatAssigneeOutbox.Status.PENDING).exists()
+        )
 
     def test_pending_invitation_invite_failure_and_unlinked_org_project(self):
         class PendingMembershipCvat(FakeOrgCvat):
@@ -816,9 +858,13 @@ class AutoOrgMembershipTests(TestCase):
         job_pending = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=10)
         res_pending = push_assignees([job_pending], pending_client)
         self.assertEqual(pending_client.invited, [])
-        self.assertEqual(pending_client.pushed, [(10, 11)])
+        self.assertEqual(pending_client.pushed, [])
+        self.assertEqual(res_pending["pushed"], 0)
         self.assertEqual(len(res_pending["warnings"]), 1)
         self.assertIn("chưa chấp nhận", res_pending["warnings"][0])
+        self.assertTrue(
+            CvatAssigneeOutbox.objects.filter(job=job_pending, status=CvatAssigneeOutbox.Status.PENDING).exists()
+        )
 
         class FailingInviteCvat(FakeOrgCvat):
             def invite_to_org(self, org_slug, email, role="worker"):
@@ -827,9 +873,13 @@ class AutoOrgMembershipTests(TestCase):
         fail_client = FailingInviteCvat()
         job_fail = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=11)
         res_fail = push_assignees([job_fail], fail_client)
-        self.assertEqual(fail_client.pushed, [(11, 11)])
+        self.assertEqual(fail_client.pushed, [])
+        self.assertEqual(res_fail["pushed"], 0)
         self.assertEqual(len(res_fail["warnings"]), 1)
         self.assertIn("Không tự thêm được vào organization", res_fail["warnings"][0])
+        self.assertTrue(
+            CvatAssigneeOutbox.objects.filter(job=job_fail, status=CvatAssigneeOutbox.Status.PENDING).exists()
+        )
 
         self.f.project.cvat_org_id = None
         self.f.project.cvat_org_slug = ""
@@ -1217,6 +1267,12 @@ class JobsHeldByAndSyncOrgsRbacTests(TestCase):
 
     @mock.patch("cvat_integration.views.sync_organizations")
     def test_sync_organizations_view_filters_result_for_pm_and_shows_all_for_superuser(self, mock_sync):
+        # Unlinked PM cannot trigger org sync (400) so it never runs unscoped across foreign orgs.
+        unlinked_res = self.f.client(self.f.pm).post("/api/cvat/sync-organizations/", {}, format="json")
+        self.assertEqual(unlinked_res.status_code, 400, unlinked_res.data)
+        mock_sync.assert_not_called()
+
+        CvatAccount.objects.create(user=self.f.pm, cvat_user_id=701, cvat_username="pm_cvat")
         other = Project.objects.create(name="Secret Org")
         mock_sync.return_value = {
             "created": [self.f.project.name, other.name],
@@ -1227,6 +1283,10 @@ class JobsHeldByAndSyncOrgsRbacTests(TestCase):
                 {"organization": self.f.project.name, "organization_id": self.f.project.id, "user": self.f.pm.username},
                 {"organization": other.name, "organization_id": other.id, "user": "other_pm"},
             ],
+            "pm_removed": [
+                {"organization": self.f.project.name, "organization_id": self.f.project.id, "user": "old_pm"},
+                {"organization": other.name, "organization_id": other.id, "user": "other_old_pm"},
+            ],
             "members_added": [
                 {"organization": self.f.project.name, "organization_id": self.f.project.id, "user": self.f.ann1.username},
                 {"organization": other.name, "organization_id": other.id, "user": "other_ann"},
@@ -1236,19 +1296,77 @@ class JobsHeldByAndSyncOrgsRbacTests(TestCase):
 
         pm_res = self.f.client(self.f.pm).post("/api/cvat/sync-organizations/", {}, format="json")
         self.assertEqual(pm_res.status_code, 200, pm_res.data)
+        mock_sync.assert_called_once_with(self.f.pm, only_cvat_user_id=701)
         self.assertEqual(pm_res.data["created"], [self.f.project.name])
         self.assertEqual(pm_res.data["updated"], [])
         self.assertEqual(pm_res.data["pm_added"], [{"organization": self.f.project.name, "user": self.f.pm.username}])
+        self.assertEqual(pm_res.data["pm_removed"], [{"organization": self.f.project.name, "user": "old_pm"}])
         self.assertEqual(
             pm_res.data["members_added"], [{"organization": self.f.project.name, "user": self.f.ann1.username}]
         )
         self.assertEqual(pm_res.data["waiting"], [])
 
+        mock_sync.reset_mock()
         admin = User.objects.create_superuser("super_admin", "super@example.com", "pw")
         admin_res = self.f.client(admin).post("/api/cvat/sync-organizations/", {}, format="json")
         self.assertEqual(admin_res.status_code, 200, admin_res.data)
+        mock_sync.assert_called_once_with(admin)
         self.assertEqual(admin_res.data["created"], [self.f.project.name, other.name])
+        self.assertEqual(len(admin_res.data["pm_removed"]), 2)
         self.assertEqual(len(admin_res.data["waiting"]), 1)
+
+    def test_sync_organizations_revokes_stale_cvat_managed_pm_and_preserves_manual_pm(self):
+        cvat_pm = User.objects.create_user("cvat_demoted_pm", password="pw")
+        active_pm = User.objects.create_user("cvat_active_pm", password="pw")
+        CvatAccount.objects.create(user=cvat_pm, cvat_user_id=501, cvat_username="demoted")
+        CvatAccount.objects.create(user=active_pm, cvat_user_id=502, cvat_username="active")
+        self.f.project.cvat_org_id = 77
+        self.f.project.cvat_synced_at = timezone.now()
+        self.f.project.save(update_fields=["cvat_org_id", "cvat_synced_at"])
+        # self.f.pm is a locally managed PM (is_cvat_managed=False); cvat_pm was granted via CVAT sync.
+        RoleAssignment.objects.create(
+            user=cvat_pm, role=Role.PROJECT_MANAGER, project=self.f.project, is_cvat_managed=True
+        )
+        initial_version = cvat_pm.token_version
+
+        client = _FakeSyncClient(
+            jobs=[],
+            orgs=[{"id": 77, "slug": "org77", "name": self.f.project.name}],
+            memberships={
+                77: [
+                    {"user": {"id": 502}, "role": "owner", "is_active": True},
+                    {"user": {"id": 501}, "role": "worker", "is_active": True},
+                ]
+            },
+        )
+        res = sync.sync_organizations(actor=active_pm, client=client)
+
+        self.assertFalse(
+            RoleAssignment.objects.filter(
+                user=cvat_pm, role=Role.PROJECT_MANAGER, project=self.f.project
+            ).exists()
+        )
+        self.assertTrue(
+            RoleAssignment.objects.filter(
+                user=self.f.pm, role=Role.PROJECT_MANAGER, project=self.f.project, is_cvat_managed=False
+            ).exists()
+        )
+        self.assertTrue(
+            RoleAssignment.objects.filter(
+                user=active_pm, role=Role.PROJECT_MANAGER, project=self.f.project, is_cvat_managed=True
+            ).exists()
+        )
+        cvat_pm.refresh_from_db()
+        self.assertEqual(cvat_pm.token_version, initial_version + 1)
+        self.assertEqual(
+            res["pm_removed"],
+            [{"organization": self.f.project.name, "organization_id": self.f.project.id, "user": cvat_pm.username}],
+        )
+        self.assertTrue(
+            ActivityLog.objects.filter(
+                project=self.f.project, action="member.remove_role", target_id=cvat_pm.pk
+            ).exists()
+        )
 
     def test_sync_organizations_scoped_to_cvat_user_and_filters_duplicate_names_by_id(self):
         foreign_pm = User.objects.create_user("foreign_pm", password="pw")
@@ -1570,11 +1688,14 @@ class Phase1CvatHardeningRegressionTests(TestCase):
 
         # Job 1 lỗi, Job 2 thành công → lô không dừng giữa chừng; j1 lên backoff pending, j2 xong + ActivityLog
         class PartialOrgFailClient:
-            def __init__(self):
+            def __init__(self, *, active_members: bool = False):
+                self.active_members = active_members
                 self.invited: list[tuple[str, str, str]] = []
                 self.pushed: list[tuple[int, int | None]] = []
 
             def list_memberships(self, org_id):
+                if self.active_members:
+                    return [{"user": {"id": 11}, "is_active": True}, {"user": {"id": 12}, "is_active": True}]
                 return []
 
             def get_user(self, user_id):
@@ -1588,8 +1709,17 @@ class Phase1CvatHardeningRegressionTests(TestCase):
                     raise CvatError("temporary 503")
                 self.pushed.append((cvat_job_id, cvat_user_id))
 
-        partial_client = PartialOrgFailClient()
-        stats = drain_cvat_outbox(client=partial_client, max_attempts=2)
+        # Lần 1: user chưa là thành viên org → gửi invite + ghi ActivityLog + hoãn đẩy assignee vào outbox.
+        invite_client = PartialOrgFailClient(active_members=False)
+        invite_stats = drain_cvat_outbox(client=invite_client, max_attempts=3)
+        self.assertEqual((invite_stats["pushed"], invite_stats["skipped"]), (0, 2))
+        self.assertEqual(len(invite_client.invited), 2)
+        self.assertEqual(invite_client.pushed, [])
+        self.assertTrue(ActivityLog.objects.filter(project=self.f.project, action="cvat.org_invite", actor__isnull=True).exists())
+
+        # Lần 2: sau khi user chấp nhận lời mời (is_active=True) → j1 lỗi 503 (backoff pending), j2 thành công.
+        partial_client = PartialOrgFailClient(active_members=True)
+        stats = drain_cvat_outbox(client=partial_client, force=True, max_attempts=3)
         self.assertEqual((stats["pushed"], stats["failed"]), (1, 1))
         self.assertEqual(partial_client.pushed, [(912, 12)])
         j1.refresh_from_db()
@@ -1597,14 +1727,13 @@ class Phase1CvatHardeningRegressionTests(TestCase):
         self.assertIsNone(j1.cvat_assignee_id)
         self.assertEqual(j2.cvat_assignee_id, 12)
         self.assertTrue(ActivityLog.objects.filter(job=j2, action="cvat.assignee_push", actor__isnull=True).exists())
-        self.assertTrue(ActivityLog.objects.filter(project=self.f.project, action="cvat.org_invite", actor__isnull=True).exists())
 
         outbox_j1 = CvatAssigneeOutbox.objects.get(job=j1)
-        self.assertEqual((outbox_j1.status, outbox_j1.attempts), (CvatAssigneeOutbox.Status.PENDING, 1))
+        self.assertEqual((outbox_j1.status, outbox_j1.attempts), (CvatAssigneeOutbox.Status.PENDING, 2))
         self.assertGreater(outbox_j1.next_retry_at, timezone.now())
 
-        # Lần retry thứ 2 đạt max_attempts=2 → chuyển DEAD
-        stats_dead = drain_cvat_outbox(client=partial_client, force=True, max_attempts=2)
+        # Lần retry thứ 3 đạt max_attempts=3 → chuyển DEAD
+        stats_dead = drain_cvat_outbox(client=partial_client, force=True, max_attempts=3)
         self.assertEqual(stats_dead["dead"], 1)
         outbox_j1.refresh_from_db()
         self.assertEqual(outbox_j1.status, CvatAssigneeOutbox.Status.DEAD)
@@ -1664,7 +1793,12 @@ class Phase1CvatHardeningRegressionTests(TestCase):
             res_ok = self.f.client(self.f.pm).post(self.f.url("cvat-sync/"), {"count_objects": True}, format="json")
         self.assertEqual(res_ok.status_code, 200, res_ok.data)
         self.assertEqual(res_ok.data, {"jobs_created": 1, "jobs_updated": 2})
-        mock_sync.assert_called_once_with(self.f.project, actor=self.f.pm, count_objects=True)
+        mock_sync.assert_called_once_with(
+            self.f.project,
+            actor=self.f.pm,
+            count_objects=True,
+            timeout_seconds=90.0,
+        )
 
         with patch("projects.views.organizations.sync_organization", side_effect=CvatError("CVAT unreachable")):
             res_err = self.f.client(self.f.pm).post(self.f.url("cvat-sync/"), {"count_objects": False}, format="json")
@@ -1904,3 +2038,553 @@ class Phase1CvatHardeningRegressionTests(TestCase):
             self.assertRaises(CommandError),
         ):
             call_command("drain_cvat_outbox", stdout=io.StringIO())
+
+
+class Worker2CvatHardeningRegressionTests(TestCase):
+    """Regression tests for Worker 2: outbox per-job advisory locks, client auth/caps, strict schemas, context reuse, rework count_sync_pending, and sync_cvat."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture()
+        self.f.project.cvat_org_id = 7
+        self.f.project.cvat_org_slug = "acme"
+        self.f.project.save(update_fields=["cvat_org_id", "cvat_org_slug"])
+        self.f.dataset.cvat_project_id = 900
+        self.f.dataset.save(update_fields=["cvat_project_id"])
+        self.f.batch.cvat_task_id = 5
+        self.f.batch.save(update_fields=["cvat_task_id"])
+
+    def test_release_advisory_lock_closes_aborted_connection(self) -> None:
+        from django.db import DatabaseError
+
+        from .assignee import _release_advisory_lock
+
+        mock_conn = MagicMock()
+        mock_conn.needs_rollback = True
+        with patch("cvat_integration.assignee.connection", mock_conn):
+            _release_advisory_lock(0x56484A50, 12)
+        mock_conn.close.assert_called_once()
+        mock_conn.cursor.assert_not_called()
+
+        mock_conn.reset_mock()
+        mock_conn.needs_rollback = True
+        mock_conn.close.side_effect = DatabaseError("already dead")
+        with patch("cvat_integration.assignee.connection", mock_conn):
+            _release_advisory_lock(0x56484A50, 12)
+        mock_conn.close.assert_called_once()
+
+    def test_job_push_advisory_lock_serializes_outbox_and_push_assignees(self) -> None:
+        from .assignee import (
+            _JOB_PUSH_LOCK_NS,
+            _OUTBOX_ADVISORY_NS,
+            _try_advisory_lock,
+            _upsert_pending_outbox,
+            drain_cvat_outbox_quietly,
+        )
+
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=11, cvat_username="a1")
+        job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=9801)
+        enqueue_assignee_push([job.pk])
+
+        class _NoCallClient:
+            def __init__(self) -> None:
+                self.pushed: list[tuple[int, int | None]] = []
+
+            def list_memberships(self, org_id: int) -> list[dict[str, Any]]:
+                return [{"user": {"id": 11}, "is_active": True}]
+
+            def set_job_assignee(self, cvat_job_id: int, cvat_user_id: int | None) -> None:
+                self.pushed.append((cvat_job_id, cvat_user_id))
+
+        client = _NoCallClient()
+
+        def _busy_job_lock(ns: int, key: int) -> bool:
+            if ns == _JOB_PUSH_LOCK_NS:
+                return False
+            return _try_advisory_lock(ns, key)
+
+        with (
+            patch("cvat_integration.assignee._try_advisory_lock", side_effect=_busy_job_lock),
+            patch("cvat_integration.assignee._reclaim_stale_processing") as mock_reclaim,
+        ):
+            stats = drain_cvat_outbox(client=client, timeout=2.5)
+        mock_reclaim.assert_called_once()
+        self.assertEqual((stats["claimed"], stats["pushed"], stats["skipped"]), (1, 0, 1))
+        self.assertEqual(client.pushed, [])
+        row = CvatAssigneeOutbox.objects.get(job=job)
+        self.assertEqual(row.status, CvatAssigneeOutbox.Status.PENDING)
+
+        # Inline drain (job_ids is not None) skips _reclaim_stale_processing and accepts float timeout
+        with patch("cvat_integration.assignee._reclaim_stale_processing") as mock_reclaim_inline:
+            drain_cvat_outbox_quietly(job_ids=[job.pk], timeout=1.5)
+        mock_reclaim_inline.assert_not_called()
+
+        # push_assignees when per-job lock is busy defers via _upsert_pending_outbox without calling set_job_assignee
+        job2 = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=9802)
+        with patch("cvat_integration.assignee._try_advisory_lock", side_effect=_busy_job_lock):
+            res = push_assignees([job2], client=client, raise_on_error=False)
+        self.assertEqual(res, {"pushed": 0, "waiting": 0, "warnings": []})
+        self.assertEqual(client.pushed, [])
+        self.assertTrue(
+            CvatAssigneeOutbox.objects.filter(job=job2, status=CvatAssigneeOutbox.Status.PENDING).exists()
+        )
+
+        # push_assignees releases per-job lock in finally even when CvatError occurs
+        class _FailClient(_NoCallClient):
+            def set_job_assignee(self, cvat_job_id: int, cvat_user_id: int | None) -> None:
+                raise CvatError("boom")
+
+        with (
+            patch("cvat_integration.assignee._try_advisory_lock", return_value=True) as mock_try,
+            patch("cvat_integration.assignee._release_advisory_lock") as mock_rel,
+        ):
+            res_err = push_assignees([job2], client=_FailClient(), raise_on_error=False)
+        self.assertEqual(len(res_err["errors"]), 1)
+        mock_try.assert_called_with(_JOB_PUSH_LOCK_NS, job2.pk)
+        mock_rel.assert_called_with(_JOB_PUSH_LOCK_NS, job2.pk)
+
+        # _upsert_pending_outbox IntegrityError fallback updates project_id too
+        other_project = Project.objects.create(name="Other Proj")
+        other_ds = Dataset.objects.create(project=other_project, name="Other DS")
+        other_batch = Batch.objects.create(project=other_project, dataset=other_ds, name="Other B")
+        CvatAssigneeOutbox.objects.filter(job=job2).delete()
+        existing_row = CvatAssigneeOutbox.objects.create(
+            project=other_project,
+            job=job2,
+            cvat_job_id=9802,
+            status=CvatAssigneeOutbox.Status.PENDING,
+        )
+        job2.project = self.f.project
+        job2.dataset = self.f.dataset
+        job2.batch = other_batch
+        with patch.object(CvatAssigneeOutbox.objects, "create", side_effect=IntegrityError("dup")):
+            # Simulate initial filter returning None so it hits IntegrityError fallback
+            orig_filter = CvatAssigneeOutbox.objects.filter
+            call_count = 0
+
+            def _filter_once_empty(*args: Any, **kwargs: Any) -> Any:
+                nonlocal call_count
+                call_count += 1
+                if call_count == 1:
+                    return CvatAssigneeOutbox.objects.none()
+                return orig_filter(*args, **kwargs)
+
+            with patch.object(CvatAssigneeOutbox.objects, "filter", side_effect=_filter_once_empty):
+                _upsert_pending_outbox(job2, self.f.ann1, 11, timezone.now())
+        existing_row.refresh_from_db()
+        self.assertEqual(existing_row.project_id, self.f.project.pk)
+        self.assertEqual(existing_row.target_cvat_user_id, 11)
+        self.assertNotEqual(_OUTBOX_ADVISORY_NS, _JOB_PUSH_LOCK_NS)
+
+    def test_client_auth_precedence_cumulative_bytes_cap_and_worker_only_invite(self) -> None:
+        # Explicit username+password ignores settings.CVAT_ACCESS_TOKEN when token is None
+        with override_settings(CVAT_ACCESS_TOKEN="global-secret-token"):
+            c = CvatClient(base_url="http://cvat.test", username="svc", password="pw", timeout=2.5)
+            self.assertEqual(c.timeout, 2.5)
+            self.assertEqual(c.session.auth, ("svc", "pw"))
+            self.assertNotIn("Authorization", c.session.headers)
+            c.close()
+
+            c_tok = CvatClient(base_url="http://cvat.test")
+            self.assertEqual(c_tok.session.headers.get("Authorization"), "Bearer global-secret-token")
+            c_tok.close()
+
+        # invite_to_org rejects non-worker roles
+        inv_client = CvatClient(base_url="http://cvat.test", token="secret")
+        with (
+            patch.object(inv_client.session, "request") as mock_req,
+            self.assertRaises(CvatError),
+        ):
+            inv_client.invite_to_org("acme", "a@example.com", role="maintainer")
+        mock_req.assert_not_called()
+
+        # _get_all enforces cumulative bytes cap across pages
+        p1 = MagicMock(status_code=200, ok=True, content=b'{"results": [{"id": 1}], "next": "p2"}')
+        p1.json.return_value = {"results": [{"id": 1}], "next": "p2"}
+        p2 = MagicMock(status_code=200, ok=True, content=b'{"results": [{"id": 2}], "next": null}')
+        p2.json.return_value = {"results": [{"id": 2}], "next": None}
+        with (
+            patch.object(inv_client.session, "request", side_effect=[p1, p2]),
+            self.assertRaises(CvatError),
+        ):
+            inv_client._get_all("tasks", max_total_bytes=60)
+        inv_client.close()
+
+    def test_strict_schemas_pg_int32_step_regex_stop_frame_and_client_payload_models(self) -> None:
+        from accounts.datetime_utils import PG_INT32_MAX
+
+        from .schemas import (
+            CvatCommentPayload,
+            CvatIssuePayload,
+            CvatLabelPayload,
+            CvatOrganizationPayload,
+            CvatProjectPayload,
+            CvatUserPayload,
+        )
+
+        # PG_INT32_MAX bounds
+        for cls, payload in (
+            (CvatAssigneePayload, {"id": PG_INT32_MAX + 1}),
+            (CvatTaskPayload, {"id": PG_INT32_MAX + 1}),
+            (CvatJobPayload, {"id": PG_INT32_MAX + 1}),
+            (CvatIssuePayload, {"id": 1, "job": PG_INT32_MAX + 1, "frame": 0, "position": [0.0]}),
+            (CvatCommentPayload, {"id": 1, "issue": PG_INT32_MAX + 1, "message": "hi"}),
+        ):
+            with self.subTest(cls=cls.__name__), self.assertRaises(PydanticValidationError):
+                cls.model_validate(payload)
+
+        # deleted_frames / included_frames reject negative / bool / str
+        for bad_frames in ([-1], [True], ["1"]):
+            with self.subTest(bad_frames=bad_frames):
+                with self.assertRaises(PydanticValidationError):
+                    CvatJobMetaPayload.model_validate({"deleted_frames": bad_frames})
+                with self.assertRaises(PydanticValidationError):
+                    CvatJobMetaPayload.model_validate({"included_frames": bad_frames})
+
+        # Anchored _FRAME_STEP_RE
+        self.assertEqual(CvatJobMetaPayload.model_validate({"frame_filter": "notstep=2"}).frame_step, 1)
+        self.assertEqual(CvatJobMetaPayload.model_validate({"frame_filter": "step=2px"}).frame_step, 1)
+        self.assertEqual(CvatJobMetaPayload.model_validate({"frame_filter": "foo=1;step=3"}).frame_step, 3)
+
+        # resolve_stop_frame handles single-frame [0, 0] vs size>1 unset sentinel 0
+        single_frame_meta = CvatJobMetaPayload.model_validate({"size": 1, "start_frame": 0, "stop_frame": 0})
+        self.assertEqual(single_frame_meta.resolve_stop_frame(), 0)
+        self.assertEqual(single_frame_meta.resolve_stop_frame(0), 0)
+        zero_size_meta = CvatJobMetaPayload.model_validate({"size": 0, "start_frame": 0, "stop_frame": 0})
+        self.assertEqual(zero_size_meta.resolve_stop_frame(), 0)
+        multi_frame_sentinel = CvatJobMetaPayload.model_validate({"size": 10, "start_frame": 0, "stop_frame": 0})
+        self.assertEqual(multi_frame_sentinel.resolve_stop_frame(), 9)
+
+        # New strict payload models
+        self.assertEqual(
+            CvatUserPayload.model_validate({"id": 5, "username": None, "email": None, "extra": 1}).model_dump(),
+            {"id": 5, "username": "", "email": "", "is_superuser": False},
+        )
+        self.assertEqual(
+            CvatOrganizationPayload.model_validate({"id": 7, "slug": "acme", "name": None}).model_dump(),
+            {"id": 7, "slug": "acme", "name": ""},
+        )
+        self.assertEqual(
+            CvatProjectPayload.model_validate({"id": 9, "name": "P", "organization": 7}).model_dump(),
+            {"id": 9, "name": "P", "organization": 7},
+        )
+        self.assertEqual(
+            CvatLabelPayload.model_validate({"id": 1, "name": "Car", "color": "#fff", "type": "any"}).model_dump(),
+            {"id": 1, "name": "Car", "color": "#fff", "type": "any"},
+        )
+
+        c = CvatClient(base_url="http://cvat.test", token="secret")
+        with patch.object(c, "_get", return_value={"id": "bad"}), self.assertRaises(CvatError):
+            c.get_self()
+        with patch.object(c, "_get_all", return_value=[{"id": "bad"}]):
+            with self.assertRaises(CvatError):
+                c.list_organizations()
+            with self.assertRaises(CvatError):
+                c.list_org_projects(7)
+            with self.assertRaises(CvatError):
+                c.list_project_labels(9)
+        c.close()
+
+    def test_prefetched_context_reused_across_sync_and_sample_counts(self) -> None:
+        self.f.batch.qc2_confirmed_by = self.f.pm
+        self.f.batch.qc2_confirmed_at = timezone.now()
+        self.f.batch.save(update_fields=["qc2_confirmed_by", "qc2_confirmed_at"])
+
+        job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, cvat_job_id=9901, frame_count=10)
+        audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=20,
+            seed=1,
+            eligible_count=1,
+            status=Audit.Status.IN_PROGRESS,
+        )
+        sample = AuditSample.objects.create(audit=audit, job=job, rework_round=0, frames=[0, 1])
+
+        real_client = CvatClient(base_url="http://cvat.local", token="tok")
+        fetch_calls: list[int] = []
+        ann_payload = CvatAnnotationsPayload.model_validate({"shapes": [{"frame": 0}, {"frame": 1}, {"frame": 5}]})
+        meta_payload = CvatJobMetaPayload.model_validate({"size": 10, "start_frame": 0, "stop_frame": 9})
+
+        with (
+            patch.object(real_client, "list_task_jobs", return_value=[{"id": 9901, "type": "annotation", "stage": "acceptance", "state": "in progress", "start_frame": 0, "stop_frame": 9}]),
+            patch.object(
+                real_client,
+                "fetch_job_annotation_context",
+                side_effect=lambda jid, **kw: fetch_calls.append(jid) or (ann_payload, meta_payload),
+            ),
+        ):
+            sync_batch(self.f.batch, self.f.pm, client=real_client, count_objects=True)
+        self.assertEqual(fetch_calls, [9901])
+        sample.refresh_from_db()
+        self.assertEqual(sample.checked_object_count, 2)
+
+        # Also verify sync_organization reuses prefetched context without double fetch
+        sample.checked_object_count = None
+        sample.save(update_fields=["checked_object_count"])
+        fetch_calls.clear()
+        with (
+            patch.object(real_client, "list_org_projects", return_value=[{"id": 900, "name": "Synced Project"}]),
+            patch.object(real_client, "list_project_tasks", return_value=[{"id": 5, "name": "Synced Task"}]),
+            patch.object(real_client, "list_task_jobs", return_value=[{"id": 9901, "type": "annotation", "stage": "acceptance", "state": "in progress", "start_frame": 0, "stop_frame": 9}]),
+            patch.object(real_client, "set_job_assignee"),
+            patch.object(
+                real_client,
+                "fetch_job_annotation_context",
+                side_effect=lambda jid, **kw: fetch_calls.append(jid) or (ann_payload, meta_payload),
+            ),
+        ):
+            sync.sync_organization(self.f.project, self.f.pm, client=real_client, count_objects=True, cooldown_seconds=0)
+        real_client.close()
+        self.assertEqual(fetch_calls, [9901])
+        sample.refresh_from_db()
+        self.assertEqual(sample.checked_object_count, 2)
+
+    def test_count_sync_pending_rework_full_and_partial_reconcile(self) -> None:
+        from jobs.models import ReworkScope
+        from quality.models import ReviewError, ReviewStage
+
+        from .sync.objects import _apply_object_count
+
+        # 1. FULL rework with count_sync_pending=True
+        j_full = self.f.job(
+            status=JobStatus.PENDING_QC1,
+            annotator=self.f.ann1,
+            cvat_job_id=9910,
+            object_count=10,
+            last_counted_objects=10,
+            round_credited_objects=0,
+            rework_round=1,
+            total_rework_rounds=1,
+            rework_scope=ReworkScope.FULL,
+            count_sync_pending=True,
+            submitted_at=timezone.now(),
+        )
+        self.assertTrue(_apply_object_count(j_full, 12))
+        j_full.save()
+        self.assertFalse(j_full.count_sync_pending)
+        self.assertEqual((j_full.object_count, j_full.last_counted_objects, j_full.round_credited_objects), (12, 12, 12))
+        rec_full = DailyOutputRecord.objects.get(job=j_full, source=DailyOutputRecord.Source.CVAT_SYNC)
+        self.assertEqual((rec_full.object_count, rec_full.is_rework, rec_full.rework_round), (12, True, 1))
+
+        # 2. PARTIAL rework with count_sync_pending=True (existing + missing + new objects)
+        cat = ErrorCategory.objects.filter(project=self.f.project).first()
+        assert cat is not None
+        j_partial = self.f.job(
+            status=JobStatus.PENDING_QC1,
+            annotator=self.f.ann1,
+            cvat_job_id=9911,
+            object_count=20,
+            last_counted_objects=20,
+            round_credited_objects=3,
+            rework_round=1,
+            total_rework_rounds=1,
+            rework_scope=ReworkScope.PARTIAL,
+            count_sync_pending=True,
+            submitted_at=timezone.now(),
+        )
+        # Active round = max(1, 1) - 1 = 0: 2 existing targets + 1 missing target
+        ReviewError.objects.create(
+            job=j_partial, stage=ReviewStage.QC1, category=cat, reported_by=self.f.qc1,
+            rework_round=0, frame_number=1, cvat_object_id=101,
+        )
+        ReviewError.objects.create(
+            job=j_partial, stage=ReviewStage.QC1, category=cat, reported_by=self.f.qc1,
+            rework_round=0, frame_number=2, cvat_object_id=102,
+        )
+        ReviewError.objects.create(
+            job=j_partial, stage=ReviewStage.QC1, category=cat, reported_by=self.f.qc1,
+            rework_round=0, frame_number=3, is_missing_object=True,
+        )
+        # Voided error should be ignored
+        ReviewError.objects.create(
+            job=j_partial, stage=ReviewStage.QC1, category=cat, reported_by=self.f.qc1,
+            rework_round=0, frame_number=4, cvat_object_id=103, is_voided=True,
+        )
+        # new_count = 22 -> delta=2, total_added = 3 + 2 = 5, target_round_work = 2 + max(1, 5) = 7, credited = 7 - 3 = 4
+        self.assertTrue(_apply_object_count(j_partial, 22))
+        j_partial.save()
+        self.assertFalse(j_partial.count_sync_pending)
+        self.assertEqual((j_partial.object_count, j_partial.last_counted_objects, j_partial.round_credited_objects), (22, 22, 7))
+        rec_partial = DailyOutputRecord.objects.get(job=j_partial, source=DailyOutputRecord.Source.CVAT_SYNC)
+        self.assertEqual((rec_partial.object_count, rec_partial.is_rework), (4, True))
+
+    def test_sync_organization_timeout_seconds_and_unlinked_qc1_warning_and_sync_cvat_resilience(self) -> None:
+        from django.core.management.base import CommandError
+
+        # 1. sync_organization accepts timeout_seconds and enforces deadline
+        client_slow = _FakeSyncClient([])
+        with (
+            patch("cvat_integration.sync.org.time.monotonic", side_effect=[0.0, 95.0]),
+            self.assertRaises(CvatError),
+        ):
+            sync.sync_organization(self.f.project, self.f.pm, client=client_slow, cooldown_seconds=0, timeout_seconds=90.0)
+
+        # 2. _resolve_qc1_log_actor logs warning when QC1 approval has no linked QC1 reviewer
+        job = self.f.job(status=JobStatus.QC1_REVIEWING, annotator=self.f.ann1, qc1_reviewer=None, cvat_job_id=9920)
+        client_unlinked = _FakeSyncClient(
+            [{"id": 9920, "stage": "validation", "state": "completed", "assignee": {"id": 888}}]
+        )
+        with self.assertLogs("cvat_integration.sync.state", level="WARNING") as logs:
+            sync.sync_organization(self.f.project, self.f.pm, client=client_unlinked, cooldown_seconds=0)
+        self.assertTrue(any(str(job.pk) in msg and "888" in msg for msg in logs.output))
+
+        # 3. sync_cvat handles CvatError in sync_organizations() without skipping org sync loop
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with (
+            patch(
+                "cvat_integration.management.commands.sync_cvat.sync_organizations",
+                side_effect=CvatError("orgs boom"),
+            ),
+            patch(
+                "cvat_integration.management.commands.sync_cvat.sync_organization",
+                return_value={"jobs_created": 0, "jobs_updated": 0},
+            ) as mock_org,
+            self.assertRaises(CommandError),
+        ):
+            call_command("sync_cvat", stdout=stdout, stderr=stderr)
+        mock_org.assert_called_once_with(self.f.project, None, count_objects=False, cooldown_seconds=0)
+        self.assertIn("orgs boom", stderr.getvalue())
+
+    def test_outbox_processing_claim_guard_and_stale_reclaim_updated_at_guard(self) -> None:
+        from .assignee import _mark_outbox_failed, _persist_push_success
+
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=11, cvat_username="a1")
+        job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=9930)
+        in_flight = CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=job,
+            cvat_job_id=9930,
+            target_holder=self.f.ann1,
+            target_cvat_user_id=11,
+            status=CvatAssigneeOutbox.Status.PROCESSING,
+        )
+        pending = CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=job,
+            cvat_job_id=9930,
+            target_holder=self.f.ann1,
+            target_cvat_user_id=11,
+            status=CvatAssigneeOutbox.Status.PENDING,
+        )
+
+        class _NoCallClient:
+            def __init__(self) -> None:
+                self.calls: list[Any] = []
+
+            def list_memberships(self, org_id: int) -> list[dict[str, Any]]:
+                return [{"user": {"id": 11}, "is_active": True}]
+
+            def set_job_assignee(self, cvat_job_id: int, cvat_user_id: int | None) -> None:
+                self.calls.append((cvat_job_id, cvat_user_id))
+
+        client = _NoCallClient()
+        # Because job already has an active PROCESSING row, drain_cvat_outbox must not claim the PENDING row.
+        stats = drain_cvat_outbox(job_ids=[job.pk], client=client, force=True)
+        self.assertEqual(stats["claimed"], 0)
+        self.assertEqual(client.calls, [])
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, CvatAssigneeOutbox.Status.PENDING)
+
+        # Stale-reclaim guard: if updated_at changed since claim, _mark_outbox_failed & _persist_push_success
+        # must not overwrite the row's status/attempts.
+        stale_ts = in_flight.updated_at - timedelta(minutes=10)
+        _mark_outbox_failed(in_flight.pk, CvatError("stale err"), max_attempts=3, expected_updated_at=stale_ts)
+        in_flight.refresh_from_db()
+        self.assertEqual((in_flight.status, in_flight.attempts), (CvatAssigneeOutbox.Status.PROCESSING, 0))
+
+        _persist_push_success(job.pk, 11, outbox_id=in_flight.pk, expected_updated_at=stale_ts)
+        in_flight.refresh_from_db()
+        self.assertEqual(in_flight.status, CvatAssigneeOutbox.Status.PROCESSING)
+
+    def test_sparse_cvat_frame_metadata_persisted_and_qc2_denominator_frozen_on_reject_or_rework(self) -> None:
+        from quality.qc2 import ensure_qc2_sample
+
+        from .schemas import CvatJobMetaPayload, CvatJobPayload
+        from .sync.objects import _sync_checked_sample_counts
+        from .sync.state import _apply_cvat_state
+
+        self.f.batch.cvat_task_id = 550
+        self.f.batch.qc2_confirmed_at = timezone.now()
+        self.f.batch.save(update_fields=["cvat_task_id", "qc2_confirmed_at"])
+        job = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=9940,
+            frame_count=6,
+            cvat_start_frame=0,
+        )
+        payload = CvatJobPayload(
+            id=9940,
+            stage="validation",
+            state="completed",
+            start_frame=0,
+            stop_frame=10,
+            frame_count=6,
+        )
+        meta = CvatJobMetaPayload(
+            size=11,
+            start_frame=0,
+            stop_frame=10,
+            frame_filter="step=2",
+            deleted_frames=[4],
+        )
+        self.assertTrue(_apply_cvat_state(job, payload, self.f.pm, job_meta=meta))
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.PENDING_QC2)
+        self.assertEqual(job.cvat_stop_frame, 10)
+        self.assertEqual(job.cvat_frame_step, 2)
+        self.assertEqual(job.cvat_deleted_frames, [4])
+        self.assertIsNone(job.cvat_included_frames)
+
+        sample = ensure_qc2_sample(job)
+        assert sample is not None
+        self.assertTrue(sample.frames)
+        # Every sampled frame must be even in [0..10] and must never include deleted frame 4.
+        self.assertTrue(all(f in {0, 2, 6, 8, 10} for f in sample.frames), sample.frames)
+
+        # Frozen QC2 denominator: REJECTed samples and samples on jobs back in REWORK must never be backfilled.
+        audit = sample.audit
+        j_rejected_sample = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann1, cvat_job_id=9941)
+        j_reworked = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1, cvat_job_id=9942)
+        s_reject = AuditSample.objects.create(
+            audit=audit, job=j_rejected_sample, frames=[0, 2], result=AuditSample.Result.REJECT
+        )
+        s_rework = AuditSample.objects.create(
+            audit=audit, job=j_reworked, frames=[0, 2], result=AuditSample.Result.PASS
+        )
+
+        class _CountClient:
+            def count_job_objects(self, job_id: int, *, included_frames: list[int] | None = None) -> int:
+                return 77
+
+        _sync_checked_sample_counts(
+            _CountClient(),
+            {
+                9940: payload,
+                9941: CvatJobPayload(id=9941, stage="acceptance", state="completed"),
+                9942: CvatJobPayload(id=9942, stage="annotation", state="rejected"),
+            },
+            project=self.f.project,
+        )
+        sample.refresh_from_db()
+        s_reject.refresh_from_db()
+        s_rework.refresh_from_db()
+        self.assertEqual(sample.checked_object_count, 77)
+        self.assertIsNone(s_reject.checked_object_count)
+        self.assertIsNone(s_rework.checked_object_count)
+
+    def test_cvat_https_deploy_check(self) -> None:
+        from .apps import check_cvat_https_enforcement
+
+        with override_settings(DEBUG=False, CVAT_URL="http://cvat.internal:8080", CVAT_REQUIRE_HTTPS=False):
+            warnings = check_cvat_https_enforcement(None)
+        self.assertEqual([w.id for w in warnings], ["cvat_integration.W001"])
+
+        with override_settings(DEBUG=False, CVAT_URL="https://cvat.example.com", CVAT_REQUIRE_HTTPS=True):
+            self.assertEqual(check_cvat_https_enforcement(None), [])
+
+        with override_settings(DEBUG=False, CVAT_URL="", CVAT_REQUIRE_HTTPS=False):
+            self.assertEqual(check_cvat_https_enforcement(None), [])

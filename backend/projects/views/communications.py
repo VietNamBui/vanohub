@@ -168,9 +168,9 @@ class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
         items: list[dict[str, Any]] = []
         can_annotate = self.has_cap(Cap.ANNOTATE_JOBS)
 
-        # 1. Thông báo cá nhân đã lưu trong DB (luôn lấy hết mục ghim chờ xử lý trước khi cắt 40 mục thường)
+        # 1. Thông báo cá nhân đã lưu trong DB (giữ các mục ghim chờ xử lý kể cả > 50, chặn giới hạn an toàn 200 mục + 40 mục thường)
         base_persisted_qs = UserNotification.objects.filter(recipient=user, project=self.project).select_related("job")
-        pinned_persisted = list(base_persisted_qs.filter(is_pinned_pending=True))
+        pinned_persisted = list(base_persisted_qs.filter(is_pinned_pending=True)[:200])
         other_persisted = list(base_persisted_qs.filter(is_pinned_pending=False)[:40])
         persisted = [*pinned_persisted, *other_persisted]
         notified_deadline_job_ids = {
@@ -303,13 +303,15 @@ class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
             })
 
         items.sort(key=lambda x: x["created_at"] or "", reverse=True)
-        items.sort(key=lambda x: 0 if (not x["is_read"] and x["is_pinned_pending"]) else 1)
+        pinned = [x for x in items if not x["is_read"] and x["is_pinned_pending"]]
+        rest = [x for x in items if not (not x["is_read"] and x["is_pinned_pending"])]
+        visible = pinned + rest[: max(0, 50 - len(pinned))]
 
         unread_count = sum(1 for item in items if not item["is_read"])
         return Response({
             "all_count": len(items),
             "unread_count": unread_count,
-            "items": items[:50],
+            "items": visible,
         })
 
 
@@ -326,6 +328,8 @@ class MarkNotificationsReadView(ProjectScopedViewMixin, APIView):
         if notif_id is not None:
             if isinstance(notif_id, str):
                 raw = notif_id.strip()
+                if raw.startswith("due-"):
+                    return Response({"updated": 0})
                 if raw.startswith("ann-"):
                     ann_pk = parse_int_param(raw[4:], "notification_id")
                     visible = _visible_announcements(

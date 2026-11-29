@@ -1,3 +1,4 @@
+import inspect
 from typing import Any, cast
 
 from django.db import IntegrityError, transaction
@@ -126,9 +127,14 @@ class ProjectViewSet(
                 for uid in target_ids
                 if (u := locked_users.get(uid))
                 and u.is_active
-                and not u.is_staff
-                and not u.is_superuser
-                and (uid in member_ids or (not pre_existing_ids and uid == actor.pk))
+                and (
+                    (
+                        not u.is_staff
+                        and not u.is_superuser
+                        and (uid in member_ids or (not pre_existing_ids and uid == actor.pk))
+                    )
+                    or uid in pre_existing_ids
+                )
             }
         if len(allowed_targets) != len(target_ids):
             raise ValidationError(
@@ -144,6 +150,15 @@ class ProjectViewSet(
         to_remove = sorted(current_ids - set(target_ids))
         to_add = [uid for uid in target_ids if uid not in current_ids]
         if to_remove:
+            if not getattr(actor, "is_superuser", False):
+                for uid in to_remove:
+                    user_obj = locked_users.get(uid)
+                    if user_obj is None:
+                        user_obj = User.objects.filter(pk=uid).only("is_staff", "is_superuser").first()
+                    if user_obj is not None and (user_obj.is_staff or user_obj.is_superuser):
+                        raise ValidationError(
+                            {"pm_ids": "Không thể gỡ Project Manager là tài khoản quản trị hệ thống."}
+                        )
             direct_qc2_ids = set(
                 RoleAssignment.objects.filter(
                     project=project,
@@ -168,7 +183,7 @@ class ProjectViewSet(
                 project=project,
                 user_id=uid,
                 role=Role.PROJECT_MANAGER,
-                defaults={"granted_by": actor},
+                defaults={"granted_by": actor, "is_cvat_managed": False},
             )
 
     def create(self, request, *args, **kwargs):
@@ -213,20 +228,44 @@ class ProjectViewSet(
                 if project is None:
                     raise NotFound("Không tìm thấy organization.")
                 self._require_project_pm(project)
+                before_pms = (
+                    sorted(
+                        RoleAssignment.objects.filter(project=project, role=Role.PROJECT_MANAGER).values_list(
+                            "user_id", flat=True
+                        )
+                    )
+                    if pm_ids is not None
+                    else None
+                )
+                before_snapshot = {
+                    "name": project.name,
+                    "description": project.description,
+                    "deadline": format_rfc3339_utc(project.deadline),
+                    "max_rework_rounds": project.max_rework_rounds,
+                    "escalation_policy": project.escalation_policy,
+                    "annotator_wip_limit": project.annotator_wip_limit,
+                    **({"pm_ids": before_pms} if before_pms is not None else {}),
+                }
                 serializer.instance = project
                 project = cast(Project, serializer.save())
                 if pm_ids is not None:
                     self._sync_pms(project, pm_ids, request.user)
+                after_snapshot = {
+                    "name": project.name,
+                    "description": project.description,
+                    "deadline": format_rfc3339_utc(project.deadline),
+                    "max_rework_rounds": project.max_rework_rounds,
+                    "escalation_policy": project.escalation_policy,
+                    "annotator_wip_limit": project.annotator_wip_limit,
+                    **({"pm_ids": sorted(set(pm_ids))} if pm_ids is not None else {}),
+                }
                 ActivityLog.record(
                     project=project,
                     actor=request.user,
                     action="project.update",
                     target=project,
-                    after={
-                        "name": project.name,
-                        "deadline": format_rfc3339_utc(project.deadline),
-                        **({"pm_ids": pm_ids} if pm_ids is not None else {}),
-                    },
+                    before=before_snapshot,
+                    after=after_snapshot,
                 )
         except IntegrityError as exc:
             raise ValidationError("Không thể cập nhật organization do xung đột dữ liệu.") from exc
@@ -291,8 +330,14 @@ class ProjectCvatSyncView(ProjectScopedViewMixin, APIView):
 
     def post(self, request, project_id):
         count_objects = validated_dict(SyncCvatSerializer(data=request.data))["count_objects"]
+        sync_kwargs: dict[str, Any] = {"actor": request.user, "count_objects": count_objects}
+        params = inspect.signature(sync_organization).parameters
+        if "timeout_seconds" in params or any(
+            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+        ):
+            sync_kwargs["timeout_seconds"] = 90.0
         try:
-            result = sync_organization(self.project, actor=request.user, count_objects=count_objects)
+            result = sync_organization(self.project, **sync_kwargs)
         except CvatError as exc:
             return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(result)

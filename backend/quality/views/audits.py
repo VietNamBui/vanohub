@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc, parse_int_param
 from accounts.models import Role, User
+from accounts.pagination import OptionalPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
@@ -26,6 +27,7 @@ from projects.models import ActivityLog, UserNotification
 from projects.notifications import (
     notify_assigned,
     notify_escalated,
+    notify_pm_rework_unassigned,
     notify_rework,
 )
 
@@ -57,6 +59,7 @@ class AuditViewSet(
     """
 
     serializer_class = AuditSerializer
+    pagination_class = OptionalPagination
     required_capabilities = {"*": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT, Cap.VIEW_DASHBOARD]}
 
     def get_queryset(self) -> Any:
@@ -89,6 +92,7 @@ class AuditSampleViewSet(
     """Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM phân auditor."""
 
     serializer_class = AuditSampleSerializer
+    pagination_class = OptionalPagination
     required_capabilities = {"assign": Cap.MANAGE_AUDITS, "*": Cap.PERFORM_AUDIT}
 
     def _base_queryset(self) -> Any:
@@ -243,6 +247,12 @@ class AuditSampleViewSet(
                 sample=sample,
             )
 
+            cleared_inactive = False
+            prev_annotator_name = ""
+            if job.annotator is not None and not job.annotator.is_active:
+                prev_annotator_name = job.annotator.username
+                job.annotator = None
+                cleared_inactive = True
             job.status = JobStatus.REWORK
             job.rework_round += 1
             job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
@@ -253,20 +263,30 @@ class AuditSampleViewSet(
             if job.rework_round > self.project.max_rework_rounds and not job.is_escalated:
                 job.is_escalated = True
                 newly_escalated = True
-            job.save(
-                update_fields=[
-                    "status",
-                    "rework_round",
-                    "total_rework_rounds",
-                    "rework_scope",
-                    "round_credited_objects",
-                    "last_counted_objects",
-                    "is_escalated",
-                    "updated_at",
-                ]
-            )
+            update_fields = [
+                "status",
+                "rework_round",
+                "total_rework_rounds",
+                "rework_scope",
+                "round_credited_objects",
+                "last_counted_objects",
+                "is_escalated",
+                "updated_at",
+            ]
+            if cleared_inactive:
+                update_fields.append("annotator")
+            job.save(update_fields=update_fields)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
+            after_payload: dict[str, Any] = {
+                "status": JobStatus.REWORK,
+                "rework_round": job.rework_round,
+                "rework_scope": rework_scope,
+                "errors": err_count,
+                "escalated": job.is_escalated,
+            }
+            if cleared_inactive:
+                after_payload["annotator_cleared_inactive"] = True
             ActivityLog.record(
                 project=self.project,
                 actor=request.user,
@@ -274,13 +294,7 @@ class AuditSampleViewSet(
                 target=job,
                 job=job,
                 before={"status": JobStatus.PENDING_QC2},
-                after={
-                    "status": JobStatus.REWORK,
-                    "rework_round": job.rework_round,
-                    "rework_scope": rework_scope,
-                    "errors": err_count,
-                    "escalated": job.is_escalated,
-                },
+                after=after_payload,
                 note=comment,
             )
             with timezone.override(app_timezone()):
@@ -293,6 +307,8 @@ class AuditSampleViewSet(
                     actor=request.user,
                     include_qc1=True,
                 )
+            if cleared_inactive:
+                notify_pm_rework_unassigned(self.project, job, previous_username=prev_annotator_name)
             if newly_escalated:
                 notify_escalated(self.project, job, actor=request.user)
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)

@@ -827,11 +827,18 @@ class DeliveryNotificationsAndHardeningTests(TestCase):
         self.assertEqual(pm_items[f"sys-{n_no_job.id}"]["action_url"], f"/projects/{self.f.project.id}")
 
     def test_mark_notifications_read_invalid_id_returns_400(self):
-        for bad in ["abc", "sys-abc", "ann-abc", "due-1", "", True, -1, 9_999_999_999]:
+        for bad in ["abc", "sys-abc", "ann-abc", "", True, -1, 9_999_999_999]:
             res = self.ann1.post(
                 self.f.url("notifications/mark-read/"), {"notification_id": bad}, format="json"
             )
             self.assertEqual(res.status_code, 400, f"Expected 400 for {bad!r}, got {res.status_code}")
+        due_res = self.ann1.post(
+            self.f.url("notifications/mark-read/"),
+            {"notification_id": f"due-{self.f.project.id}-1"},
+            format="json",
+        )
+        self.assertEqual(due_res.status_code, 200, due_res.data)
+        self.assertEqual(due_res.data["updated"], 0)
 
     def test_bad_int_query_params_batch_list_member_password_and_filtered_lock(self):
         self.assertEqual(self.pm.get(self.f.url("batches/?dataset=abc")).status_code, 400)
@@ -1582,3 +1589,231 @@ class Phase1HardeningAndP2Tests(TestCase):
         self.assertEqual(retry_res.data["retried"], 1)
         dead_row.refresh_from_db()
         self.assertEqual((dead_row.status, dead_row.attempts), (CvatAssigneeOutbox.Status.PENDING, 0))
+
+
+class Worker3ProjectRegressionTests(TestCase):
+    """Hồi quy cho Opt-in pagination, offboard lock order, PM sync/audit, sync timeout, delivery reopen & notifications."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("W3P")
+        self.pm = self.f.client(self.f.pm)
+
+    def test_optional_pagination_for_batches_deliveries_and_teams(self) -> None:
+        Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B2")
+        Team.objects.create(project=self.f.project, name="T1")
+        Team.objects.create(project=self.f.project, name="T2")
+        b2 = Batch.objects.get(project=self.f.project, name="B2")
+        self.f.job(batch=self.f.batch, status=JobStatus.APPROVED)
+        self.f.job(batch=b2, status=JobStatus.APPROVED)
+        self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": self.f.batch.id, "recipient": "C1", "output_path": "s3://1"},
+            format="json",
+        )
+        self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": b2.id, "recipient": "C2", "output_path": "s3://2"},
+            format="json",
+        )
+
+        for ep in ("batches/", "deliveries/", "teams/"):
+            plain = self.pm.get(self.f.url(ep))
+            self.assertEqual(plain.status_code, 200)
+            self.assertIsInstance(plain.data, list)
+            self.assertEqual(len(plain.data), 2)
+
+            paged = self.pm.get(self.f.url(f"{ep}?page=1&page_size=1"))
+            self.assertEqual(paged.status_code, 200)
+            self.assertEqual(paged.data["count"], 2)
+            self.assertEqual(len(paged.data["results"]), 1)
+
+            sized = self.pm.get(self.f.url(f"{ep}?page_size=1"))
+            self.assertEqual(sized.status_code, 200)
+            self.assertEqual(sized.data["count"], 2)
+            self.assertEqual(len(sized.data["results"]), 1)
+
+        # Custom actions still return lists cleanly
+        self.assertIsInstance(self.pm.get(self.f.url("deliveries/candidates/")).data, list)
+        self.assertIsInstance(self.pm.get(self.f.url("teams/workload/")).data, list)
+
+    def test_offboard_and_role_remove_lock_order_audit_sample_then_job_then_user(self) -> None:
+        from quality.qc2 import ensure_qc2_sample
+
+        qc2_extra = make_user("qc2_lock_ord", Role.QC2, Role.QC1, project=self.f.project)
+        job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5)
+        sample = ensure_qc2_sample(job)
+        assert sample is not None
+        sample.auditor = qc2_extra
+        sample.save(update_fields=["auditor"])
+
+        with CaptureQueriesContext(connection) as ctx_del:
+            res_del = self.pm.delete(self.f.url(f"members/{qc2_extra.id}/roles/qc2/"))
+        self.assertEqual(res_del.status_code, 400)
+        locks_del = [q["sql"] for q in ctx_del if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(locks_del), 3)
+        self.assertIn("quality_auditsample", locks_del[0])
+        self.assertIn("jobs_job", locks_del[1])
+        self.assertIn("accounts_user", locks_del[2])
+
+        with CaptureQueriesContext(connection) as ctx_off:
+            res_off = self.pm.post(self.f.url(f"members/{qc2_extra.id}/offboard/"), {}, format="json")
+        self.assertEqual(res_off.status_code, 400)
+        locks_off = [q["sql"] for q in ctx_off if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(locks_off), 3)
+        self.assertIn("quality_auditsample", locks_off[0])
+        self.assertIn("jobs_job", locks_off[1])
+        self.assertIn("accounts_user", locks_off[2])
+
+    def test_pm_sync_preserves_existing_staff_pm_blocks_removal_and_logs_project_update_diff(self) -> None:
+        staff_pm = User.objects.create_user("staff_pm", password="pw", is_staff=True)
+        RoleAssignment.objects.create(project=self.f.project, user=staff_pm, role=Role.PROJECT_MANAGER)
+        staff_ann = User.objects.create_user("staff_ann", password="pw", is_staff=True)
+        RoleAssignment.objects.create(project=self.f.project, user=staff_ann, role=Role.ANNOTATOR)
+        prev_ver = staff_pm.token_version
+
+        # Non-superuser PM keeping staff_pm in pm_ids succeeds and updates fields with full before/after audit log
+        ok = self.pm.patch(
+            reverse("project-detail", args=[self.f.project.id]),
+            {
+                "name": "Updated Org",
+                "description": "New desc",
+                "max_rework_rounds": 4,
+                "escalation_policy": "warn_only",
+                "annotator_wip_limit": 7,
+                "pm_ids": [self.f.pm.id, staff_pm.id],
+            },
+            format="json",
+        )
+        self.assertEqual(ok.status_code, 200, ok.data)
+        log = ActivityLog.objects.filter(project=self.f.project, action="project.update").latest("id")
+        assert log.before is not None and log.after is not None
+        self.assertEqual(log.before["name"], "W3P")
+        self.assertEqual(log.after["name"], "Updated Org")
+        self.assertEqual(log.before["max_rework_rounds"], 2)
+        self.assertEqual(log.after["max_rework_rounds"], 4)
+        self.assertEqual(log.before["escalation_policy"], "block")
+        self.assertEqual(log.after["escalation_policy"], "warn_only")
+        self.assertEqual(log.before["annotator_wip_limit"], 2)
+        self.assertEqual(log.after["annotator_wip_limit"], 7)
+        self.assertEqual(log.after["pm_ids"], sorted([self.f.pm.id, staff_pm.id]))
+
+        # Removing staff_pm as non-superuser PM is blocked (400) and token_version is untouched
+        blocked_rm = self.pm.patch(
+            reverse("project-detail", args=[self.f.project.id]),
+            {"pm_ids": [self.f.pm.id]},
+            format="json",
+        )
+        self.assertEqual(blocked_rm.status_code, 400)
+        staff_pm.refresh_from_db()
+        self.assertEqual(staff_pm.token_version, prev_ver)
+        self.assertTrue(
+            RoleAssignment.objects.filter(project=self.f.project, user=staff_pm, role=Role.PROJECT_MANAGER).exists()
+        )
+
+        # Promoting staff_ann (who is NOT a PM) is still blocked
+        blocked_promo = self.pm.patch(
+            reverse("project-detail", args=[self.f.project.id]),
+            {"pm_ids": [self.f.pm.id, staff_pm.id, staff_ann.id]},
+            format="json",
+        )
+        self.assertEqual(blocked_promo.status_code, 400)
+
+    def test_cvat_sync_view_passes_timeout_seconds_and_tolerates_legacy_mocks(self) -> None:
+        seen_kwargs: list[dict[str, Any]] = []
+
+        def fake_sync_with_timeout(project: Any, *, actor: Any = None, count_objects: bool = False, timeout_seconds: float | None = None) -> dict[str, Any]:
+            seen_kwargs.append({"count_objects": count_objects, "timeout_seconds": timeout_seconds})
+            return {"ok": True}
+
+        with patch("projects.views.organizations.sync_organization", side_effect=fake_sync_with_timeout):
+            res = self.pm.post(self.f.url("cvat-sync/"), {"count_objects": True}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(seen_kwargs, [{"count_objects": True, "timeout_seconds": 90.0}])
+
+        # Legacy 3-param mock lambda without timeout_seconds also works cleanly
+        with patch("projects.views.organizations.sync_organization", lambda p, actor=None, count_objects=False: {"ok": "legacy"}):
+            res_legacy = self.pm.post(self.f.url("cvat-sync/"), {"count_objects": False}, format="json")
+        self.assertEqual(res_legacy.status_code, 200, res_legacy.data)
+
+    def test_delivery_reopen_sets_rework_scope_logs_other_jobs_and_clears_inactive_annotator(self) -> None:
+        from jobs.models import ReworkScope
+
+        inactive_ann = make_user("inactive_reopen_ann", Role.ANNOTATOR, project=self.f.project)
+        j1 = self.f.job(status=JobStatus.APPROVED, annotator=inactive_ann)
+        j2 = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann2)
+        deliv = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": self.f.batch.id, "recipient": "Client", "output_path": "s3://out"},
+            format="json",
+        ).data
+        inactive_ann.is_active = False
+        inactive_ann.save(update_fields=["is_active"])
+
+        with patch("projects.views.deliveries.schedule_assignee_push"):
+            reopen_res = self.pm.post(
+                self.f.url(f"deliveries/{deliv['id']}/reopen/"),
+                {"reason": "Full rework needed", "job_ids": [j1.id], "rework_scope": ReworkScope.FULL},
+                format="json",
+            )
+        self.assertEqual(reopen_res.status_code, 200, reopen_res.data)
+        j1.refresh_from_db()
+        j2.refresh_from_db()
+        self.assertIsNone(j1.annotator)
+        self.assertEqual(j1.rework_scope, ReworkScope.FULL)
+        self.assertEqual(j2.status, JobStatus.APPROVED)
+
+        j1_log = ActivityLog.objects.filter(job=j1, action="job.status").latest("id")
+        assert j1_log.after is not None
+        self.assertTrue(j1_log.after["annotator_cleared_inactive"])
+        j2_log = ActivityLog.objects.filter(job=j2, action="job.status").latest("id")
+        self.assertEqual(j2_log.before, {"status": JobStatus.DELIVERED})
+        self.assertEqual(
+            j2_log.after,
+            {"status": JobStatus.APPROVED, "event": "delivery.reopen", "delivery_id": deliv["id"]},
+        )
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.pm,
+                job=j1,
+                category=UserNotification.Category.ASSIGNED,
+                is_pinned_pending=True,
+            ).exists()
+        )
+        self.assertFalse(UserNotification.objects.filter(recipient=inactive_ann, job=j1).exists())
+
+    def test_notifications_keep_all_unread_pinned_above_50_and_dedupe_batch_ready(self) -> None:
+        from projects.notifications import notify_batch_ready_for_qc2
+
+        for idx in range(52):
+            UserNotification.objects.create(
+                recipient=self.f.pm,
+                project=self.f.project,
+                title=f"Pinned #{idx}",
+                is_pinned_pending=True,
+                is_read=False,
+            )
+        for idx in range(5):
+            UserNotification.objects.create(
+                recipient=self.f.pm,
+                project=self.f.project,
+                title=f"Normal #{idx}",
+                is_pinned_pending=False,
+                is_read=False,
+            )
+        feed = self.pm.get(self.f.url("notifications/"))
+        self.assertEqual(feed.status_code, 200)
+        self.assertEqual(len(feed.data["items"]), 52)
+        self.assertTrue(all(item["is_pinned_pending"] for item in feed.data["items"]))
+
+        # notify_batch_ready_for_qc2 skips duplicates and returns [] when qc2_confirmed_at is set
+        self.f.job(status=JobStatus.QC1_PASSED, annotator=self.f.ann1)
+        first = notify_batch_ready_for_qc2(self.f.project, self.f.batch, actor=self.f.qc1)
+        second = notify_batch_ready_for_qc2(self.f.project, self.f.batch, actor=self.f.qc1)
+        self.assertEqual(len(first), 1)
+        self.assertEqual(len(second), 0)
+
+        self.f.batch.qc2_confirmed_at = timezone.now()
+        self.f.batch.save(update_fields=["qc2_confirmed_at"])
+        UserNotification.objects.filter(batch=self.f.batch).delete()
+        after_confirm = notify_batch_ready_for_qc2(self.f.project, self.f.batch, actor=self.f.qc1)
+        self.assertEqual(after_confirm, [])
