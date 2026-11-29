@@ -91,11 +91,17 @@ def parse_rfc3339_datetime(raw: str) -> datetime:
         )
     try:
         parsed = datetime.fromisoformat(text)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         raise ValueError("Giá trị ngày giờ không hợp lệ theo lịch.") from exc
     if timezone.is_naive(parsed):
         raise ValueError("Thời gian phải có thông tin múi giờ (Z hoặc ±HH:MM).")
-    return parsed.astimezone(UTC)
+    try:
+        utc_val = parsed.astimezone(UTC)
+    except OverflowError as exc:
+        raise ValueError("Giá trị ngày giờ vượt quá giới hạn cho phép.") from exc
+    if not (2000 <= utc_val.year <= 2100):
+        raise ValueError("Năm phải nằm trong khoảng 2000..2100.")
+    return utc_val
 
 
 def parse_query_date_bound(
@@ -114,8 +120,13 @@ def parse_query_date_bound(
             day = date.fromisoformat(text)
         except ValueError as exc:
             raise ValidationError({field_name: "Giá trị ngày không hợp lệ theo lịch."}) from exc
+        if not (2000 <= day.year <= 2100):
+            raise ValidationError({field_name: "Năm phải nằm trong khoảng 2000..2100."})
         boundary = time.max if end_of_day else time.min
-        return datetime.combine(day, boundary, tzinfo=target_tz).astimezone(UTC)
+        try:
+            return datetime.combine(day, boundary, tzinfo=target_tz).astimezone(UTC)
+        except OverflowError as exc:
+            raise ValidationError({field_name: "Giá trị ngày vượt quá giới hạn cho phép."}) from exc
 
     if allow_datetime:
         try:

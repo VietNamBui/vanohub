@@ -223,6 +223,7 @@ export interface DeliveryCandidate {
   pending_qc2_samples: number
   in_progress_audits: number
   open_audits: number
+  blocking_issues?: number
   ready: boolean
 }
 

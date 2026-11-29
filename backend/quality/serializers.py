@@ -1,3 +1,4 @@
+import math
 from typing import Any
 
 from rest_framework import serializers
@@ -145,6 +146,8 @@ class JobIssueRuleSerializer(serializers.Serializer):
                 raise serializers.ValidationError("Tên thuộc tính không hợp lệ.")
             if item is not None and not isinstance(item, (str, int, float, bool)):
                 raise serializers.ValidationError("Giá trị thuộc tính phải là kiểu nguyên thủy (chuỗi, số, boolean).")
+            if isinstance(item, float) and not math.isfinite(item):
+                raise serializers.ValidationError("Giá trị số thuộc tính phải hữu hạn.")
             if isinstance(item, str) and len(item) > 255:
                 raise serializers.ValidationError("Giá trị thuộc tính quá dài.")
             clean[key.strip()] = item
@@ -314,10 +317,17 @@ class ErrorInputSerializer(_BaseErrorInputSerializer):
         return category
 
 
-class RejectSerializer(serializers.Serializer):
+class _RejectErrorsMixin(serializers.Serializer):
     comment = serializers.CharField(required=False, allow_blank=True, default="")
     rework_scope = serializers.ChoiceField(choices=ReworkScope.choices, required=False, default=ReworkScope.PARTIAL)
 
+    def validate_errors(self, errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if len(errors) > 200:
+            raise serializers.ValidationError("Tối đa 200 lỗi cho mỗi lượt từ chối.")
+        return errors
+
+
+class RejectSerializer(_RejectErrorsMixin):
     def get_fields(self) -> dict[str, Any]:
         fields = super().get_fields()
         fields["errors"] = ErrorInputSerializer(many=True, allow_empty=False)
@@ -345,10 +355,7 @@ class Qc1ErrorInputSerializer(_BaseErrorInputSerializer):
         return category
 
 
-class Qc1RejectSerializer(serializers.Serializer):
-    comment = serializers.CharField(required=False, allow_blank=True, default="")
-    rework_scope = serializers.ChoiceField(choices=ReworkScope.choices, required=False, default=ReworkScope.PARTIAL)
-
+class Qc1RejectSerializer(_RejectErrorsMixin):
     def get_fields(self) -> dict[str, Any]:
         fields = super().get_fields()
         fields["errors"] = Qc1ErrorInputSerializer(many=True, allow_empty=False)

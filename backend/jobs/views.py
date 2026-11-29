@@ -284,6 +284,7 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
                 timeout=5.0,
                 max_duration_seconds=10.0,
                 fail_on_lock_busy=False,
+                use_advisory_lock=False,
             )
         except CvatError as exc:
             issue_sync_warning = True
@@ -424,10 +425,24 @@ def assign_job(job, data, actor, project, *, push_cvat=True):
     if (
         "annotator" in data
         and data["annotator"] is None
-        and job.status in (JobStatus.ANNOTATING, JobStatus.REWORK)
+        and job.status
+        in (
+            JobStatus.ANNOTATING,
+            JobStatus.REWORK,
+            JobStatus.PENDING_QC1,
+            JobStatus.QC1_REVIEWING,
+        )
     ):
         raise ValidationError(
             {"annotator": f"Không thể bỏ annotator khi job đang ở trạng thái {job.get_status_display()}."}
+        )
+    if (
+        "qc1_reviewer" in data
+        and data["qc1_reviewer"] is None
+        and job.status == JobStatus.QC1_REVIEWING
+    ):
+        raise ValidationError(
+            {"qc1_reviewer": f"Không thể bỏ người QC1 khi job đang ở trạng thái {job.get_status_display()}."}
         )
 
     lock_user_ids = sorted({

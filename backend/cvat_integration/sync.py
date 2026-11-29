@@ -23,6 +23,7 @@ Quy tắc biên dữ liệu & an toàn workflow:
   không làm hỏng toàn bộ phiên đồng bộ organization.
 """
 
+import inspect
 import logging
 import math
 import time
@@ -32,10 +33,12 @@ from typing import Any
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
 
+from accounts.datetime_utils import app_timezone
 from accounts.models import Role, RoleAssignment, User
 from jobs.models import (
     ACTIVE_ANNOTATOR_STATUSES,
@@ -46,7 +49,7 @@ from jobs.models import (
     record_daily_output,
 )
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, EscalationPolicy, Project, UserNotification
-from projects.notifications import notify_batch_ready_for_qc2, notify_escalated
+from projects.notifications import notify_assigned, notify_batch_ready_for_qc2, notify_escalated
 from quality.issues import (
     CvatIssueSnapshot,
     acceptance_blocking_issues,
@@ -54,8 +57,8 @@ from quality.issues import (
     submit_blocking_issues,
     upsert_job_issues,
 )
-from quality.models import seed_default_error_categories
-from quality.qc2 import ensure_qc2_sample
+from quality.models import AuditSample, seed_default_error_categories
+from quality.qc2 import ensure_qc2_sample, get_stage_history
 
 from .assignee import (
     _close_quietly,
@@ -255,6 +258,86 @@ def _count_job_objects_safe(client: Any, cvat_job: CvatJobPayload) -> int:
     return count
 
 
+def _supports_included_frames(client: Any) -> bool:
+    if isinstance(client, CvatClient):
+        return True
+    fn = getattr(client, "count_job_objects", None)
+    if not callable(fn):
+        return False
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return False
+    return any(
+        name == "included_frames" or param.kind == inspect.Parameter.VAR_KEYWORD
+        for name, param in sig.parameters.items()
+    )
+
+
+def _sync_checked_sample_counts(
+    client: Any,
+    cvat_jobs_by_id: dict[int, CvatJobPayload],
+    *,
+    project: Project,
+    batch: Batch | None = None,
+) -> None:
+    """Điền checked_object_count cho AuditSample có job CVAT và sample.frames ngoài atomic block."""
+    if not _supports_included_frames(client) or not cvat_jobs_by_id:
+        return
+    sample_qs = AuditSample.objects.filter(
+        audit__project=project,
+        job__cvat_job_id__in=list(cvat_jobs_by_id),
+        checked_object_count__isnull=True,
+    ).select_related("job")
+    if batch is not None:
+        sample_qs = sample_qs.filter(audit__batch=batch)
+    candidates = list(sample_qs.only("id", "frames", "job__cvat_job_id").order_by("id"))
+    if not candidates:
+        return
+
+    counted: dict[int, tuple[list[int], int]] = {}
+    for sample in candidates:
+        raw_frames = sample.frames if isinstance(sample.frames, list) else []
+        frames = sorted({f for f in raw_frames if isinstance(f, int) and not isinstance(f, bool)})
+        if not frames:
+            continue
+        cjid = sample.job.cvat_job_id
+        if cjid is None or cjid not in cvat_jobs_by_id:
+            continue
+        cvat_job = cvat_jobs_by_id[cjid]
+        try:
+            if isinstance(client, CvatClient):
+                cnt = client.count_job_objects(
+                    cvat_job.id,
+                    start_frame=cvat_job.start_frame,
+                    stop_frame=cvat_job.stop_frame,
+                    included_frames=frames,
+                )
+            else:
+                cnt = client.count_job_objects(cvat_job.id, included_frames=frames)
+        except CvatNotFoundError:
+            continue
+        if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt >= 0:
+            counted[sample.pk] = (list(raw_frames), cnt)
+
+    if not counted:
+        return
+    with transaction.atomic():
+        locked_samples = (
+            AuditSample.objects.select_for_update(of=("self",))
+            .filter(pk__in=sorted(counted), checked_object_count__isnull=True)
+            .order_by("id")
+        )
+        to_update: list[AuditSample] = []
+        for s in locked_samples:
+            orig_frames, cnt = counted[s.pk]
+            if s.frames == orig_frames:
+                s.checked_object_count = cnt
+                to_update.append(s)
+        if to_update:
+            AuditSample.objects.bulk_update(to_update, ["checked_object_count"])
+
+
 def _apply_object_count(job: Job, new_count: int | None) -> bool:
     """Cập nhật object_count và ghi phần chênh lệch dương vào sổ DailyOutputRecord (CVAT_SYNC).
 
@@ -266,8 +349,15 @@ def _apply_object_count(job: Job, new_count: int | None) -> bool:
         or job.is_locked
         or job.batch.status != DataStatus.ACTIVE
         or job.dataset.status != DataStatus.ACTIVE
-        or job.status not in SYNCABLE_STATUSES
     ):
+        return False
+    allow_initial_baseline = (
+        job.status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2)
+        and job.last_counted_objects == 0
+        and job.object_count == 0
+        and new_count > 0
+    )
+    if job.status not in SYNCABLE_STATUSES and not allow_initial_baseline:
         return False
     changed = False
     if new_count != job.object_count:
@@ -425,6 +515,47 @@ def _apply_cvat_state(
 
     # Tránh nhiễm luật 4-eyes: KHÔNG BAO GIỜ gán PM bấm đồng bộ làm actor cho job.status.
     log_actor: User | None = None
+    if before == JobStatus.QC1_REVIEWING and new_status in (
+        JobStatus.REWORK,
+        JobStatus.QC1_PASSED,
+        JobStatus.PENDING_QC2,
+    ):
+        ann_ids, _, qc2_ids = get_stage_history(job)
+        assignee_user = (linked or {}).get(assignee_id) if assignee_id else None
+        # Block CVAT self-approval / conflicting assignee when no independent QC1 reviewer is recorded.
+        if (
+            assignee_user is not None
+            and job.qc1_reviewer_id is None
+            and assignee_user.pk in (ann_ids | qc2_ids)
+            and new_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2)
+        ):
+            if update_fields:
+                update_fields.append("updated_at")
+                job.save(update_fields=list(dict.fromkeys(update_fields)))
+                return True
+            return False
+        valid_assignee_reviewer = (
+            assignee_user
+            if (
+                assignee_user is not None
+                and assignee_user.is_active
+                and assignee_user.pk not in (ann_ids | qc2_ids)
+                and Role.QC1 in assignee_user.get_project_roles(job.project)
+            )
+            else None
+        )
+        valid_existing_qc1 = (
+            job.qc1_reviewer
+            if (job.qc1_reviewer is not None and job.qc1_reviewer_id not in (ann_ids | qc2_ids))
+            else None
+        )
+        reviewer = valid_assignee_reviewer or valid_existing_qc1
+        log_actor = reviewer
+        after_payload["event"] = "qc1.reject" if new_status == JobStatus.REWORK else "qc1.pass"
+        if reviewer is not None and job.qc1_reviewer_id is None:
+            job.qc1_reviewer = reviewer
+            update_fields.append("qc1_reviewer")
+
     if new_status == JobStatus.REWORK:
         job.rework_round += 1
         job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
@@ -441,7 +572,7 @@ def _apply_cvat_state(
         after_payload["rework_round"] = job.rework_round
         after_payload["escalated"] = job.is_escalated
     elif new_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2):
-        if not job.first_qc1_result:
+        if not job.first_qc1_result and job.total_rework_rounds == 0 and job.rework_round == 0:
             job.first_qc1_result = FirstQc1Result.PASS
             update_fields.append("first_qc1_result")
     elif new_status == JobStatus.PENDING_QC1:
@@ -454,18 +585,6 @@ def _apply_cvat_state(
         after_payload["object_count"] = job.object_count
     elif new_status == JobStatus.ANNOTATING:
         log_actor = job.annotator
-
-    if before == JobStatus.QC1_REVIEWING and new_status in (
-        JobStatus.REWORK,
-        JobStatus.QC1_PASSED,
-        JobStatus.PENDING_QC2,
-    ):
-        reviewer = ((linked or {}).get(assignee_id) if assignee_id else None) or job.qc1_reviewer
-        log_actor = reviewer
-        after_payload["event"] = "qc1.reject" if new_status == JobStatus.REWORK else "qc1.pass"
-        if reviewer is not None and job.qc1_reviewer_id is None and reviewer.pk != job.annotator_id:
-            job.qc1_reviewer = reviewer
-            update_fields.append("qc1_reviewer")
 
     if actor is not None and getattr(actor, "is_authenticated", False):
         after_payload["synced_by"] = actor.pk
@@ -498,7 +617,7 @@ def _new_job(
 ) -> Job:
     assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
     candidate = linked.get(assignee_id) if assignee_id is not None else None
-    annotator = candidate if candidate and candidate.pk in annotator_ids else None
+    annotator = candidate if candidate and candidate.pk in annotator_ids and cvat_job.stage == "annotation" else None
     target_status = _map_cvat_status(cvat_job.stage, cvat_job.state, batch=batch) or JobStatus.PENDING_ANNOTATION
     initial_status = target_status
     initial_stage = cvat_job.stage
@@ -522,7 +641,7 @@ def _new_job(
         project=project,
         dataset=dataset,
         batch=batch,
-        name=f"{batch.name} · job {cvat_job.id}",
+        name=f"{batch.name} · job {cvat_job.id}"[:200],
         cvat_job_id=cvat_job.id,
         cvat_task_id=batch.cvat_task_id,
         cvat_start_frame=cvat_job.start_frame or 0,
@@ -552,7 +671,16 @@ def _finalize_new_synced_job(
     issue_snapshot: CvatIssueSnapshot | None = None,
     issue_fetch_error: str | None = None,
 ) -> None:
-    """Ingest prefetched CVAT issues on a newly created Job, promote if gate clears, count objects & log."""
+    """Ingest prefetched CVAT issues & baseline object count on a newly created Job, promote if gate clears, and log."""
+    if _apply_object_count(job, object_count):
+        job.save(
+            update_fields=[
+                "object_count",
+                "last_counted_objects",
+                "round_credited_objects",
+                "updated_at",
+            ]
+        )
     if project.issue_gate_enabled and (cvat_job.stage, cvat_job.state) in GATED_CVAT_STATES:
         if issue_snapshot is not None:
             upsert_job_issues(job.pk, project, issue_snapshot, locked_job=job)
@@ -564,20 +692,12 @@ def _finalize_new_synced_job(
                 job.save(update_fields=["status", "submitted_at", "updated_at"])
             elif target_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2) and not acceptance_blocking_issues(job):
                 job.status = target_status
-                job.first_qc1_result = FirstQc1Result.PASS
+                if job.total_rework_rounds == 0 and job.rework_round == 0:
+                    job.first_qc1_result = FirstQc1Result.PASS
                 job.cvat_stage = cvat_job.stage
                 job.cvat_state = cvat_job.state
                 job.save(update_fields=["status", "first_qc1_result", "cvat_stage", "cvat_state", "updated_at"])
 
-    if _apply_object_count(job, object_count):
-        job.save(
-            update_fields=[
-                "object_count",
-                "last_counted_objects",
-                "round_credited_objects",
-                "updated_at",
-            ]
-        )
     ActivityLog.record(
         project=project,
         actor=actor,
@@ -587,6 +707,22 @@ def _finalize_new_synced_job(
         after={"status": job.status, "annotator": job.annotator_id},
         note=note,
     )
+
+
+def _ensure_qc2_sample_and_notify(
+    project: Project,
+    job: Job,
+    *,
+    prev_status: str | None,
+    actor: Any,
+) -> None:
+    """Tạo lượt QC2 nếu job đang PENDING_QC2 và thông báo auditor vừa được phân khi mới vào PENDING_QC2."""
+    if _is_workflow_frozen(job) or job.status != JobStatus.PENDING_QC2:
+        return
+    sample = ensure_qc2_sample(job)
+    if prev_status != JobStatus.PENDING_QC2 and sample is not None and sample.auditor is not None:
+        with timezone.override(app_timezone()):
+            notify_assigned(project, job, sample.auditor, role_label="QC2", actor=actor)
 
 
 # ---------------------------------------------------------------- Organization
@@ -730,9 +866,14 @@ def sync_organizations(
                                 {"organization": name, "organization_id": project.pk, "user": user.username}
                             )
             if project.cvat_synced_at is None:
-                # Organization mới → kéo luôn project / task / job, PM không phải bấm thêm.
+                # Organization mới → kéo luôn project / task / job (mở client theo organization cho CvatClient thật).
                 with suppress(CvatError, ValidationError):
-                    sync_organization(project, actor, client=client, cooldown_seconds=0)
+                    sync_organization(
+                        project,
+                        actor,
+                        client=None if isinstance(client, CvatClient) else client,
+                        cooldown_seconds=0,
+                    )
         return {
             "created": created,
             "created_ids": created_ids,
@@ -920,7 +1061,7 @@ def sync_organization(
                     .filter(cvat_project_id=cvat_project["id"])
                     .first()
                 )
-                name = cvat_project.get("name") or f"Project {cvat_project['id']}"
+                name = (cvat_project.get("name") or f"Project {cvat_project['id']}")[:200]
                 if dataset is None:
                     try:
                         with transaction.atomic():
@@ -970,10 +1111,10 @@ def sync_organization(
                     task = (
                         Batch.objects.select_for_update(of=("self",))
                         .select_related("dataset")
-                        .filter(cvat_task_id=cvat_task_id)
+                        .filter(project=project, cvat_task_id=cvat_task_id)
                         .first()
                     )
-                    task_name = cvat_task.get("name") or f"Task {cvat_task_id}"
+                    task_name = (cvat_task.get("name") or f"Task {cvat_task_id}")[:200]
                     if task is None:
                         if not dataset_active:
                             continue
@@ -1004,8 +1145,8 @@ def sync_organization(
                         or not dataset_active
                         or task.dataset.status != DataStatus.ACTIVE
                     )
+                    prev_dataset_id = task.dataset_id
                     if not batch_frozen:
-                        prev_dataset_id = task.dataset_id
                         task.name = task_name
                         task.dataset = dataset
                         task.source_missing = False
@@ -1022,16 +1163,26 @@ def sync_organization(
                                 "last_sync_error",
                             ]
                         )
-                        if prev_dataset_id != dataset.id:
-                            Job.objects.filter(batch=task).exclude(dataset=dataset).update(dataset=dataset)
 
-                    locked_jobs = {
-                        j.cvat_job_id: j
-                        for j in Job.objects.select_for_update(of=("self",))
+                    remote_cvat_job_ids = [rj.payload.id for rj in remote_task.jobs]
+                    # Khoá toàn bộ job của task (cả hiện diện lẫn không còn trên CVAT) theo thứ tự id tăng dần trước khi cập nhật.
+                    locked_task_jobs = list(
+                        Job.objects.select_for_update(of=("self",))
                         .select_related("project", "batch", "dataset", "annotator", "qc1_reviewer")
-                        .filter(cvat_job_id__in=[rj.payload.id for rj in remote_task.jobs])
+                        .filter(project=project)
+                        .filter(Q(batch=task) | Q(cvat_job_id__in=remote_cvat_job_ids))
                         .order_by("id")
+                    )
+                    locked_jobs = {
+                        j.cvat_job_id: j for j in locked_task_jobs if j.cvat_job_id is not None
                     }
+                    if not batch_frozen and prev_dataset_id != dataset.id:
+                        reparent_ids = [j.pk for j in locked_task_jobs if j.batch_id == task.id and j.dataset_id != dataset.id]
+                        if reparent_ids:
+                            Job.objects.filter(pk__in=reparent_ids).update(dataset=dataset)
+                            for j in locked_task_jobs:
+                                if j.pk in reparent_ids:
+                                    j.dataset = dataset
 
                     seen_job_ids: set[int] = set()
                     qc1_passed_entered = False
@@ -1067,12 +1218,13 @@ def sync_organization(
                                 job = (
                                     Job.objects.select_for_update(of=("self",))
                                     .select_related("project", "batch", "dataset", "annotator", "qc1_reviewer")
-                                    .filter(cvat_job_id=cvat_job.id)
+                                    .filter(project=project, cvat_job_id=cvat_job.id)
                                     .first()
                                 )
                             if job is None:
                                 continue
                             if created_here:
+                                prev_status: str | None = None
                                 _finalize_new_synced_job(
                                     job,
                                     project=project,
@@ -1101,6 +1253,8 @@ def sync_organization(
                                     summary["jobs_updated"] += 1
                                     if prev_status != JobStatus.QC1_PASSED and job.status == JobStatus.QC1_PASSED:
                                         qc1_passed_entered = True
+                            else:
+                                prev_status = job.status
                         elif job.batch_id == task.id:
                             prev_status = job.status
                             if _apply_cvat_state(
@@ -1115,27 +1269,29 @@ def sync_organization(
                                 summary["jobs_updated"] += 1
                                 if prev_status != JobStatus.QC1_PASSED and job.status == JobStatus.QC1_PASSED:
                                     qc1_passed_entered = True
+                        else:
+                            prev_status = job.status
 
                         # Hybrid A2 gate: chỉ tạo lượt QC2 khi job đã thật sự ở PENDING_QC2 (không tạo cho QC1_PASSED).
-                        if not _is_workflow_frozen(job) and job.status == JobStatus.PENDING_QC2:
-                            ensure_qc2_sample(job)
+                        _ensure_qc2_sample_and_notify(project, job, prev_status=prev_status, actor=actor)
 
                     if qc1_passed_entered and not batch_frozen:
                         _maybe_notify_batch_ready_for_qc2(project, task, actor=actor)
 
                     if not batch_frozen:
-                        # Các job của task này không còn xuất hiện trên CVAT → đánh dấu source_missing=True.
-                        absent_jobs = (
-                            task.jobs.select_for_update(of=("self",))
-                            .filter(cvat_job_id__isnull=False, source_missing=False, is_locked=False)
-                            .exclude(status=JobStatus.DELIVERED)
-                            .exclude(cvat_job_id__in=seen_job_ids)
-                            .order_by("id")
-                        )
-                        for absent_job in absent_jobs:
-                            absent_job.source_missing = True
-                            absent_job.save(update_fields=["source_missing", "updated_at"])
-                            summary["jobs_updated"] += 1
+                        # Các job của task này không còn xuất hiện trên CVAT (đã khoá ở bước trên) → source_missing=True.
+                        for absent_job in locked_task_jobs:
+                            if (
+                                absent_job.batch_id == task.id
+                                and absent_job.cvat_job_id is not None
+                                and absent_job.cvat_job_id not in seen_job_ids
+                                and not absent_job.source_missing
+                                and not absent_job.is_locked
+                                and absent_job.status != JobStatus.DELIVERED
+                            ):
+                                absent_job.source_missing = True
+                                absent_job.save(update_fields=["source_missing", "updated_at"])
+                                summary["jobs_updated"] += 1
 
                 if dataset_active:
                     dataset.last_synced_at = now
@@ -1159,6 +1315,16 @@ def sync_organization(
 
             project.cvat_synced_at = now
             project.save(update_fields=["cvat_synced_at", "updated_at"])
+
+        if count_objects:
+            org_cvat_jobs = {
+                rj.payload.id: rj.payload
+                for rp in remote_projects
+                for rt in rp.tasks
+                for rj in rt.jobs
+                if not rj.missing
+            }
+            _sync_checked_sample_counts(client, org_cvat_jobs, project=project)
 
         jobs = (
             project.jobs.filter(cvat_job_id__isnull=False)
@@ -1277,7 +1443,7 @@ def import_task_jobs(batch: Batch, task_id: int, actor: Any, client: Any = None)
                 job = locked_jobs.get(cvat_job.id)
                 if job is None:
                     job = _new_job(project, locked_batch.dataset, locked_batch, cvat_job, linked, annotator_ids)
-                    job.name = f"{task.name or 'task'} · job {cvat_job.id}"
+                    job.name = f"{task.name or 'task'} · job {cvat_job.id}"[:200]
                     created_here = False
                     try:
                         with transaction.atomic():
@@ -1292,6 +1458,7 @@ def import_task_jobs(batch: Batch, task_id: int, actor: Any, client: Any = None)
                         )
                     if job is None:
                         continue
+                    prev_status: str | None = None
                     if created_here:
                         _finalize_new_synced_job(
                             job,
@@ -1337,8 +1504,7 @@ def import_task_jobs(batch: Batch, task_id: int, actor: Any, client: Any = None)
                         if prev_status != JobStatus.QC1_PASSED and job.status == JobStatus.QC1_PASSED:
                             qc1_passed_entered = True
 
-                if not _is_workflow_frozen(job) and job.status == JobStatus.PENDING_QC2:
-                    ensure_qc2_sample(job)
+                _ensure_qc2_sample_and_notify(project, job, prev_status=prev_status, actor=actor)
 
             if qc1_passed_entered:
                 _maybe_notify_batch_ready_for_qc2(project, locked_batch, actor=actor)
@@ -1476,8 +1642,7 @@ def sync_batch(
                     if prev_status != JobStatus.QC1_PASSED and job.status == JobStatus.QC1_PASSED:
                         qc1_passed_entered = True
 
-                if not _is_workflow_frozen(job) and job.status == JobStatus.PENDING_QC2:
-                    ensure_qc2_sample(job)
+                _ensure_qc2_sample_and_notify(project, job, prev_status=prev_status, actor=actor)
 
             if qc1_passed_entered:
                 _maybe_notify_batch_ready_for_qc2(project, locked_batch, actor=actor)
@@ -1489,6 +1654,10 @@ def sync_batch(
             locked_batch.save(
                 update_fields=["source_missing", "last_synced_at", "last_sync_status", "last_sync_error"]
             )
+
+        if count_objects:
+            present_by_id = {cjid: payload for cjid, payload in by_id.items() if cjid not in missing_job_ids}
+            _sync_checked_sample_counts(client, present_by_id, project=project, batch=batch)
 
         batch.source_missing = locked_batch.source_missing
         batch.last_synced_at = locked_batch.last_synced_at

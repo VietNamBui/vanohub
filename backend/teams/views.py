@@ -22,6 +22,7 @@ from .serializers import (
     _INVALID_MEMBER_MSG,
     MemberInputSerializer,
     RemoveMemberSerializer,
+    SetCapacitySerializer,
     TeamSerializer,
     TransferSerializer,
 )
@@ -55,6 +56,14 @@ class TeamViewSet(
         return Team.objects.filter(project=self.project).prefetch_related(
             Prefetch("members", queryset=TeamMember.objects.select_related("user").prefetch_related(roles))
         )
+
+    def get_object(self) -> Any:
+        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
+        try:
+            parse_int_param(self.kwargs.get(lookup_url_kwarg), "pk")
+        except ValidationError as exc:
+            raise NotFound("Không tìm thấy team trong organization.") from exc
+        return super().get_object()
 
     def perform_create(self, serializer: Any) -> None:
         try:
@@ -118,7 +127,7 @@ class TeamViewSet(
                 if team is None:
                     raise NotFound("Không tìm thấy team trong organization.")
                 user = User.objects.select_for_update().filter(pk=user_id).first()
-                if user is None:
+                if user is None or not user.is_active or user.is_staff:
                     raise ValidationError({"user": _INVALID_MEMBER_MSG})
                 has_role_here = RoleAssignment.objects.filter(user=user, project=self.project).exists()
                 if not has_role_here and (
@@ -170,14 +179,17 @@ class TeamViewSet(
     @drf_action(detail=True, methods=["post"], url_path="set-capacity")
     def set_capacity(self, request: Any, project_id: Any, pk: Any = None) -> Response:
         team_obj = self.get_object()
-        data = validated_dict(MemberInputSerializer(data=request.data, context=self.get_serializer_context()))
+        data = validated_dict(SetCapacitySerializer(data=request.data, context=self.get_serializer_context()))
         user: User = data["user"]
         capacity: int = data["capacity"]
         with transaction.atomic():
             team = Team.objects.select_for_update().filter(pk=team_obj.pk, project=self.project).first()
             if team is None:
                 raise NotFound("Không tìm thấy team trong organization.")
-            member = TeamMember.objects.select_for_update().filter(team=team, user=user).first()
+            locked_user = User.objects.select_for_update().filter(pk=user.pk, is_active=True, is_staff=False).first()
+            if locked_user is None or not RoleAssignment.objects.filter(user=locked_user, project=self.project).exists():
+                raise ValidationError({"user": _INVALID_MEMBER_MSG})
+            member = TeamMember.objects.select_for_update().filter(team=team, user=locked_user).first()
             if member is None:
                 raise ValidationError("Người này không thuộc team.")
             before_capacity = member.capacity
@@ -188,8 +200,8 @@ class TeamViewSet(
                 actor=request.user,
                 action="team.set_capacity",
                 target=team,
-                before={"user": user.username, "capacity": before_capacity},
-                after={"user": user.username, "capacity": capacity},
+                before={"user": locked_user.username, "capacity": before_capacity},
+                after={"user": locked_user.username, "capacity": capacity},
             )
         return Response(self.get_serializer(self.get_object()).data)
 
@@ -204,7 +216,7 @@ class TeamViewSet(
                 to_team = Team.objects.select_for_update().filter(pk=to_team_obj.pk, project=self.project).first()
                 if to_team is None:
                     raise ValidationError({"to_team": "Team đích không thuộc dự án này."})
-                user = User.objects.select_for_update().filter(pk=user_id).first()
+                user = User.objects.select_for_update().filter(pk=user_id, is_active=True, is_staff=False).first()
                 if user is None:
                     raise ValidationError({"user": _INVALID_MEMBER_MSG})
                 current = self._current_membership(user)

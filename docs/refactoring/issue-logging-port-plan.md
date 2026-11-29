@@ -3,9 +3,9 @@
 Prepared: 2026-11-28. Branch: `feature/annotator-qclv1`.  
 Status: **Revised after 5-agent audit (`3/3 REVISE`) and 16-scenario defect-lifecycle dry-run (`16/16 PASS`). Slice 1 backend implemented (`JobIssue` API & two-gate enforcement verified in source); Slice 2 frontend ready; optional external Option A UI-only `CLIENT_PLUGINS` plugin track documented (`PV04` intact); Slice 3 decoupled behind Gate 0 (`D06`, CVAT Compose durability; stock CVAT API only).**
 
-Narrows [fold-issue-logging-management-plan.md](./fold-issue-logging-management-plan.md): only issue logging/management (Slices 1–2) and stock CVAT event-export telemetry (Slice 3) are in scope. Scorecards, funnel, ETA, Pareto, 3D diff, `S0` baseline, and `RulingPrecedent` remain out of scope.
+Scopes issue logging/management (Slices 1–2) and stock CVAT event-export telemetry (Slice 3). Scorecards, funnel, ETA, Pareto, 3D diff, `S0` baseline, and `RulingPrecedent` remain deferred ([backlog.md](../backlog.md)).
 
-Reference specs: [platform-spec.md](../platform-spec.md), [decisions.md](./decisions.md), [fold-issue-logging-management-plan.md](./fold-issue-logging-management-plan.md).
+Reference specs: [platform-spec.md](../platform-spec.md), [decisions.md](./decisions.md).
 
 ---
 

@@ -122,10 +122,21 @@ function ProfileTab({
   const [fullName, setFullName] = useState(initialName)
   const [email, setEmail] = useState(user?.email ?? '')
   const [avatarUrl, setAvatarUrl] = useState(user?.avatar_url ?? '')
+  const [avatarError, setAvatarError] = useState<string | null>(null)
 
   function handleAvatarFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0]
+    e.target.value = ''
     if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('Chỉ chấp nhận tệp hình ảnh (PNG, JPG, WebP…).')
+      return
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setAvatarError('Ảnh đại diện tối đa 2 MB.')
+      return
+    }
+    setAvatarError(null)
     const reader = new FileReader()
     reader.onload = () => {
       if (typeof reader.result === 'string') setAvatarUrl(reader.result)
@@ -178,10 +189,11 @@ function ProfileTab({
                 Tải ảnh lên
               </Button>
               {avatarUrl && (
-                <Button color="tertiary" size="sm" onPress={() => setAvatarUrl('')}>
+                <Button color="tertiary" size="sm" onPress={() => { setAvatarUrl(''); setAvatarError(null) }}>
                   Xoá ảnh
                 </Button>
               )}
+              {avatarError && <span className="text-xs text-error-primary">{avatarError}</span>}
             </div>
           </div>
 
@@ -270,6 +282,10 @@ function SecurityTab() {
 
   async function savePassword(e: React.FormEvent) {
     e.preventDefault()
+    if (!currentPassword.trim()) {
+      setPwError('Vui lòng nhập mật khẩu hiện tại.')
+      return
+    }
     if (newPassword.length < 8) {
       setPwError('Mật khẩu mới cần ít nhất 8 ký tự.')
       return
@@ -301,7 +317,10 @@ function SecurityTab() {
             type="password"
             label="Mật khẩu hiện tại"
             value={currentPassword}
-            onChange={setCurrentPassword}
+            onChange={(v) => {
+              setCurrentPassword(v)
+              if (pwError) setPwError(null)
+            }}
             placeholder="Nhập mật khẩu hiện tại"
           />
           <Input

@@ -157,7 +157,7 @@ export default function GuidelinesPage() {
             <div>
               <p className="text-sm font-semibold text-primary">Ghi nhận sản lượng</p>
               <p className="mt-1 text-[13px] leading-relaxed text-tertiary">
-                KPI tính theo object/ngày khi bạn xác nhận hoàn thành trên CVAT. Phần rework hoàn tất cũng được ghi nhận vào sản lượng.
+                KPI tính theo object/ngày qua đồng bộ CVAT và khi bạn nộp bài. Phần rework hoàn tất được ghi nhận và tách riêng khỏi sản lượng lần đầu.
               </p>
             </div>
           </div>

@@ -8,9 +8,15 @@ import { Badge } from '@/components/base/badges/badges'
 import { Input } from '@/components/base/input/input'
 import { Tooltip, TooltipTrigger } from '@/components/base/tooltip/tooltip'
 import { getErrorMessage } from '../../../shared/api/errors'
+import PageState from '../../../shared/components/ui/PageState'
+import Slideover from '../../../shared/components/ui/Slideover'
 import StatCard from '../../../shared/components/ui/StatCard'
 import EmptyRow from '../../../shared/components/ui/EmptyRow'
+import { useRequest } from '../../../shared/hooks/useRequest'
+import { CAPABILITY_LABELS, type Capability } from '../../../shared/types/capabilities'
+import { ROLE_ORDER, ROLE_SHORT_LABELS } from '../../../shared/types/roles'
 import { useAuth } from '../../auth/useAuth'
+import { getPermissionMatrix } from '../../projects/api'
 import { useProject } from '../../projects/projectContext'
 import type { Member } from '../../projects/types'
 import CreateMemberDialog from '../components/CreateMemberDialog'
@@ -34,6 +40,7 @@ export default function TeamsPage() {
   const [search, setSearch] = useState('')
   const [dialog, setDialog] = useState<TeamDialogState>(null)
   const [creating, setCreating] = useState(false)
+  const [showMatrix, setShowMatrix] = useState(false)
   const navigate = useNavigate()
   const data = useTeamData(projectId)
   const { teams: teamList, members: memberList, workload: loadList, error, isLoading } = data
@@ -59,7 +66,10 @@ export default function TeamsPage() {
             <h1 className="text-display-xs font-semibold text-primary">Team & Members</h1>
             <p className="mt-1 text-sm text-tertiary">Organization: {project.name}</p>
           </div>
-          <Button size="md" iconLeading={Plus} onPress={() => setCreating(true)}>Thêm thành viên</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button color="secondary" size="md" onPress={() => setShowMatrix(true)}>Ma trận phân quyền</Button>
+            <Button size="md" iconLeading={Plus} onPress={() => setCreating(true)}>Thêm thành viên</Button>
+          </div>
         </header>
 
         {error != null ? (
@@ -111,7 +121,68 @@ export default function TeamsPage() {
         <CreateMemberDialog projectId={projectId} teams={teamList} onClose={() => setCreating(false)}
           onDone={() => { setCreating(false); data.reload() }} />
       )}
+      {showMatrix && (
+        <PermissionMatrixDrawer projectId={projectId} onClose={() => setShowMatrix(false)} />
+      )}
     </div>
+  )
+}
+
+function PermissionMatrixDrawer({ projectId, onClose }: { projectId: number; onClose: () => void }) {
+  const { data, error, isLoading, retry } = useRequest(`permission-matrix:${projectId}`, () =>
+    getPermissionMatrix(projectId),
+  )
+  const entries = data ? (Object.entries(data.capabilities) as [Capability, string[]][]) : []
+  return (
+    <Slideover isOpen onClose={onClose} title="Ma trận phân quyền (RBAC)" maxWidthClass="max-w-3xl">
+      <div className="flex flex-col gap-4 p-6">
+        <p className="text-sm text-tertiary">
+          Chỉ đọc — PM mặc định kế thừa toàn bộ quyền của QC2 Auditor trong cùng organization.
+        </p>
+        {error != null ? (
+          <PageState kind="error" description={getErrorMessage(error)} onRetry={retry} />
+        ) : isLoading || !data ? (
+          <PageState kind="loading" />
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-secondary">
+            <table className="w-full text-sm">
+              <thead className="bg-secondary text-xs font-semibold text-quaternary">
+                <tr>
+                  <th className="px-4 py-2.5 text-left">Quyền hạn</th>
+                  {ROLE_ORDER.map((r) => (
+                    <th key={r} className="px-3 py-2.5 text-center whitespace-nowrap">{ROLE_SHORT_LABELS[r]}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-secondary">
+                {entries.map(([cap, roles]) => (
+                  <tr key={cap}>
+                    <td className="px-4 py-2.5 text-secondary">
+                      <span className="font-medium text-primary">{CAPABILITY_LABELS[cap] ?? cap}</span>
+                    </td>
+                    {ROLE_ORDER.map((role) => {
+                      const direct = roles.includes(role)
+                      const inherited = !direct && (data.implied_roles[role] ?? []).some((ir) => roles.includes(ir))
+                      return (
+                        <td key={role} className="px-3 py-2.5 text-center tabular-nums">
+                          {direct ? (
+                            <span className="font-semibold text-success-primary">✓</span>
+                          ) : inherited ? (
+                            <span className="text-xs text-brand-secondary" title="Kế thừa từ vai trò khác">Kế thừa</span>
+                          ) : (
+                            <span className="text-quaternary">—</span>
+                          )}
+                        </td>
+                      )
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Slideover>
   )
 }
 

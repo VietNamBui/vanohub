@@ -15,7 +15,7 @@ Read relevant specs before changing workflows, permissions, or KPIs:
 - [.agents/skills/verify-vanohub/SKILL.md](./.agents/skills/verify-vanohub/SKILL.md) (`/verify-vanohub`) — full CI-parity verification & multi-role browser checklist.
 - [.agents/agents/spec-auditor.md](./.agents/agents/spec-auditor.md) — read-only subagent for auditing changes against `docs/platform-spec.md` and project invariants.
 
-For the current refactor, use [docs/refactoring/README.md](./docs/refactoring/README.md), [docs/refactoring/plan.md](./docs/refactoring/plan.md), [docs/refactoring/decisions.md](./docs/refactoring/decisions.md), and [docs/refactoring/baseline.md](./docs/refactoring/baseline.md). Follow [docs/refactoring/agent-workflow.md](./docs/refactoring/agent-workflow.md) for compact handoffs and branch-aware retrieval, and record meaningful changes in [docs/refactoring/changes.md](./docs/refactoring/changes.md). Preserve the existing product specification, scoped rules, and verification gates.
+For cross-cutting refactoring or architecture changes, consult [docs/refactoring/plan.md](./docs/refactoring/plan.md) and [docs/refactoring/decisions.md](./docs/refactoring/decisions.md) as needed; routine feature/bug tasks should rely on Git history and scoped rules rather than reading or appending to `docs/refactoring/` logs. Preserve the existing product specification, scoped rules, and verification gates.
 
 ## Tech Stack
 

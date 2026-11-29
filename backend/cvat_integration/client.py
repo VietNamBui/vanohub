@@ -15,7 +15,7 @@ import json as json_module
 import logging
 import re
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -186,7 +186,14 @@ class CvatClient:
     def __exit__(self, *exc_info: object) -> None:
         self.close()
 
-    def _read_json_body(self, response: Any, path: str, *, max_bytes: int) -> Any:
+    def _read_json_body(
+        self,
+        response: Any,
+        path: str,
+        *,
+        max_bytes: int,
+        timeout: float | None = None,
+    ) -> Any:
         raw_headers = getattr(response, "headers", None)
         if isinstance(raw_headers, Mapping):
             raw_len = raw_headers.get("Content-Length")
@@ -194,9 +201,12 @@ class CvatClient:
                 raise CvatError(f"Phản hồi CVAT vượt quá giới hạn dung lượng cho {path}.")
 
         if isinstance(response, requests.Response):
+            deadline = (time.monotonic() + float(timeout)) if timeout else None
             chunks: list[bytes] = []
             total = 0
             for chunk in response.iter_content(chunk_size=_STREAM_CHUNK_SIZE):
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise CvatError(f"Hết thời gian đọc phản hồi CVAT cho {path}.")
                 if not chunk:
                     continue
                 total += len(chunk)
@@ -234,6 +244,7 @@ class CvatClient:
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         effective_timeout = self.timeout if timeout is None else timeout
         effective_max_bytes = self.max_response_bytes if max_bytes is None else max_bytes
+        response: Any = None
         try:
             response = self.session.request(
                 method,
@@ -244,10 +255,6 @@ class CvatClient:
                 allow_redirects=False,
                 stream=True,
             )
-        except requests.RequestException as exc:
-            logger.warning("CVAT request failed: %s %s (%s)", method, path, type(exc).__name__)
-            raise CvatError(f"Không kết nối được CVAT tại {self.base_url} ({type(exc).__name__}).") from exc
-        try:
             if 300 <= response.status_code < 400:
                 raise CvatError(
                     f"CVAT trả chuyển hướng HTTP {response.status_code} cho {path} — kiểm tra lại CVAT_URL."
@@ -260,11 +267,20 @@ class CvatClient:
                 raise CvatNotFoundError(f"Không tìm thấy trên CVAT: {path}")
             if not response.ok:
                 raise CvatError(f"CVAT trả lỗi {response.status_code} cho {path}")
-            return self._read_json_body(response, path, max_bytes=effective_max_bytes)
+            return self._read_json_body(
+                response,
+                path,
+                max_bytes=effective_max_bytes,
+                timeout=effective_timeout,
+            )
+        except requests.RequestException as exc:
+            logger.warning("CVAT request failed: %s %s (%s)", method, path, type(exc).__name__)
+            raise CvatError(f"Không kết nối được CVAT ({type(exc).__name__}).") from exc
         finally:
-            close_fn = getattr(response, "close", None)
-            if callable(close_fn):
-                close_fn()
+            if response is not None:
+                close_fn = getattr(response, "close", None)
+                if callable(close_fn):
+                    close_fn()
 
     def _get(
         self,
@@ -337,6 +353,8 @@ class CvatClient:
 
         CVAT tự chấp nhận ngay khi ORG_INVITATION_CONFIRM = "No" (mặc định) và email thuộc một tài khoản có sẵn.
         """
+        if self.session.headers.get("X-Organization") == org_slug:
+            return self._request("POST", "invitations", json={"role": role, "email": email})
         return self._request("POST", "invitations", params={"org": org_slug}, json={"role": role, "email": email})
 
     def list_org_projects(self, org_id: int) -> list[dict[str, Any]]:
@@ -390,9 +408,17 @@ class CvatClient:
         *,
         start_frame: int | None = None,
         stop_frame: int | None = None,
+        included_frames: Iterable[int] | None = None,
         allow_missing_meta: bool = False,
     ) -> int:
         """Tổng số cuboid/object-frame sau khi bung track keyframes, trừ deleted_frames và outside."""
+        target_frames: list[int] | None = None
+        if included_frames is not None:
+            target_frames = sorted(
+                {f for f in included_frames if isinstance(f, int) and not isinstance(f, bool)}
+            )
+            if not target_frames:
+                return 0
         payload = _validate_model(
             CvatAnnotationsPayload,
             self._get(f"jobs/{job_id}/annotations"),
@@ -406,18 +432,29 @@ class CvatClient:
                 raise
             meta = None
         if meta is None:
-            return payload.count_object_frames(start_frame=start_frame, stop_frame=stop_frame)
+            return payload.count_object_frames(
+                start_frame=start_frame,
+                stop_frame=stop_frame,
+                included_frames=target_frames,
+            )
         if start_frame is not None and meta.start_frame is not None:
             resolved_start: int | None = max(start_frame, meta.start_frame)
         else:
             resolved_start = start_frame if start_frame is not None else meta.start_frame
         resolved_stop = meta.resolve_stop_frame(stop_frame)
+        effective_included = meta.included_frames
+        if target_frames is not None:
+            if meta.included_frames is not None:
+                meta_set = {f for f in meta.included_frames if isinstance(f, int) and not isinstance(f, bool)}
+                effective_included = [f for f in target_frames if f in meta_set]
+            else:
+                effective_included = target_frames
         return payload.count_object_frames(
             start_frame=resolved_start,
             stop_frame=resolved_stop,
             frame_step=meta.frame_step,
             deleted_frames=meta.deleted_frames,
-            included_frames=meta.included_frames,
+            included_frames=effective_included,
         )
 
     def list_job_issues(

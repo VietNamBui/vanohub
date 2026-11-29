@@ -93,7 +93,9 @@ export default function DeliveryPage() {
                     ? 'Project/Task đang khoá'
                     : c.locked_jobs > 0
                       ? `${c.locked_jobs} job đang khoá`
-                      : null
+                      : (c.blocking_issues ?? 0) > 0
+                        ? `${c.blocking_issues} issue chưa xử lý`
+                        : null
                 return (
                   <Table.Row id={c.id}>
                     <Table.Cell className="font-medium text-primary">

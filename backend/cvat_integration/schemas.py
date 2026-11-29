@@ -137,7 +137,9 @@ class CvatJobMetaPayload(BaseModel):
         return int(match.group(1)) if match else 1
 
     def resolve_stop_frame(self, job_stop_frame: int | None = None) -> int | None:
-        if self.stop_frame is not None:
+        if self.stop_frame is not None and self.stop_frame > 0:
+            if job_stop_frame is not None:
+                return min(job_stop_frame, self.stop_frame)
             return self.stop_frame
         if self.included_frames is not None:
             return max(self.included_frames) if self.included_frames else None
@@ -146,6 +148,8 @@ class CvatJobMetaPayload(BaseModel):
         if self.size > 0:
             base = self.start_frame or 0
             return base + (self.size - 1) * self.frame_step
+        if self.stop_frame == 0:
+            return 0
         return None
 
     @property

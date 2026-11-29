@@ -55,9 +55,9 @@ from jobs.models import (
 from jobs.serializers import AnnotatorRequestSerializer, JobSerializer, ReviewErrorBriefSerializer
 from jobs.views import order_by_db06_priority
 from projects.models import ActivityLog, Batch, DataStatus, Delivery, EscalationPolicy
-from projects.notifications import user_team_ids
+from quality.issues import acceptance_blocking_batch_ids
 from quality.models import Audit, AuditSample, ErrorVerdict, JobIssue, ReviewError, ReviewStage, Severity
-from quality.qc2 import ANNOTATOR_EVENTS
+from quality.views import _exclude_qc1_four_eyes_conflicts, _qc1_pool_filter
 from teams.models import Team, TeamMember
 
 PERIODS = {"day": 1, "week": 7, "month": 30}
@@ -99,6 +99,96 @@ def _pending_defect_rate_by_severity() -> dict[str, Any]:
         status="pending_definition",
         formula="Chờ định nghĩa mẫu số cuboid theo mức độ trên các frame được kiểm (CL05).",
     )
+
+
+def _qc2_quality_metrics(samples_qs: Any) -> dict[str, dict[str, Any]]:
+    """CL11 (quality_cl), CL02 (defect_error_rate), CL05 (defect_rate_by_severity) từ AuditSample đã kiểm CVAT."""
+    checked_rows = list(
+        samples_qs.filter(
+            result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
+            checked_object_count__isnull=False,
+            checked_object_count__gt=0,
+        ).values("id", "checked_object_count")
+    )
+    denom = sum(int(r["checked_object_count"] or 0) for r in checked_rows)
+    if denom <= 0:
+        return {
+            "quality_cl": _pending_quality_cl(),
+            "defect_error_rate": _pending_defect_error_rate(),
+            "defect_rate_by_severity": _pending_defect_rate_by_severity(),
+        }
+
+    sample_ids = [r["id"] for r in checked_rows]
+    errors = list(ReviewError.objects.filter(audit_sample_id__in=sample_ids, is_voided=False))
+    fail_by_sample: dict[int, list[ReviewError]] = defaultdict(list)
+    edge_by_sample: dict[int, list[ReviewError]] = defaultdict(list)
+    sev_by_sample: dict[str, dict[int, list[ReviewError]]] = {
+        Severity.MINOR.value: defaultdict(list),
+        Severity.MAJOR.value: defaultdict(list),
+        Severity.CRITICAL.value: defaultdict(list),
+    }
+    for err in errors:
+        sid = err.audit_sample_id
+        if sid is None:
+            continue
+        if err.verdict == ErrorVerdict.FAIL:
+            fail_by_sample[sid].append(err)
+            if err.severity in sev_by_sample:
+                sev_by_sample[err.severity][sid].append(err)
+        elif err.verdict == ErrorVerdict.EDGE:
+            edge_by_sample[sid].append(err)
+
+    fail_existing = 0
+    fail_missing = 0
+    for errs in fail_by_sample.values():
+        ex, ms = _count_unique_error_targets(errs)
+        fail_existing += ex
+        fail_missing += ms
+
+    edge_existing = 0
+    edge_missing = 0
+    for errs in edge_by_sample.values():
+        ex, ms = _count_unique_error_targets(errs)
+        edge_existing += ex
+        edge_missing += ms
+
+    gt_denom = denom + fail_missing + edge_missing
+    total_fail = fail_existing + fail_missing
+    pass_objects = max(0, denom - fail_existing - edge_existing)
+    sev_counts: dict[str, int] = {}
+    for sev_key, by_sample in sev_by_sample.items():
+        sev_total = 0
+        for errs in by_sample.values():
+            ex, ms = _count_unique_error_targets(errs)
+            sev_total += ex + ms
+        sev_counts[sev_key] = sev_total
+
+    return {
+        "quality_cl": _metric(
+            _pct(pass_objects, gt_denom),
+            formula="Cuboid đạt ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL11)",
+            passed_objects=pass_objects,
+            checked_objects=gt_denom,
+        ),
+        "defect_error_rate": _metric(
+            _pct(total_fail, gt_denom),
+            formula="Mục tiêu lỗi FAIL ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL02)",
+            fail_objects=total_fail,
+            checked_objects=gt_denom,
+        ),
+        "defect_rate_by_severity": _metric(
+            {
+                Severity.MINOR.value: _pct(sev_counts[Severity.MINOR.value], gt_denom),
+                Severity.MAJOR.value: _pct(sev_counts[Severity.MAJOR.value], gt_denom),
+                Severity.CRITICAL.value: _pct(sev_counts[Severity.CRITICAL.value], gt_denom),
+            },
+            formula="Mục tiêu lỗi FAIL theo mức độ ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL05)",
+            minor_count=sev_counts[Severity.MINOR.value],
+            major_count=sev_counts[Severity.MAJOR.value],
+            critical_count=sev_counts[Severity.CRITICAL.value],
+            checked_objects=gt_denom,
+        ),
+    }
 
 
 def _pct(part: int | float, whole: int | float, digits: int = 1) -> float | None:
@@ -208,7 +298,11 @@ def _fpy_stats(jobs_qs: Any) -> dict[str, Any]:
     )
     rejected_r0_at_qc1 = Exists(
         ReviewError.objects.filter(job_id=OuterRef("pk"), stage=ReviewStage.QC1, rework_round=0)
-    ) | Exists(ActivityLog.objects.filter(job_id=OuterRef("pk"), action="qc1.reject", after__rework_round=0))
+    ) | Exists(
+        ActivityLog.objects.filter(job_id=OuterRef("pk"), action="qc1.reject").filter(
+            Q(after__rework_round=0) | Q(after__rework_round=1, job__total_rework_rounds__lte=1)
+        )
+    )
 
     annotated = jobs_qs.annotate(
         _legacy_r0_passed_qc1=passed_r0_evidence,
@@ -363,44 +457,56 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
             "qc2_approved": _pct(done_jobs, total_jobs),
         }
 
+        blocking_batch_ids = acceptance_blocking_batch_ids(project) if project.issue_gate_enabled else set()
         batch_rows = list(
             Batch.objects.filter(project=project)
-            .select_related("dataset")
             .annotate(
-                job_count=Count("jobs", distinct=True),
-                approved_count=Count("jobs", filter=Q(jobs__status=JobStatus.APPROVED), distinct=True),
-                qc1_passed_count=Count("jobs", filter=Q(jobs__status=JobStatus.QC1_PASSED), distinct=True),
-                blocking_qc2_count=Count("jobs", filter=Q(jobs__status__in=BLOCKING_QC2_STATUSES), distinct=True),
-                locked_jobs=Count("jobs", filter=Q(jobs__is_locked=True), distinct=True),
-                pending_qc2_samples=Count(
-                    "audits__samples",
-                    filter=Q(audits__samples__result=AuditSample.Result.PENDING),
-                    distinct=True,
+                has_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"))),
+                has_unapproved_job=Exists(Job.objects.filter(batch_id=OuterRef("pk")).exclude(status=JobStatus.APPROVED)),
+                has_qc1_passed_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"), status=JobStatus.QC1_PASSED)),
+                has_blocking_qc2_job=Exists(
+                    Job.objects.filter(batch_id=OuterRef("pk"), status__in=BLOCKING_QC2_STATUSES)
                 ),
+                has_locked_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"), is_locked=True)),
+                has_pending_qc2_sample=Exists(
+                    AuditSample.objects.filter(audit__batch_id=OuterRef("pk"), result=AuditSample.Result.PENDING)
+                ),
+            )
+            .values(
+                "id",
+                "status",
+                "deadline",
+                "dataset__status",
+                "has_job",
+                "has_unapproved_job",
+                "has_qc1_passed_job",
+                "has_blocking_qc2_job",
+                "has_locked_job",
+                "has_pending_qc2_sample",
             )
         )
         total_batches = len(batch_rows)
-        delivered_batches = sum(1 for b in batch_rows if b.status == DataStatus.DELIVERED)
+        delivered_batches = sum(1 for b in batch_rows if b["status"] == DataStatus.DELIVERED)
         ready_batches = sum(
             1
             for b in batch_rows
-            if b.status != DataStatus.DELIVERED
-            and b.status == DataStatus.ACTIVE
-            and b.dataset.status == DataStatus.ACTIVE
-            and b.job_count > 0
-            and b.approved_count == b.job_count
-            and b.pending_qc2_samples == 0
-            and b.locked_jobs == 0
+            if b["status"] == DataStatus.ACTIVE
+            and b["dataset__status"] == DataStatus.ACTIVE
+            and b["has_job"]
+            and not b["has_unapproved_job"]
+            and not b["has_pending_qc2_sample"]
+            and not b["has_locked_job"]
+            and b["id"] not in blocking_batch_ids
         )
         batches_ready_for_qc2_confirm = sum(
             1
             for b in batch_rows
-            if b.status == DataStatus.ACTIVE
-            and b.dataset.status == DataStatus.ACTIVE
-            and b.job_count > 0
-            and b.qc1_passed_count > 0
-            and b.blocking_qc2_count == 0
-            and b.locked_jobs == 0
+            if b["status"] == DataStatus.ACTIVE
+            and b["dataset__status"] == DataStatus.ACTIVE
+            and b["has_qc1_passed_job"]
+            and not b["has_blocking_qc2_job"]
+            and not b["has_locked_job"]
+            and b["id"] not in blocking_batch_ids
         )
         deliveries = list(
             Delivery.objects.filter(project=project).values_list("batch_id", "delivered_at", "batch__deadline")
@@ -414,10 +520,10 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
         overdue_undelivered = sum(
             1
             for b in batch_rows
-            if b.status != DataStatus.DELIVERED
-            and b.id not in delivered_batch_ids
-            and b.deadline is not None
-            and b.deadline < now
+            if b["status"] != DataStatus.DELIVERED
+            and b["id"] not in delivered_batch_ids
+            and b["deadline"] is not None
+            and b["deadline"] < now
         )
         due_deliveries = len(due_delivered) + overdue_undelivered
         pending_qc2_samples = AuditSample.objects.filter(
@@ -428,12 +534,23 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
         pending_requests = AnnotatorRequest.objects.filter(
             project=project, status=AnnotatorRequest.Status.PENDING_PM
         ).count()
-        pending_issue_rulings = JobIssue.objects.filter(
+        unclear_issues_qs = JobIssue.objects.filter(
             project=project,
             authority_status=JobIssue.AuthorityStatus.VALID,
             source_missing=False,
             status=JobIssue.Status.UNCLEAR,
-        ).count()
+        )
+        pending_issue_rulings = unclear_issues_qs.count()
+        overlapping_issue_requests = (
+            AnnotatorRequest.objects.filter(
+                project=project,
+                status=AnnotatorRequest.Status.PENDING_PM,
+                job_issue__in=unclear_issues_qs,
+            )
+            .values("job_issue_id")
+            .distinct()
+            .count()
+        )
         escalated_jobs = totals["escalated"] or 0
         pending_decisions = {
             "batches_ready_for_qc2_confirm": batches_ready_for_qc2_confirm,
@@ -448,6 +565,7 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                 + pending_qc2_samples
                 + pending_requests
                 + pending_issue_rulings
+                - overlapping_issue_requests
                 + escalated_jobs
             ),
         }
@@ -472,6 +590,7 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
 
         samples = AuditSample.objects.filter(audit__project=project).exclude(result=AuditSample.Result.PENDING)
         qc2 = samples.aggregate(decided=Count("id"), passed=Count("id", filter=Q(result=AuditSample.Result.PASS)))
+        qc2_cl_metrics = _qc2_quality_metrics(samples)
 
         submitted = ActivityLog.objects.filter(
             project=project,
@@ -587,9 +706,9 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                     _pct(qc2["passed"], qc2["decided"]),
                     formula="Mẫu QC2 Pass ÷ mẫu đã audit (AU05)",
                 ),
-                "quality_cl": _pending_quality_cl(),
-                "defect_error_rate": _pending_defect_error_rate(),
-                "defect_rate_by_severity": _pending_defect_rate_by_severity(),
+                "quality_cl": qc2_cl_metrics["quality_cl"],
+                "defect_error_rate": qc2_cl_metrics["defect_error_rate"],
+                "defect_rate_by_severity": qc2_cl_metrics["defect_rate_by_severity"],
                 "dispute_overturn_rate": _metric(
                     dispute_overturn,
                     formula="error_dispute resolved ÷ (resolved + rejected) × 100% (CL09)",
@@ -627,20 +746,12 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
             all_member_ids.add(user_id)
 
         output_by_user: dict[int, dict[str, int]] = {}
-        tracked_job_ids: set[int] = set()
         job_stats_by_user: dict[int, dict[str, Any]] = {}
         qc2_errors_by_user: dict[int, int] = {}
 
         if all_member_ids:
-            tracked_job_ids = set(
-                DailyOutputRecord.objects.filter(project=self.project)
-                .values_list("job_id", flat=True)
-                .distinct()
-            )
             for r in (
-                DailyOutputRecord.objects.filter(
-                    project=self.project, user_id__in=all_member_ids, user__is_active=True
-                )
+                DailyOutputRecord.objects.filter(project=self.project, user_id__in=all_member_ids)
                 .values("user_id", "is_rework")
                 .annotate(total=Sum("object_count"))
             ):
@@ -650,10 +761,11 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
                 else:
                     bucket["fp"] += int(r["total"] or 0)
 
-            legacy_done_q = Q(status__in=DONE) & ~Q(pk__in=tracked_job_ids)
+            legacy_done_q = Q(status__in=DONE, _has_tracked_output=False)
             job_stats_by_user = {
                 row["annotator_id"]: row
                 for row in Job.objects.filter(project=self.project, annotator_id__in=all_member_ids)
+                .annotate(_has_tracked_output=Exists(DailyOutputRecord.objects.filter(job_id=OuterRef("pk"))))
                 .values("annotator_id")
                 .annotate(
                     total=Count("id"),
@@ -830,15 +942,29 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
                 "errors": daily_errors.get(day, 0),
             })
 
+        qc2_cl_metrics = _qc2_quality_metrics(reviewed_samples)
+        effective_qc2_target = project.kpi_qc2_target
+        if scope == "project" and project.kpi_qc2_target:
+            active_qc2_count = max(
+                1,
+                RoleAssignment.objects.filter(
+                    project=project, role=Role.QC2, user__is_active=True
+                )
+                .values("user_id")
+                .distinct()
+                .count(),
+            )
+            effective_qc2_target = project.kpi_qc2_target * active_qc2_count
+
         return Response({
             "kpi": kpi,
-            "kpi_target": project.kpi_qc2_target,
-            "kpi_summary": _kpi_progress(review_stats["audited_today"] or 0, project.kpi_qc2_target),
+            "kpi_target": effective_qc2_target,
+            "kpi_summary": _kpi_progress(review_stats["audited_today"] or 0, effective_qc2_target),
             "trend": trend,
-            "error_percent_in_job": _pending_defect_error_rate(),
-            "defect_error_rate": _pending_defect_error_rate(),
-            "quality_cl": _pending_quality_cl(),
-            "defect_rate_by_severity": _pending_defect_rate_by_severity(),
+            "error_percent_in_job": qc2_cl_metrics["defect_error_rate"],
+            "defect_error_rate": qc2_cl_metrics["defect_error_rate"],
+            "quality_cl": qc2_cl_metrics["quality_cl"],
+            "defect_rate_by_severity": qc2_cl_metrics["defect_rate_by_severity"],
             "audit_speed": _metric(
                 None,
                 status="pending_definition",
@@ -847,7 +973,7 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
             "scope": scope,
             "stats": stats,
             "pass_rate": _pct(stats["passed"], stats["passed"] + stats["rejected"]),
-            "qc1_missed_errors": errors.count(),
+            "qc1_missed_errors": errors.filter(verdict=ErrorVerdict.FAIL).count(),
             "reworked_after_audit": reworked_after_audit,
             "errors_by_category": [{"category": r["category__name"], "count": r["n"]} for r in by_category],
             "errors_by_severity": by_severity,
@@ -885,15 +1011,11 @@ class MemberPerformanceView(ProjectScopedViewMixin, APIView):
     required_capabilities = {"*": Cap.VIEW_DASHBOARD}
 
     def get(self, request: Any, project_id: Any) -> Response:
-        tracked_job_ids = set(
-            DailyOutputRecord.objects.filter(project=self.project)
-            .values_list("job_id", flat=True)
-            .distinct()
-        )
-        legacy_done_q = Q(status__in=DONE) & ~Q(pk__in=tracked_job_ids)
+        legacy_done_q = Q(status__in=DONE, _has_tracked_output=False)
         job_stats = {
             r["annotator"]: r
             for r in Job.objects.filter(project=self.project, annotator__isnull=False)
+            .annotate(_has_tracked_output=Exists(DailyOutputRecord.objects.filter(job_id=OuterRef("pk"))))
             .values("annotator")
             .annotate(
                 total=Count("id"),
@@ -904,7 +1026,7 @@ class MemberPerformanceView(ProjectScopedViewMixin, APIView):
         }
         output_stats: dict[int, dict[str, int]] = {}
         for r in (
-            DailyOutputRecord.objects.filter(project=self.project, user__is_active=True)
+            DailyOutputRecord.objects.filter(project=self.project, user__isnull=False)
             .values("user_id", "is_rework")
             .annotate(total=Sum("object_count"))
         ):
@@ -914,7 +1036,11 @@ class MemberPerformanceView(ProjectScopedViewMixin, APIView):
             else:
                 bucket["fp"] += int(r["total"] or 0)
 
-        user_ids = set(job_stats) | set(output_stats)
+        active_annotator_ids = set(
+            RoleAssignment.objects.filter(project=self.project, role=Role.ANNOTATOR, user__is_active=True)
+            .values_list("user_id", flat=True)
+        )
+        user_ids = set(job_stats) | set(output_stats) | active_annotator_ids
         users = {u.id: u for u in User.objects.filter(pk__in=user_ids)}
         rows = []
         for uid in user_ids:
@@ -1330,11 +1456,12 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
             for start_log in (
                 ActivityLog.objects.filter(
                     project=project,
-                    actor=user,
                     job_id__in=job_ids,
-                    action="job.status",
-                    after__status=JobStatus.ANNOTATING,
                     created_at__lte=now,
+                )
+                .filter(
+                    Q(actor=user, action="job.status", after__status=JobStatus.ANNOTATING)
+                    | Q(action="job.import", after__status=JobStatus.ANNOTATING, after__annotator=user.id)
                 )
                 .order_by("created_at", "id")
                 .only("job_id", "created_at")
@@ -1348,7 +1475,6 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
         measured_rw_jobs: dict[date, set[int]] = defaultdict(set)
 
         for log in logs:
-            d = local_date(log.created_at)
             after = log.after or {}
             is_rw = after.get("event") == "annotator.resubmit" or (after.get("rework_round") or 0) > 0
 
@@ -1372,15 +1498,22 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
                     session_start + timedelta(minutes=15),
                     min(log.created_at, session_start + timedelta(hours=10)),
                 )
-                interval = (session_start, clamped_end)
-                if is_rw:
-                    day_rw_intervals[d].append(interval)
-                    if log.job_id is not None:
-                        measured_rw_jobs[d].add(log.job_id)
-                else:
-                    day_fp_intervals[d].append(interval)
-                    if log.job_id is not None:
-                        measured_fp_jobs[d].add(log.job_id)
+                cur = session_start
+                while cur < clamped_end:
+                    cur_day = local_date(cur)
+                    next_midnight = _local_day_start(cur_day + timedelta(days=1))
+                    seg_end = min(clamped_end, next_midnight)
+                    if start_date <= cur_day <= today and seg_end > cur:
+                        interval = (cur, seg_end)
+                        if is_rw:
+                            day_rw_intervals[cur_day].append(interval)
+                            if log.job_id is not None:
+                                measured_rw_jobs[cur_day].add(log.job_id)
+                        else:
+                            day_fp_intervals[cur_day].append(interval)
+                            if log.job_id is not None:
+                                measured_fp_jobs[cur_day].add(log.job_id)
+                    cur = seg_end
 
         daily_productivity = []
         total_objects = 0
@@ -1594,48 +1727,14 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
                 my_pending=Count("id", filter=Q(status=JobStatus.PENDING_QC1)),
                 reviewing=Count("id", filter=Q(status=JobStatus.QC1_REVIEWING)),
                 qc1_passed=Count("id", filter=Q(status=JobStatus.QC1_PASSED)),
-                overdue=Count("id", filter=qc1_open & Q(deadline__lt=now)),
-                due_soon=Count("id", filter=qc1_open & Q(deadline__gte=now, deadline__lte=cutoff)),
+                overdue=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__lt=now)),
+                due_soon=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__gte=now, deadline__lte=cutoff)),
             )
-            hist_ann_job_ids = (
-                ActivityLog.objects.filter(project=project, actor=user, job_id__isnull=False)
-                .filter(
-                    Q(action__in=ANNOTATOR_EVENTS)
-                    | Q(action__in=("job.status", "job.assign"), after__event__in=ANNOTATOR_EVENTS)
-                    | Q(action="job.status", after__status__in=[JobStatus.ANNOTATING, JobStatus.PENDING_QC1])
-                )
-                .values("job_id")
-            )
-            hist_qc2_sample_job_ids = (
-                AuditSample.objects.filter(audit__project=project)
-                .filter(Q(auditor=user) | Q(reviewed_by=user))
-                .values("job_id")
-            )
-            hist_qc2_err_job_ids = ReviewError.objects.filter(
-                job__project=project, stage=ReviewStage.QC2, reported_by=user
-            ).values("job_id")
-            hist_qc2_issue_job_ids = JobIssue.objects.filter(
-                project=project,
-                authority_status=JobIssue.AuthorityStatus.VALID,
-                author_stage=JobIssue.AuthorStage.QC2,
-                author=user,
-            ).values("job_id")
-            t_ids = user_team_ids(project, user)
-            team_pool_q = (Q(batch__team_id__in=t_ids) | Q(batch__team__isnull=True)) if t_ids else Q(
-                batch__team__isnull=True
-            )
-            pool_pending = (
-                Job.objects.filter(project=project)
-                .filter(pool_q & team_pool_q)
-                .exclude(
-                    Q(annotator=user)
-                    | Q(pk__in=hist_ann_job_ids)
-                    | Q(pk__in=hist_qc2_sample_job_ids)
-                    | Q(pk__in=hist_qc2_err_job_ids)
-                    | Q(pk__in=hist_qc2_issue_job_ids)
-                )
-                .count()
-            )
+            pool_pending = _exclude_qc1_four_eyes_conflicts(
+                project,
+                Job.objects.filter(project=project).filter(_qc1_pool_filter(project, user)),
+                user,
+            ).count()
             queue_stats = {
                 "assigned": mine_agg["assigned"],
                 "pending": mine_agg["my_pending"] + pool_pending,
@@ -1652,8 +1751,8 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
                 pool_pending=Count("id", filter=pool_q),
                 reviewing=Count("id", filter=Q(status=JobStatus.QC1_REVIEWING)),
                 qc1_passed=Count("id", filter=Q(status=JobStatus.QC1_PASSED)),
-                overdue=Count("id", filter=qc1_open & Q(deadline__lt=now)),
-                due_soon=Count("id", filter=qc1_open & Q(deadline__gte=now, deadline__lte=cutoff)),
+                overdue=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__lt=now)),
+                due_soon=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__gte=now, deadline__lte=cutoff)),
             )
 
         # CL06 & CL07: neo thời điểm trên AuditSample.created_at (KHÔNG dùng Audit.created_at),
@@ -1698,9 +1797,12 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
             AuditSample.objects.filter(
                 audit__project=project,
                 result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
-                created_at__gte=since,
-                created_at__lte=until,
-            ).select_related("job")
+            )
+            .filter(
+                Q(reviewed_at__gte=since, reviewed_at__lte=until)
+                | Q(reviewed_at__isnull=True, created_at__gte=since, created_at__lte=until)
+            )
+            .select_related("job")
         )
         audited_job_ids: set[int] = set()
         for sample in decided_samples:
@@ -1715,11 +1817,19 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
                 verdict=ErrorVerdict.FAIL,
             )
             .filter(
-                Q(
-                    audit_sample__isnull=False,
-                    audit_sample__result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
-                    audit_sample__created_at__gte=since,
-                    audit_sample__created_at__lte=until,
+                (
+                    Q(
+                        audit_sample__isnull=False,
+                        audit_sample__result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
+                    )
+                    & (
+                        Q(audit_sample__reviewed_at__gte=since, audit_sample__reviewed_at__lte=until)
+                        | Q(
+                            audit_sample__reviewed_at__isnull=True,
+                            audit_sample__created_at__gte=since,
+                            audit_sample__created_at__lte=until,
+                        )
+                    )
                 )
                 | Q(audit_sample__isnull=True, created_at__gte=since, created_at__lte=until)
             )
@@ -1833,6 +1943,19 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
         by_severity = _severity_breakdown(qc1_errors)
         fpy = _fpy_stats(jobs)
 
+        effective_qc1_target = project.kpi_qc1_target
+        if scope == "project" and project.kpi_qc1_target:
+            active_qc1_count = max(
+                1,
+                RoleAssignment.objects.filter(
+                    project=project, role=Role.QC1, user__is_active=True
+                )
+                .values("user_id")
+                .distinct()
+                .count(),
+            )
+            effective_qc1_target = project.kpi_qc1_target * active_qc1_count
+
         return Response({
             "scope": scope,
             "stats": stats,
@@ -1847,7 +1970,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
                 total=fpy["total"],
             ),
             "kpi": kpi,
-            "kpi_summary": _kpi_progress(decision_stats["reviewed_today"] or 0, project.kpi_qc1_target),
+            "kpi_summary": _kpi_progress(decision_stats["reviewed_today"] or 0, effective_qc1_target),
             "trend": trend,
             "qc2_escape_errors": qc2_escape_error_count,
             "qc1_escape_job_rate": qc1_escape_job_rate,
@@ -1857,7 +1980,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
             "escape_errors": escape_errors,
             "errors_by_category": [{"category": r["category__name"], "count": r["n"]} for r in by_category],
             "errors_by_severity": by_severity,
-            "kpi_target": project.kpi_qc1_target,
+            "kpi_target": effective_qc1_target,
         })
 
     @staticmethod

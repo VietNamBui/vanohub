@@ -71,14 +71,34 @@ class MemberInputSerializer(serializers.Serializer):
     capacity = serializers.IntegerField(min_value=1, max_value=100, required=False, default=5)
 
     # Người chưa có vai trò ở bất kỳ organization nào vẫn thêm được (mặc định Annotator);
-    # người thuộc organization khác hoặc superuser không thuộc org này bị chặn.
+    # người thuộc organization khác hoặc superuser/staff không thuộc org này bị chặn.
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        project = self.context.get("project")
+        if project is not None:
+            user_field = cast(serializers.PrimaryKeyRelatedField, self.fields["user"])
+            user_field.queryset = User.objects.filter(is_active=True, is_staff=False).filter(
+                Q(role_assignments__project=project) | Q(role_assignments__isnull=True, is_superuser=False)
+            ).distinct()
+
+
+class SetCapacitySerializer(serializers.Serializer):
+    user = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.none(),
+        error_messages={
+            "does_not_exist": _INVALID_MEMBER_MSG,
+            "incorrect_type": _INVALID_MEMBER_MSG,
+        },
+    )
+    capacity = serializers.IntegerField(min_value=1, max_value=100, required=True)
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         project = self.context.get("project")
         if project is not None:
             user_field = cast(serializers.PrimaryKeyRelatedField, self.fields["user"])
             user_field.queryset = User.objects.filter(
-                Q(role_assignments__project=project) | Q(role_assignments__isnull=True, is_superuser=False)
+                role_assignments__project=project, is_active=True, is_staff=False
             ).distinct()
 
 
@@ -113,7 +133,9 @@ class TransferSerializer(serializers.Serializer):
         project = self.context.get("project")
         if project is not None:
             user_field = cast(serializers.PrimaryKeyRelatedField, self.fields["user"])
-            user_field.queryset = User.objects.filter(role_assignments__project=project).distinct()
+            user_field.queryset = User.objects.filter(
+                role_assignments__project=project, is_active=True, is_staff=False
+            ).distinct()
             to_team_field = cast(serializers.PrimaryKeyRelatedField, self.fields["to_team"])
             to_team_field.queryset = Team.objects.filter(project=project)
 

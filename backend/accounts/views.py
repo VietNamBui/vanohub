@@ -1,9 +1,13 @@
 from typing import Any
 
+from django.db import transaction
+from django.db.models import F
 from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
+from rest_framework_simplejwt.views import TokenObtainPairView
 
 from .models import User
 from .serializers import (
@@ -11,6 +15,20 @@ from .serializers import (
     CurrentUserSerializer,
     ProfileUpdateSerializer,
 )
+
+
+class AuthLoginThrottle(ScopedRateThrottle):
+    scope = "auth_login"
+
+
+class PasswordChangeThrottle(ScopedRateThrottle):
+    scope = "password_change"
+
+
+class VanoHubTokenObtainPairView(TokenObtainPairView):
+    """Đăng nhập JWT kèm giới hạn tốc độ chống dò mật khẩu."""
+
+    throttle_classes = [AuthLoginThrottle]
 
 
 def _load_current_user(user_pk: Any) -> User:
@@ -32,10 +50,11 @@ class MeView(APIView):
         return Response(CurrentUserSerializer(user).data)
 
     def patch(self, request: Request) -> Response:
-        user = _load_current_user(request.user.pk)
-        serializer = ProfileUpdateSerializer(user, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
+        with transaction.atomic():
+            locked = User.objects.select_for_update(of=("self",)).get(pk=request.user.pk)
+            serializer = ProfileUpdateSerializer(locked, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
         user = _load_current_user(request.user.pk)
         return Response(CurrentUserSerializer(user).data)
 
@@ -46,6 +65,8 @@ class ChangePasswordView(APIView):
     Đổi xong thì xoá bản mã hoá của mật khẩu tạm → PM không còn xem được mật khẩu nữa.
     """
 
+    throttle_classes = [PasswordChangeThrottle]
+
     def post(self, request: Request) -> Response:
         serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
@@ -53,5 +74,12 @@ class ChangePasswordView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-me = MeView.as_view()
-change_password = ChangePasswordView.as_view()
+class LogoutView(APIView):
+    """POST /api/auth/logout/ — tăng token_version để thu hồi mọi JWT hiện tại."""
+
+    def post(self, request: Request) -> Response:
+        with transaction.atomic():
+            User.objects.select_for_update(of=("self",)).filter(pk=request.user.pk).update(
+                token_version=F("token_version") + 1
+            )
+        return Response(status=status.HTTP_204_NO_CONTENT)

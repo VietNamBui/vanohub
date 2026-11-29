@@ -212,6 +212,8 @@ REST_FRAMEWORK = {
     'DEFAULT_THROTTLE_RATES': {
         'anon': os.getenv('DJANGO_THROTTLE_ANON', '120/minute'),
         'user': os.getenv('DJANGO_THROTTLE_USER', '2000/minute'),
+        'auth_login': os.getenv('DJANGO_THROTTLE_AUTH_LOGIN', '15/minute'),
+        'password_change': os.getenv('DJANGO_THROTTLE_PASSWORD_CHANGE', '10/minute'),
     },
     # Hợp đồng API chuẩn ISO 8601 / RFC 3339, lưu trữ UTC (TIME_ZONE='UTC', USE_TZ=True).
     'DATETIME_FORMAT': 'iso-8601',

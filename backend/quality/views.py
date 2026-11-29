@@ -18,7 +18,15 @@ from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatError
-from jobs.models import OPEN_STATUSES, DailyOutputRecord, FirstQc1Result, Job, JobStatus, ReworkScope
+from jobs.models import (
+    ACTIVE_ANNOTATOR_STATUSES,
+    OPEN_STATUSES,
+    DailyOutputRecord,
+    FirstQc1Result,
+    Job,
+    JobStatus,
+    ReworkScope,
+)
 from jobs.serializers import JobDetailSerializer, JobSerializer
 from jobs.views import ensure_editable, ensure_not_escalated, lock_job, lock_job_with_batch, order_by_db06_priority
 from projects.models import ActivityLog, DataStatus, EscalationPolicy, UserNotification
@@ -630,7 +638,10 @@ def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job
     )
 
     if is_post_qc2_rework:
-        ensure_qc2_sample(job)
+        sample = ensure_qc2_sample(job)
+        if sample and sample.auditor:
+            with timezone.override(app_timezone()):
+                notify_assigned(project, job, sample.auditor, role_label="QC2", actor=actor)
     schedule_assignee_push([job.pk])
     if job.annotator and job.annotator.notify_qc_pass:
         is_first_pass = job.rework_round == 0 and job.total_rework_rounds == 0
@@ -1008,6 +1019,13 @@ class JobIssueViewSet(
             raise NotFound("Không tìm thấy job trong organization.")
         if not self._user_can_access_job(job):
             raise PermissionDenied("Bạn không có quyền nhập issue cho job này.")
+        if (
+            not self.has_cap(Cap.VIEW_JOBS)
+            and not self.has_cap(Cap.PERFORM_QC1)
+            and not self.has_cap(Cap.PERFORM_AUDIT)
+            and job.status not in ACTIVE_ANNOTATOR_STATUSES
+        ):
+            raise ValidationError("Chỉ có thể đồng bộ issue khi job đang ở giai đoạn Annotator.")
         ensure_editable(job)
         if job.cvat_job_id is None:
             raise ValidationError("Job này chưa liên kết với CVAT.")

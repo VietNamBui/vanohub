@@ -11,7 +11,8 @@ import PageState from '../../../shared/components/ui/PageState'
 import SectionCard from '../../../shared/components/ui/SectionCard'
 import StatCard from '../../../shared/components/ui/StatCard'
 import { useRequest } from '../../../shared/hooks/useRequest'
-import { formatCsvFileDate, formatCsvTimestamp, formatShortDate } from '../../../shared/utils/format'
+import { formatCsvFileDate, formatCsvTimestamp, formatShortDate, formatViPercent } from '../../../shared/utils/format'
+import { formatKpiDeltaText } from '../../jobs/jobHelpers'
 import { useProject } from '../../projects/projectContext'
 import { getQc2Summary } from '../api'
 import { SEVERITY_LABELS } from '../constants'
@@ -45,12 +46,22 @@ const KPI_ROWS: { key: keyof Qc2Window; label: string; format?: (v: number | nul
  */
 export default function Qc2DashboardPage() {
   const { projectId, project, can } = useProject()
-  const isManager = can('manage_audits')
+  const isManager = can('manage_audits') || can('view_dashboard')
   const [period, setPeriod] = useState<Period>('week')
   const [scope, setScope] = useState<'mine' | 'project'>(isManager ? 'project' : 'mine')
   const { data, error, isLoading, retry } = useRequest(`qc2-summary:${projectId}:${period}:${scope}`, () =>
     getQc2Summary(projectId, period, scope === 'mine' ? 'mine' : undefined),
   )
+
+  const kpiSummary = data?.kpi_summary
+  const kpiCardValue =
+    kpiSummary?.target != null && kpiSummary.target > 0
+      ? `${kpiSummary.actual} / ${kpiSummary.target}`
+      : String(kpiSummary?.actual ?? data?.stats.audited_today ?? 0)
+  const kpiCardNote =
+    kpiSummary?.target != null && kpiSummary.target > 0
+      ? `Đạt ${formatViPercent(kpiSummary.achievement_pct ?? 0)} · ${formatKpiDeltaText(kpiSummary.shortfall, kpiSummary.surplus, 'mẫu')}`
+      : 'Chưa đặt chỉ tiêu QC2/ngày'
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-5 p-4 md:p-6">
@@ -88,9 +99,14 @@ export default function Qc2DashboardPage() {
         <SectionCard><PageState kind="loading" /></SectionCard>
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <StatCard value={data.stats.pending} label="Mẫu chờ audit" />
             <StatCard value={data.kpi.current.audited} label={`Đã audit (${PERIOD_LABELS[period].toLowerCase()} này)`} />
+            <div className="flex flex-col gap-1 rounded-xl bg-primary p-4 shadow-xs ring-1 ring-secondary">
+              <span className="text-display-xs font-semibold text-primary tabular-nums">{kpiCardValue}</span>
+              <span className="text-sm text-tertiary">KPI hôm nay</span>
+              <span className="text-xs text-tertiary">{kpiCardNote}</span>
+            </div>
             <StatCard value={data.pass_rate == null ? '—' : `${data.pass_rate}%`} label="Tỷ lệ pass (tích luỹ)" />
             <StatCard value={data.qc1_missed_errors} label="Lỗi QC1 bỏ sót" />
           </div>
@@ -150,6 +166,7 @@ export default function Qc2DashboardPage() {
               <div className="grid grid-cols-2 gap-3">
                 <StatCard value={data.reworked_after_audit} label="Số job trả rework" />
                 <StatCard value={data.qc1_missed_errors} label="Lỗi QC1 bỏ sót (phát hiện ở QC2)" />
+                <MetricCard metric={data.quality_cl} label="Chất lượng QC2 (CL11)" suffix="%" />
                 <MetricCard metric={data.error_percent_in_job} label="% lỗi trong job" suffix="%" />
                 <MetricCard metric={data.audit_speed} label="Tốc độ audit (job / giờ)" />
               </div>

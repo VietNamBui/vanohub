@@ -10,6 +10,7 @@ Người giữ job chưa liên kết CVAT → bỏ assignee bên CVAT (None), kh
 """
 
 import logging
+import time
 from collections.abc import Iterable
 from contextlib import suppress
 from datetime import timedelta
@@ -23,7 +24,7 @@ from django.utils import timezone
 from jobs.models import STAGE_STATUSES, Job, JobStatus
 from projects.models import ActivityLog
 
-from .client import CvatClient, CvatError
+from .client import CvatClient, CvatError, CvatNotFoundError
 from .models import CvatAssigneeOutbox
 
 logger = logging.getLogger(__name__)
@@ -303,7 +304,11 @@ def _persist_push_success(
         fresh_holder = current_holder(fresh_job)
         fresh_target = _cvat_user_id(fresh_holder)
         if fresh_target != pushed_target:
-            # Trong lúc gọi HTTP, VanoHub đã đổi người giữ job → không ghi đè state mới; xếp lại lượt mới.
+            # Trong lúc gọi HTTP, VanoHub đã đổi người giữ job → không ghi đè cvat_assignee_id
+            # (hoặc nếu đích mới là None, ghi nhận target hiện tại trên CVAT để outbox sau không bỏ sót).
+            if fresh_target is None and fresh_job.cvat_assignee_id != pushed_target:
+                fresh_job.cvat_assignee_id = pushed_target
+                fresh_job.save(update_fields=["cvat_assignee_id", "updated_at"])
             if outbox_row is not None:
                 outbox_row.status = CvatAssigneeOutbox.Status.DONE
                 outbox_row.last_error = "Superseded by newer assignment during HTTP push"
@@ -339,7 +344,17 @@ def _mark_outbox_failed(outbox_id: int, exc: Exception, *, max_attempts: int) ->
             return CvatAssigneeOutbox.Status.DONE
         row.attempts += 1
         row.last_error = str(exc)[:2000]
-        if row.attempts >= max_attempts:
+        if isinstance(exc, CvatNotFoundError):
+            row.status = CvatAssigneeOutbox.Status.DEAD
+        elif (
+            CvatAssigneeOutbox.objects.select_for_update()
+            .filter(job_id=row.job_id, status=CvatAssigneeOutbox.Status.PENDING)
+            .exclude(pk=row.pk)
+            .exists()
+        ):
+            row.status = CvatAssigneeOutbox.Status.DONE
+            row.last_error = "Superseded failed outbox row"
+        elif row.attempts >= max_attempts:
             row.status = CvatAssigneeOutbox.Status.DEAD
         else:
             delay_seconds = min(3600, 30 * (2 ** min(row.attempts - 1, 7)))
@@ -384,6 +399,7 @@ def drain_cvat_outbox(
     timeout: int | None = None,
     force: bool = False,
     max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
+    max_duration_seconds: float | None = None,
 ) -> dict[str, Any]:
     """Xử lý hàng đợi CvatAssigneeOutbox ngoài DB transaction; lỗi từng job không làm dừng cả lô."""
     stats: dict[str, Any] = {"claimed": 0, "pushed": 0, "failed": 0, "dead": 0, "skipped": 0, "locked": False}
@@ -393,6 +409,7 @@ def drain_cvat_outbox(
         return stats
 
     owned_client: Any = None
+    started = time.monotonic()
     try:
         now = timezone.now()
         _reclaim_stale_processing(now)
@@ -414,10 +431,15 @@ def drain_cvat_outbox(
 
         stats["claimed"] = len(claimed_rows)
         orgs: _OrgMembers | None = None
+        defer_remaining = False
 
         for row in claimed_rows:
+            if defer_remaining or (max_duration_seconds is not None and (time.monotonic() - started) >= max_duration_seconds):
+                _requeue_or_supersede(row.pk, timezone.now())
+                stats["skipped"] += 1
+                continue
             job = _jobs([row.job_id]).first()
-            if job is None or job.cvat_job_id is None:
+            if job is None or job.cvat_job_id is None or job.source_missing:
                 with transaction.atomic():
                     CvatAssigneeOutbox.objects.filter(pk=row.pk).update(
                         status=CvatAssigneeOutbox.Status.DONE,
@@ -462,6 +484,8 @@ def drain_cvat_outbox(
                 else:
                     stats["failed"] += 1
                 logger.warning("Outbox #%s (job=%s) lỗi khi đẩy assignee CVAT: %s", row.pk, job.pk, exc)
+                if max_duration_seconds is not None:
+                    defer_remaining = True
                 continue
 
             updated, superseded = _persist_push_success(job.pk, target, orgs=orgs, outbox_id=row.pk)
@@ -479,14 +503,39 @@ def drain_cvat_outbox(
             _release_advisory_lock(_OUTBOX_ADVISORY_NS, _OUTBOX_ADVISORY_KEY)
 
 
+def _requeue_or_supersede(outbox_id: int, now: Any) -> None:
+    with transaction.atomic():
+        row = CvatAssigneeOutbox.objects.select_for_update().filter(pk=outbox_id).first()
+        if row is None or row.status != CvatAssigneeOutbox.Status.PROCESSING:
+            return
+        if (
+            CvatAssigneeOutbox.objects.select_for_update()
+            .filter(job_id=row.job_id, status=CvatAssigneeOutbox.Status.PENDING)
+            .exclude(pk=row.pk)
+            .exists()
+        ):
+            row.status = CvatAssigneeOutbox.Status.DONE
+            row.last_error = "Superseded inline outbox row"
+        else:
+            row.status = CvatAssigneeOutbox.Status.PENDING
+            row.next_retry_at = now
+        row.save(update_fields=["status", "next_retry_at", "last_error", "updated_at"])
+
+
 def drain_cvat_outbox_quietly(
     *,
     job_ids: Iterable[int] | None = None,
     batch_limit: int = 20,
     timeout: int | None = None,
+    max_duration_seconds: float | None = None,
 ) -> None:
     try:
-        drain_cvat_outbox(job_ids=job_ids, batch_limit=batch_limit, timeout=timeout)
+        drain_cvat_outbox(
+            job_ids=job_ids,
+            batch_limit=batch_limit,
+            timeout=timeout,
+            max_duration_seconds=max_duration_seconds,
+        )
     except Exception:
         logger.exception("Lỗi không mong muốn khi đẩy hàng đợi assignee CVAT cho job %s", list(job_ids or ()))
 
@@ -577,7 +626,12 @@ def schedule_assignee_push(job_ids: Iterable[int]) -> None:
         on_commit_ids = ids[:limit]
         timeout = int(getattr(settings, "CVAT_OUTBOX_ON_COMMIT_TIMEOUT", 5))
         transaction.on_commit(
-            lambda: drain_cvat_outbox_quietly(job_ids=on_commit_ids, batch_limit=limit, timeout=timeout)
+            lambda: drain_cvat_outbox_quietly(
+                job_ids=on_commit_ids,
+                batch_limit=limit,
+                timeout=timeout,
+                max_duration_seconds=3.0,
+            )
         )
 
 

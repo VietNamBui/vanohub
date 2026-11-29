@@ -85,8 +85,9 @@ def parse_envelope(msg: str) -> dict[str, Any]:
     code = match.group("code").upper()
     raw_sev = match.group("severity")
     ref = (match.group("ref") or "").strip()
-    sub_code = params.get("sub_code", "").strip().upper()
-    eff_code = sub_code or code
+    raw_sub_code = params.get("sub_code", "").strip().upper()
+    sub_code = raw_sub_code if 1 <= len(raw_sub_code) <= 32 else ""
+    eff_code = (sub_code or code)[:32]
     primary_category = infer_primary_category(eff_code) or infer_primary_category(code)
     floor_sev = (
         TAXONOMY_SEVERITY_FLOOR.get(eff_code)

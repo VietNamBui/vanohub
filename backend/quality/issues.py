@@ -308,10 +308,23 @@ def _evaluate_issue_authority(
     if (
         Role.QC2 in roles
         and user.pk not in (ann_ids | qc1_ids)
-        and (job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED) or Role.QC1 not in roles)
+        and (
+            Role.PROJECT_MANAGER in roles
+            or job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED)
+            or AuditSample.objects.filter(job=job, auditor=user).exists()
+        )
     ):
         return user, JobIssue.AuthorStage.QC2, JobIssue.AuthorityStatus.VALID
-    if Role.QC1 in roles and user.pk not in (ann_ids | qc2_ids) and job.qc1_reviewer_id in (None, user.pk):
+    if (
+        Role.QC1 in roles
+        and user.pk not in (ann_ids | qc2_ids)
+        and job.qc1_reviewer_id in (None, user.pk)
+        and (
+            job.qc1_reviewer_id == user.pk
+            or not job.batch.team_id
+            or TeamMember.objects.filter(user=user, team_id=job.batch.team_id).exists()
+        )
+    ):
         return user, JobIssue.AuthorStage.QC1, JobIssue.AuthorityStatus.VALID
     return user, JobIssue.AuthorStage.NONE, JobIssue.AuthorityStatus.REJECTED_AUTHOR
 
@@ -426,6 +439,7 @@ def upsert_job_issues(
 ) -> dict[str, Any]:
     """Upsert CVAT issue snapshot for one job under canonical locks (Job -> JobIssue -> children)."""
     job = locked_job if locked_job is not None else _lock_job(project, job_id)
+    _ensure_editable(job)
     existing_issues = list(
         JobIssue.objects.select_for_update(of=("self",))
         .filter(job=job)
@@ -524,43 +538,54 @@ def upsert_job_issues(
                 seen_cvat_ids.add(ci.id)
                 continue
             if existing.first_comment_id is None and first_c is not None:
-                # One-time initial envelope lock when issue was first imported before its opening comment existed.
-                existing.first_comment_id = first_c.id
-                if should_skip_preqc(env):
-                    existing.authority_status = JobIssue.AuthorityStatus.REJECTED_AUTHOR
+                expected_owner_id = ci.owner.id if ci.owner is not None else existing.author_cvat_id
+                first_owner_id = first_c.owner.id if first_c.owner is not None else None
+                if (
+                    expected_owner_id is not None
+                    and first_owner_id is not None
+                    and first_owner_id != expected_owner_id
+                ):
+                    if existing.authority_status == JobIssue.AuthorityStatus.VALID:
+                        existing.tampered = True
+                        existing.tamper_reason = "first_comment_owner_mismatch"
                 else:
-                    is_clar_new = env["eff_code"] in ("CLS-UNK", "CLS-UNCL")
-                    frames_span = env["frames_span"]
-                    existing.defect_code = env["eff_code"]
-                    existing.primary_category = env["primary_category"]
-                    existing.severity = env["severity"]
-                    existing.message = env["clean_message"]
-                    existing.frame_start = frames_span[0] if frames_span else None
-                    existing.frame_end = frames_span[1] if frames_span else None
-                    if is_clar_new and not existing.is_clarification:
-                        owner_cvat_id = ci.owner.id if ci.owner else existing.author_cvat_id
-                        author_user, author_stage, auth_status = _evaluate_issue_authority(
-                            job,
-                            project,
-                            owner_cvat_id,
-                            is_clarification=True,
-                            cvat_user_map=cvat_user_map,
-                            stage_history=stage_history,
-                        )
-                        existing.is_clarification = True
-                        existing.source = JobIssue.Source.CLARIFICATION
-                        existing.author = author_user
-                        existing.author_stage = author_stage
-                        existing.authority_status = auth_status
-                        if auth_status == JobIssue.AuthorityStatus.VALID and existing.status == JobIssue.Status.OPEN:
-                            existing.status = JobIssue.Status.UNCLEAR
-                            _pin_pm_issue_notification(
-                                project,
+                    # One-time initial envelope lock when issue was first imported before its opening comment existed.
+                    existing.first_comment_id = first_c.id
+                    if should_skip_preqc(env):
+                        existing.authority_status = JobIssue.AuthorityStatus.REJECTED_AUTHOR
+                    else:
+                        is_clar_new = env["eff_code"] in ("CLS-UNK", "CLS-UNCL")
+                        frames_span = env["frames_span"]
+                        existing.defect_code = env["eff_code"]
+                        existing.primary_category = env["primary_category"]
+                        existing.severity = env["severity"]
+                        existing.message = env["clean_message"]
+                        existing.frame_start = frames_span[0] if frames_span else None
+                        existing.frame_end = frames_span[1] if frames_span else None
+                        if is_clar_new and not existing.is_clarification:
+                            owner_cvat_id = ci.owner.id if ci.owner else existing.author_cvat_id
+                            author_user, author_stage, auth_status = _evaluate_issue_authority(
                                 job,
-                                existing,
-                                title=f"Yêu cầu làm rõ nhãn ({env['eff_code']}) · {job.name}",
-                                body=env["clean_message"] or f"Issue #{ci.id} tại frame {ci.frame} cần PM phán quyết.",
+                                project,
+                                owner_cvat_id,
+                                is_clarification=True,
+                                cvat_user_map=cvat_user_map,
+                                stage_history=stage_history,
                             )
+                            existing.is_clarification = True
+                            existing.source = JobIssue.Source.CLARIFICATION
+                            existing.author = author_user
+                            existing.author_stage = author_stage
+                            existing.authority_status = auth_status
+                            if auth_status == JobIssue.AuthorityStatus.VALID and existing.status == JobIssue.Status.OPEN:
+                                existing.status = JobIssue.Status.UNCLEAR
+                                _pin_pm_issue_notification(
+                                    project,
+                                    job,
+                                    existing,
+                                    title=f"Yêu cầu làm rõ nhãn ({env['eff_code']}) · {job.name}",
+                                    body=env["clean_message"] or f"Issue #{ci.id} tại frame {ci.frame} cần PM phán quyết.",
+                                )
             elif existing.authority_status == JobIssue.AuthorityStatus.VALID:
                 if existing.first_comment_id is not None and (first_c is None or first_c.id != existing.first_comment_id):
                     existing.tampered = True
@@ -612,7 +637,9 @@ def upsert_job_issues(
                     msg.startswith("[ADDRESSED]")
                     and c_user is not None
                     and c_uid is not None
-                    and (c_uid == job.annotator_id or c_uid in ann_ids)
+                    and c_uid == job.annotator_id
+                    and Role.ANNOTATOR in _user_roles(project, c_user)
+                    and job.status in (*ACTIVE_ANNOTATOR_STATUSES, JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING)
                     and not (existing.is_clarification and existing.ruled_at is None)
                 ):
                     rest = msg[len("[ADDRESSED]") :].strip()
@@ -768,6 +795,7 @@ def import_job_issues(
     timeout: float | None = None,
     max_duration_seconds: float | None = None,
     fail_on_lock_busy: bool = True,
+    use_advisory_lock: bool = True,
 ) -> dict[str, Any]:
     """Fetch CVAT issues outside DB transaction under per-job advisory lock, then upsert atomically."""
     if prefetched is not None:
@@ -785,10 +813,13 @@ def import_job_issues(
     if cvat_job_id is None:
         raise ValidationError("Job này chưa liên kết với CVAT.")
 
-    if not _try_advisory_lock(_ISSUE_IMPORT_LOCK_NS, job_id):
-        if fail_on_lock_busy:
-            raise ValidationError({"detail": "Đang đồng bộ issue từ CVAT cho job này, vui lòng thử lại."})
-        raise CvatError("Issue import advisory lock busy.")
+    lock_acquired = False
+    if use_advisory_lock:
+        if not _try_advisory_lock(_ISSUE_IMPORT_LOCK_NS, job_id):
+            if fail_on_lock_busy:
+                raise ValidationError({"detail": "Đang đồng bộ issue từ CVAT cho job này, vui lòng thử lại."})
+            raise CvatError("Issue import advisory lock busy.")
+        lock_acquired = True
 
     owned_client: Any = None
     try:
@@ -808,7 +839,8 @@ def import_job_issues(
     finally:
         if owned_client is not None:
             _close_quietly(owned_client)
-        _release_advisory_lock(_ISSUE_IMPORT_LOCK_NS, job_id)
+        if lock_acquired:
+            _release_advisory_lock(_ISSUE_IMPORT_LOCK_NS, job_id)
 
 
 def submit_blocking_issues(job: Job) -> list[JobIssue]:
@@ -909,11 +941,13 @@ def _check_qc_issue_action_access(
     ann_ids, qc1_ids, qc2_ids = history
     if not is_authorized_qc_actor(job, project, actor, history):
         raise PermissionDenied("Luật bốn mắt / phân quyền: bạn không được xử lý issue trên job này.")
-    if can_manage_jobs:
-        return
-
     roles = _user_roles(project, actor)
     can_act_qc2 = can_audit and actor.pk not in (ann_ids | qc1_ids)
+    # Dual PM+QC1 who is conflicted on QC2 must still obey the PENDING_QC2 / APPROVED stage boundary.
+    if not can_act_qc2 and job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED):
+        raise PermissionDenied("Job đang ở giai đoạn QC2/Đã duyệt — QC1 không thể thay đổi issue.")
+    if can_manage_jobs:
+        return
     if can_act_qc2:
         has_assigned_qc2 = AuditSample.objects.filter(
             job=job,
@@ -1064,12 +1098,15 @@ def resolve_job_issue(
             raise ValidationError("Issue này không hợp lệ.")
         if issue.status == JobIssue.Status.NOT_AN_ISSUE:
             raise ValidationError("Issue đã được PM chốt không phải lỗi (not_an_issue).")
-        if issue.is_clarification and issue.ruled_at is None and not can_manage_jobs:
-            raise ValidationError("Issue làm rõ (CLS-UNK/CLS-UNCL) cần PM phán quyết trước khi đóng.")
+        if issue.is_disputed or issue.status == JobIssue.Status.UNCLEAR:
+            raise ValidationError("Issue đang tranh chấp hoặc chờ PM phán quyết (UNCLEAR) — cần PM xử lý qua màn hình phán quyết.")
 
         prev_status = issue.status
         issue.status = JobIssue.Status.RESOLVED
-        issue.save(update_fields=["status", "updated_at"])
+        issue.last_applied_lifecycle_comment_id = max(
+            issue.last_applied_lifecycle_comment_id, issue.cvat_last_comment_id
+        )
+        issue.save(update_fields=["status", "last_applied_lifecycle_comment_id", "updated_at"])
         _unpin_issue_notifications(project, job, issue)
         ActivityLog.record(
             project=project,
@@ -1114,13 +1151,23 @@ def reopen_job_issue(
             raise ValidationError("Issue này không hợp lệ.")
         if issue.status == JobIssue.Status.NOT_AN_ISSUE:
             raise ValidationError("Issue đã được PM chốt không phải lỗi (not_an_issue).")
-        if issue.is_clarification and issue.ruled_at is None:
-            raise ValidationError("Issue làm rõ (CLS-UNK/CLS-UNCL) đang chờ PM phán quyết, không thể mở lại.")
+        if issue.is_disputed or issue.status == JobIssue.Status.UNCLEAR:
+            raise ValidationError("Issue đang tranh chấp hoặc chờ PM phán quyết (UNCLEAR), không thể mở lại.")
 
         prev_status = issue.status
         issue.status = JobIssue.Status.REOPENED
         issue.reopened_after_comment_id = max(issue.reopened_after_comment_id, issue.cvat_last_comment_id)
-        issue.save(update_fields=["status", "reopened_after_comment_id", "updated_at"])
+        issue.last_applied_lifecycle_comment_id = max(
+            issue.last_applied_lifecycle_comment_id, issue.cvat_last_comment_id
+        )
+        issue.save(
+            update_fields=[
+                "status",
+                "reopened_after_comment_id",
+                "last_applied_lifecycle_comment_id",
+                "updated_at",
+            ]
+        )
         ActivityLog.record(
             project=project,
             actor=actor,
@@ -1227,10 +1274,13 @@ def _apply_pm_issue_ruling_locked(
         raise ValidationError(f"Không thể đặt phán quyết nhãn cho issue ở trạng thái {issue.get_status_display()}.")
     if decision == "resolved" and issue.status == JobIssue.Status.NOT_AN_ISSUE:
         raise ValidationError("Issue đã được phán quyết không phải lỗi (not_an_issue).")
-    if decision == "not_an_issue":
-        ann_ids, _, _ = get_stage_history(job)
-        if actor.pk in ann_ids:
-            raise PermissionDenied("Luật bốn mắt: không thể tự hủy (not_an_issue) lỗi trên job do chính mình annotate.")
+    ann_ids, qc1_ids, qc2_ids = get_stage_history(job)
+    if actor.pk in ann_ids and (
+        decision in ("not_an_issue", "resolved") or issue.is_disputed or bool(pending_reqs) or issue.is_clarification
+    ):
+        raise PermissionDenied("Luật bốn mắt: không thể tự phán quyết / xóa lỗi trên job do chính mình annotate.")
+    if issue.is_disputed and decision == "resolved" and actor.pk in (qc1_ids | qc2_ids):
+        raise PermissionDenied("Luật bốn mắt: không thể tự bác bỏ phản hồi lỗi trên job mình đã kiểm tra.")
 
     now = timezone.now()
     prev_status = issue.status
@@ -1260,6 +1310,9 @@ def _apply_pm_issue_ruling_locked(
     elif decision == "not_an_issue":
         issue.status = JobIssue.Status.NOT_AN_ISSUE
         issue.is_disputed = False
+        issue.last_applied_lifecycle_comment_id = max(
+            issue.last_applied_lifecycle_comment_id, issue.cvat_last_comment_id
+        )
         for err in errors:
             if not err.is_voided:
                 err.is_voided = True
@@ -1279,6 +1332,9 @@ def _apply_pm_issue_ruling_locked(
     else:  # decision == "resolved"
         issue.status = JobIssue.Status.RESOLVED
         issue.is_disputed = False
+        issue.last_applied_lifecycle_comment_id = max(
+            issue.last_applied_lifecycle_comment_id, issue.cvat_last_comment_id
+        )
         if pending_reqs:
             _finalize_linked_requests(
                 project=project,
@@ -1600,6 +1656,10 @@ def materialize_reject_errors(
             raise ValidationError(
                 {"errors": f"Issue làm rõ #{ji.cvat_issue_id} đang chờ PM phán quyết, không thể gắn vào lượt Reject."}
             )
+        if ji.is_disputed or ji.status == JobIssue.Status.UNCLEAR:
+            raise ValidationError(
+                {"errors": f"Issue #{ji.cvat_issue_id} đang tranh chấp / chờ PM phán quyết, không thể gắn vào lượt Reject."}
+            )
         if stage == ReviewStage.QC2 and ji.author_stage == JobIssue.AuthorStage.QC1:
             raise ValidationError({"errors": f"Không thể dùng issue QC1 (#{ji.cvat_issue_id}) cho lượt reject QC2."})
         if stage == ReviewStage.QC1 and ji.author_stage == JobIssue.AuthorStage.QC2:
@@ -1612,7 +1672,17 @@ def materialize_reject_errors(
 
         ji.status = JobIssue.Status.REOPENED
         ji.reopened_after_comment_id = max(ji.reopened_after_comment_id, ji.cvat_last_comment_id)
-        ji.save(update_fields=["status", "reopened_after_comment_id", "updated_at"])
+        ji.last_applied_lifecycle_comment_id = max(
+            ji.last_applied_lifecycle_comment_id, ji.cvat_last_comment_id
+        )
+        ji.save(
+            update_fields=[
+                "status",
+                "reopened_after_comment_id",
+                "last_applied_lifecycle_comment_id",
+                "updated_at",
+            ]
+        )
 
         if ji.cvat_issue_id in existing_cvat_ids:
             matched_existing += 1

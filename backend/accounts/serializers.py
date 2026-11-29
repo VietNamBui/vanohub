@@ -144,7 +144,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
 class ProfileUpdateSerializer(serializers.ModelSerializer):
     """Cập nhật hồ sơ & tuỳ chọn thông báo cá nhân (vai trò, múi giờ Việt Nam và liên kết CVAT là chỉ đọc)."""
 
-    full_name = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    full_name = serializers.CharField(required=False, allow_blank=True, max_length=150, write_only=True)
 
     class Meta(_ModelMetaBase):
         model = User
@@ -180,12 +180,19 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
         )
 
     def update(self, instance: User, validated_data: dict[str, Any]) -> User:
-        full_name = validated_data.pop("full_name", None)
-        if full_name is not None and "first_name" not in validated_data and "last_name" not in validated_data:
+        data = dict(validated_data)
+        full_name = data.pop("full_name", None)
+        update_fields = list(data.keys())
+        for attr, value in data.items():
+            setattr(instance, attr, value)
+        if full_name is not None and "first_name" not in data and "last_name" not in data:
             parts = full_name.strip().split(" ", 1)
             instance.first_name = parts[0] if parts and parts[0] else ""
             instance.last_name = parts[1] if len(parts) > 1 else ""
-        return super().update(instance, validated_data)
+            update_fields.extend(["first_name", "last_name"])
+        if update_fields:
+            instance.save(update_fields=list(dict.fromkeys(update_fields)))
+        return instance
 
 
 class ChangePasswordSerializer(serializers.Serializer):

@@ -123,7 +123,7 @@ def pick_auditor(job: Job) -> User | None:
     Không có ai phù hợp → để trống cho PM phân.
     """
     blocked = four_eyes_conflicts(job)
-    candidate_ids = list(
+    ordered_candidate_ids = list(
         User.objects.filter(
             is_active=True,
             role_assignments__project=job.project,
@@ -142,15 +142,25 @@ def pick_auditor(job: Job) -> User | None:
         .order_by("load", "id")
         .values_list("id", flat=True)
     )
-    if not candidate_ids:
+    if not ordered_candidate_ids:
         return None
     with transaction.atomic():
-        for candidate_id in candidate_ids:
-            user = User.objects.select_for_update(of=("self",)).filter(pk=candidate_id, is_active=True).first()
-            if user is None:
-                continue
-            if RoleAssignment.objects.filter(project=job.project, user=user, role=Role.QC2).exists():
-                return user
+        locked_users = {
+            u.pk: u
+            for u in User.objects.select_for_update(of=("self",))
+            .filter(pk__in=sorted(ordered_candidate_ids), is_active=True)
+            .order_by("id")
+        }
+        valid_qc2_ids = set(
+            RoleAssignment.objects.filter(
+                project=job.project,
+                role=Role.QC2,
+                user_id__in=locked_users,
+            ).values_list("user_id", flat=True)
+        )
+        for candidate_id in ordered_candidate_ids:
+            if candidate_id in valid_qc2_ids and candidate_id in locked_users:
+                return locked_users[candidate_id]
     return None
 
 
@@ -199,7 +209,9 @@ def pick_frames(
         return sorted(rng.sample(candidates, count))
 
     if step == 1 and not deleted_set and resolved_stop is None:
-        total = max(job.frame_count, 1)
+        if job.frame_count <= 0:
+            return []
+        total = job.frame_count
         count = min(total, max(1, math.ceil(total * rate / 100)))
         return [start + offset for offset in sorted(rng.sample(range(total), count))]
 
@@ -208,8 +220,9 @@ def pick_frames(
             return []
         raw_frames = range(start, resolved_stop + 1, step)
     else:
-        total = max(job.frame_count, 1)
-        raw_frames = range(start, start + total * step, step)
+        if job.frame_count <= 0:
+            return []
+        raw_frames = range(start, start + job.frame_count * step, step)
     candidates = [f for f in raw_frames if f not in deleted_set]
     if not candidates:
         return []

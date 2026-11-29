@@ -80,7 +80,7 @@ export const router = createBrowserRouter([
               guarded('audits', 'manage_audits', <AuditsPage />),
               guarded('qc2/strategy', 'manage_audits', <AuditStrategyPage />),
               guarded('qc2/work', 'perform_audit', <AuditWorkPage />),
-              guarded('qc2/dashboard', 'perform_audit', <Qc2DashboardPage />),
+              guarded('qc2/dashboard', ['perform_audit', 'view_dashboard'], <Qc2DashboardPage />),
               guarded('qc1/dashboard', ['perform_qc1', 'view_dashboard'], <Qc1DashboardPage />),
               guarded('qc1/work', 'perform_qc1', <Qc1WorkPage />),
               guarded('annotator/dashboard', 'annotate_jobs', <AnnotatorDashboardPage />),

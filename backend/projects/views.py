@@ -1,4 +1,5 @@
 from collections import defaultdict
+from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any, cast
 
@@ -144,15 +145,40 @@ class ProjectViewSet(
         target_ids = sorted(set(pm_ids))
         if not target_ids:
             raise ValidationError({"pm_ids": "Mỗi organization phải có ít nhất một Project Manager."})
-        active_ids = set(
-            User.objects.filter(pk__in=target_ids, is_active=True).values_list("id", flat=True)
+
+        pre_existing_ids = set(
+            RoleAssignment.objects.filter(project=project, role=Role.PROJECT_MANAGER).values_list("user_id", flat=True)
         )
-        missing = [uid for uid in target_ids if uid not in active_ids]
-        if missing:
-            raise ValidationError({"pm_ids": f"Không tìm thấy tài khoản hoạt động với ID: {missing}."})
+        lock_user_ids = sorted(set(target_ids) | pre_existing_ids)
+        locked_users = {
+            u.pk: u
+            for u in User.objects.select_for_update(of=("self",)).filter(pk__in=lock_user_ids).order_by("id")
+        }
+
+        if getattr(actor, "is_superuser", False):
+            allowed_targets = {uid for uid in target_ids if (u := locked_users.get(uid)) and u.is_active}
+        else:
+            member_ids = set(
+                RoleAssignment.objects.filter(project=project, user_id__in=target_ids).values_list("user_id", flat=True)
+            )
+            allowed_targets = {
+                uid
+                for uid in target_ids
+                if (u := locked_users.get(uid))
+                and u.is_active
+                and not u.is_staff
+                and not u.is_superuser
+                and (uid in member_ids or (not pre_existing_ids and uid == actor.pk))
+            }
+        if len(allowed_targets) != len(target_ids):
+            raise ValidationError(
+                {"pm_ids": "Danh sách PM chứa tài khoản không hợp lệ hoặc chưa thuộc organization này."}
+            )
+
         current_ids = set(
-            RoleAssignment.objects.select_for_update()
+            RoleAssignment.objects.select_for_update(of=("self",))
             .filter(project=project, role=Role.PROJECT_MANAGER)
+            .order_by("id")
             .values_list("user_id", flat=True)
         )
         to_remove = sorted(current_ids - set(target_ids))
@@ -172,7 +198,7 @@ class ProjectViewSet(
 
     def create(self, request, *args, **kwargs):
         self._require_any_pm()
-        serializer = ProjectWriteSerializer(data=request.data)
+        serializer = ProjectWriteSerializer(data=request.data, context={"request": request})
         validated = validated_dict(serializer)
         pm_ids = validated.pop("pm_ids", None)
         if pm_ids is None:
@@ -200,7 +226,7 @@ class ProjectViewSet(
         partial = kwargs.pop("partial", False)
         target = self.get_object()
         self._require_project_pm(target)
-        serializer = ProjectWriteSerializer(target, data=request.data, partial=partial)
+        serializer = ProjectWriteSerializer(target, data=request.data, partial=partial, context={"request": request})
         pm_ids = validated_dict(serializer).pop("pm_ids", None)
         try:
             with transaction.atomic():
@@ -817,7 +843,7 @@ class BatchViewSet(
                     # Deadline đặt theo task → khoá Batch → Job theo thứ tự id trước khi cập nhật.
                     target_jobs = list(
                         Job.objects.select_for_update(of=("self",))
-                        .filter(batch=batch)
+                        .filter(batch=batch, is_locked=False)
                         .exclude(status__in=[JobStatus.APPROVED, JobStatus.DELIVERED])
                         .order_by("id")
                     )
@@ -998,6 +1024,14 @@ class DeliveryViewSet(
     def get_queryset(self) -> Any:
         return Delivery.objects.filter(project=self.project).select_related("batch__dataset", "delivered_by")
 
+    def get_object(self) -> Any:
+        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
+        try:
+            parse_int_param(self.kwargs.get(lookup_url_kwarg), "pk")
+        except ValidationError as exc:
+            raise NotFound("Không tìm thấy bản ghi bàn giao.") from exc
+        return super().get_object()
+
     @action(detail=False)
     def candidates(self, request, project_id):
         """Các task chưa bàn giao + mức độ sẵn sàng + trạng thái hạn bàn giao (DH07)."""
@@ -1119,7 +1153,10 @@ class DeliveryViewSet(
                     Delivery,
                     serializer.save(project=self.project, batch=batch, delivered_by=self.request.user),
                 )
-                Job.objects.filter(pk__in=[j.pk for j in jobs]).update(status=JobStatus.DELIVERED)
+                Job.objects.filter(pk__in=[j.pk for j in jobs]).update(
+                    status=JobStatus.DELIVERED,
+                    updated_at=timezone.now(),
+                )
                 batch.status = DataStatus.DELIVERED
                 batch.save(update_fields=["status"])
                 # Bàn giao xong → chốt các đợt QC2 đang mở của task và gỡ ghim thông báo chờ duyệt của task.
@@ -1195,6 +1232,14 @@ class ActivityLogViewSet(ProjectScopedViewMixin, viewsets.ReadOnlyModelViewSet):
     pagination_class = StandardPagination
     required_capabilities = {"*": Cap.VIEW_ACTIVITY}
 
+    def get_object(self) -> Any:
+        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
+        try:
+            parse_int_param(self.kwargs.get(lookup_url_kwarg), "pk")
+        except ValidationError as exc:
+            raise NotFound("Không tìm thấy nhật ký hoạt động.") from exc
+        return super().get_object()
+
     def get_queryset(self) -> Any:
         queryset = ActivityLog.objects.filter(project=self.project).select_related("actor")
         params = self.request.query_params
@@ -1254,14 +1299,24 @@ class AnnouncementViewSet(
         )
 
     def perform_create(self, serializer):
-        announcement = serializer.save(project=self.project, sender=self.request.user)
-        ActivityLog.record(
-            project=self.project,
-            actor=self.request.user,
-            action="announcement.send",
-            target=announcement,
-            after={"roles": announcement.target_roles},
-        )
+        with transaction.atomic():
+            target_team = serializer.validated_data.get("target_team")
+            if target_team is not None:
+                locked_team = (
+                    Team.objects.select_for_update(of=("self",))
+                    .filter(pk=target_team.pk, project=self.project)
+                    .first()
+                )
+                if locked_team is None:
+                    raise ValidationError({"target_team": "Team không tồn tại trong organization."})
+            announcement = serializer.save(project=self.project, sender=self.request.user)
+            ActivityLog.record(
+                project=self.project,
+                actor=self.request.user,
+                action="announcement.send",
+                target=announcement,
+                after={"roles": announcement.target_roles},
+            )
 
 
 class GuidelineViewSet(
@@ -1304,10 +1359,11 @@ class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
         items: list[dict[str, Any]] = []
         can_annotate = self.has_cap(Cap.ANNOTATE_JOBS)
 
-        # 1. Thông báo cá nhân đã lưu trong DB
-        persisted = list(
-            UserNotification.objects.filter(recipient=user, project=self.project).select_related("job")[:40]
-        )
+        # 1. Thông báo cá nhân đã lưu trong DB (luôn lấy hết mục ghim chờ xử lý trước khi cắt 40 mục thường)
+        base_persisted_qs = UserNotification.objects.filter(recipient=user, project=self.project).select_related("job")
+        pinned_persisted = list(base_persisted_qs.filter(is_pinned_pending=True))
+        other_persisted = list(base_persisted_qs.filter(is_pinned_pending=False)[:40])
+        persisted = [*pinned_persisted, *other_persisted]
         notified_deadline_job_ids = {
             n.job_id for n in persisted if n.category == UserNotification.Category.DEADLINE and n.job_id
         }
@@ -1454,13 +1510,20 @@ class MarkNotificationsReadView(ProjectScopedViewMixin, APIView):
     required_capabilities = {"*": Cap.VIEW_PROJECT}
 
     def post(self, request, project_id):
+        if not isinstance(request.data, Mapping):
+            raise ValidationError("Dữ liệu yêu cầu không hợp lệ.")
         notif_id = request.data.get("notification_id")
         if notif_id is not None:
             if isinstance(notif_id, str):
                 raw = notif_id.strip()
                 if raw.startswith("ann-"):
                     ann_pk = parse_int_param(raw[4:], "notification_id")
-                    if not Announcement.objects.filter(pk=ann_pk, project=self.project).exists():
+                    visible = _visible_announcements(
+                        self.project,
+                        request.user,
+                        can_see_all=self.has_cap(Cap.SEND_ANNOUNCEMENT),
+                    )
+                    if not any(a.pk == ann_pk for a in visible):
                         return Response({"updated": 0})
                     _, created = AnnouncementRead.objects.get_or_create(
                         announcement_id=ann_pk, user=request.user

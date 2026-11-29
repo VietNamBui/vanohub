@@ -1033,6 +1033,7 @@ class Phase1HardeningAndP2Tests(TestCase):
         # _sync_pms IntegrityError trả 400 thay vì 500
         with patch.object(RoleAssignment.objects, "get_or_create", side_effect=IntegrityError("fk")):
             other_pm = make_user("other_pm_err")
+            RoleAssignment.objects.create(project=self.f.project, user=other_pm, role=Role.ANNOTATOR)
             err = self.pm.patch(
                 reverse("project-detail", args=[self.f.project.id]),
                 {"pm_ids": [self.f.pm.id, other_pm.id]},

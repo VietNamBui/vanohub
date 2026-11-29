@@ -310,7 +310,7 @@ export default function OverviewPage() {
                   Nghiêm trọng: {data.errors_by_severity.critical}
                 </Badge>
                 <Badge type="pill-color" size="sm" color="warning">
-                  Trung bình: {data.errors_by_severity.major}
+                  Nặng: {data.errors_by_severity.major}
                 </Badge>
                 <Badge type="pill-color" size="sm" color="gray">
                   Nhẹ: {data.errors_by_severity.minor}

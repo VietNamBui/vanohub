@@ -5,7 +5,7 @@ from typing import Any, cast
 from rest_framework import serializers
 
 from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
-from accounts.models import Role, User, expand_roles
+from accounts.models import Role, RoleAssignment, User, expand_roles
 from accounts.permissions import get_project_capabilities
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
 from teams.models import Team
@@ -134,7 +134,7 @@ class ProjectDetailSerializer(ProjectListSerializer):
 class ProjectWriteSerializer(serializers.ModelSerializer):
     """Project Manager tạo / sửa organization và gán danh sách PM phụ trách."""
 
-    max_rework_rounds = serializers.IntegerField(min_value=1, required=False)
+    max_rework_rounds = serializers.IntegerField(min_value=1, max_value=32767, required=False)
     annotator_wip_limit = serializers.IntegerField(min_value=1, max_value=50, required=False)
     pm_ids = serializers.ListField(
         child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
@@ -165,16 +165,34 @@ class ProjectWriteSerializer(serializers.ModelSerializer):
         unique_ids = list(dict.fromkeys(ids))
         if not unique_ids:
             raise serializers.ValidationError("Mỗi organization phải có ít nhất một Project Manager.")
-        found = set(User.objects.filter(pk__in=unique_ids, is_active=True).values_list("id", flat=True))
-        missing = [uid for uid in unique_ids if uid not in found]
-        if missing:
-            raise serializers.ValidationError(f"Không tìm thấy tài khoản hoạt động với ID: {missing}.")
+        request = self.context.get("request")
+        actor = getattr(request, "user", None)
+        is_su = bool(actor and getattr(actor, "is_superuser", False))
+        if is_su:
+            allowed = set(
+                User.objects.filter(pk__in=unique_ids, is_active=True).values_list("id", flat=True)
+            )
+        elif self.instance is not None:
+            allowed = set(
+                RoleAssignment.objects.filter(
+                    project=self.instance,
+                    user_id__in=unique_ids,
+                    user__is_active=True,
+                    user__is_staff=False,
+                    user__is_superuser=False,
+                ).values_list("user_id", flat=True)
+            )
+        else:
+            actor_pk = getattr(actor, "pk", None)
+            allowed = {actor_pk} if (actor_pk and getattr(actor, "is_active", False)) else set()
+        if any(uid not in allowed for uid in unique_ids):
+            raise serializers.ValidationError("Danh sách PM chứa tài khoản không hợp lệ hoặc chưa thuộc organization này.")
         return unique_ids
 
 
 class ProjectSettingsSerializer(serializers.ModelSerializer):
     cvat_synced_at = RFC3339DateTimeField(read_only=True)
-    max_rework_rounds = serializers.IntegerField(min_value=1, required=False)
+    max_rework_rounds = serializers.IntegerField(min_value=1, max_value=32767, required=False)
     annotator_wip_limit = serializers.IntegerField(min_value=1, max_value=50, required=False)
     sampling_rate = serializers.IntegerField(min_value=1, max_value=100, required=False)
     quality_cl_threshold = serializers.DecimalField(
@@ -193,6 +211,9 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
         allow_null=True,
         required=False,
     )
+    kpi_annotation_target = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX, allow_null=True, required=False)
+    kpi_qc1_target = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX, allow_null=True, required=False)
+    kpi_qc2_target = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX, allow_null=True, required=False)
 
     class Meta(ModelMetaBase):
         model = Project
@@ -252,7 +273,7 @@ class CreateMemberSerializer(serializers.Serializer):
         allow_blank=True,
         error_messages={"invalid": "Chỉ gồm chữ không dấu, số và . _ - (ít nhất 3 ký tự)."},
     )
-    email = serializers.EmailField(required=False, allow_blank=True)
+    email = serializers.EmailField(max_length=254, required=False, allow_blank=True)
     roles = serializers.ListField(
         child=serializers.ChoiceField(choices=GRANTABLE_ROLE_CHOICES),
         allow_empty=False,
@@ -536,8 +557,10 @@ class AnnouncementSerializer(ProjectScopedSerializer):
         fields = ["id", "sender", "target_roles", "target_team", "target_team_name", "content", "created_at"]
 
     def validate_target_roles(self, roles):
+        if not isinstance(roles, list):
+            raise serializers.ValidationError("target_roles phải là danh sách chuỗi.")
         valid = set(Role.values)
-        invalid = [r for r in roles if r not in valid]
+        invalid = [str(r) for r in roles if not isinstance(r, str) or r not in valid]
         if invalid:
             raise serializers.ValidationError(f"Vai trò không hợp lệ: {', '.join(invalid)}")
         return roles
