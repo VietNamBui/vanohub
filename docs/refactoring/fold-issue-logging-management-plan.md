@@ -2,7 +2,7 @@
 
 Prepared: 2026-11-28, Asia/Ho_Chi_Minh.  
 Target branch: `feature/annotator-qclv1` (HEAD `3fb6b6f`).  
-Reference snapshot: [`issue-logging-management/`](../../issue-logging-management/README.md) (`cvat-dashboard` @ `6091115`; any external CVAT extension stays strictly outside and decoupled from VanoHub).
+Reference source: `../cvat-dashboard` (`feature/issue-logging-management` @ `6091115`; local `issue-logging-management/` snapshot removed from `vanohub`, and any external CVAT extension stays strictly outside and decoupled from VanoHub).
 
 ---
 
@@ -12,12 +12,12 @@ Reference snapshot: [`issue-logging-management/`](../../issue-logging-management
 
 | Pattern in `issue-logging-management` | Source Reference | Why Rejected in `vanohub` |
 | --- | --- | --- |
-| **`qc1_pass` skips `qc1_passed` straight to `qc2_pending`** | [`cvat-dashboard/backend/dashboard/workflow_service.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/workflow_service.py#L817-L827), [`qc_events.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/qc_events.py#L430-L444) | Breaks Hybrid A2 Task readiness (`confirm-qc2`); `vanohub` holds jobs at `qc1_passed` until 100% of Task jobs pass QC1 (unless `batch.qc2_confirmed_at` is already set). |
-| **`recall_from_annotator` & `state=="completed"` skip `L1_QC`** | [`sync_cvat.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/management/commands/sync_cvat.py#L109-L111) | Allows raw CVAT `completed` state or bypass paths to skip QC1 completely. `vanohub` enforces [`SYNCABLE_STATUSES`](../../backend/cvat_integration/sync.py#L72-L78). |
-| **Job-level QC2 skipping (`50%` or `100/30/10%` staircase)** | [`workflow_service.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/workflow_service.py#L37) | Contradicts `D02` frame-level QC2 on 100% of jobs ([`backend/quality/qc2.py`](../../backend/quality/qc2.py)). |
-| **Redundant `DEPT_HEAD` & `verify_gate` PM layers** | [`cvat-dashboard/backend/dashboard/models.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/models.py#L45-L51), [`views.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/views.py#L568-L610) | Adds extra post-QC2 approval layers (`L2_QC -> DEPT_HEAD -> verify_gate -> DELIVERED`). `vanohub` keeps flat 4-role flow (`QC2 Pass -> APPROVED -> Delivery`). |
-| **`Admin` / `Team Lead` tiers, `X-Workflow-User`, `release_batch`** | [`workflow_service.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/workflow_service.py#L62-L113), [`workflow_views.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/workflow_views.py#L123-L140), [`release_batch`](../../issue-logging-management/cvat-dashboard/backend/dashboard/workflow_service.py#L1111-L1132) | Violates flat 4-role RBAC (`PM -> QC2`, `QC1`, `Annotator`), `404` project isolation, four-eyes history, and non-destructive job auditability. |
-| **Direct ClickHouse reads from VanoHub & `antd` / `mock/store`** | [`clickhouse_client.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/clickhouse_client.py), [`frontend/CONTRACTS.md`](../../issue-logging-management/cvat-dashboard/frontend/CONTRACTS.md) | Violates `D04` API-only boundary and `T05` Untitled UI / React Aria stack (`antd` is removed in `vanohub`). |
+| **`qc1_pass` skips `qc1_passed` straight to `qc2_pending`** | `cvat-dashboard/backend/dashboard/workflow_service.py#L817-L827`, `qc_events.py#L430-L444` | Breaks Hybrid A2 Task readiness (`confirm-qc2`); `vanohub` holds jobs at `qc1_passed` until 100% of Task jobs pass QC1 (unless `batch.qc2_confirmed_at` is already set). |
+| **`recall_from_annotator` & `state=="completed"` skip `L1_QC`** | `cvat-dashboard/backend/dashboard/management/commands/sync_cvat.py#L109-L111` | Allows raw CVAT `completed` state or bypass paths to skip QC1 completely. `vanohub` enforces [`SYNCABLE_STATUSES`](../../backend/cvat_integration/sync.py#L72-L78). |
+| **Job-level QC2 skipping (`50%` or `100/30/10%` staircase)** | `cvat-dashboard/backend/dashboard/workflow_service.py#L37` | Contradicts `D02` frame-level QC2 on 100% of jobs ([`backend/quality/qc2.py`](../../backend/quality/qc2.py)). |
+| **Redundant `DEPT_HEAD` & `verify_gate` PM layers** | `cvat-dashboard/backend/dashboard/models.py#L45-L51`, `views.py#L568-L610` | Adds extra post-QC2 approval layers (`L2_QC -> DEPT_HEAD -> verify_gate -> DELIVERED`). `vanohub` keeps flat 4-role flow (`QC2 Pass -> APPROVED -> Delivery`). |
+| **`Admin` / `Team Lead` tiers, `X-Workflow-User`, `release_batch`** | `cvat-dashboard/backend/dashboard/workflow_service.py#L62-L113`, `workflow_views.py#L123-L140`, `release_batch` (`#L1111-L1132`) | Violates flat 4-role RBAC (`PM -> QC2`, `QC1`, `Annotator`), `404` project isolation, four-eyes history, and non-destructive job auditability. |
+| **Direct ClickHouse reads from VanoHub & `antd` / `mock/store`** | `cvat-dashboard/backend/dashboard/clickhouse_client.py`, `cvat-dashboard/frontend/CONTRACTS.md` | Violates `D04` API-only boundary and `T05` Untitled UI / React Aria stack (`antd` is removed in `vanohub`). |
 
 ---
 
@@ -25,10 +25,10 @@ Reference snapshot: [`issue-logging-management/`](../../issue-logging-management
 
 | Capability to Fold | Reference Source | Target in `vanohub` |
 | --- | --- | --- |
-| **3D/2D Modality Profiles & `E1`–`E6` Taxonomy** | [`modalities.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/modalities.py), [`metrics.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/metrics.py), [`DefectParetoView`](../../issue-logging-management/cvat-dashboard/backend/dashboard/views.py#L458-L534) | `backend/projects/models.py` (`Dataset` modality), `backend/quality/` (`ErrorCategory`, `ReviewError`), `backend/analytics/views.py` |
-| **Pure 3D Geometry, `S0` Baseline & Anti-Gaming Red Flags** | `cvat-dashboard` [`JobQualitySnapshot`](../../issue-logging-management/cvat-dashboard/backend/dashboard/models.py#L194-L259) + [`QualityScorecardView`](../../issue-logging-management/cvat-dashboard/backend/dashboard/views.py#L350-L455) | `backend/cvat_integration/` (`S0` capture + VanoHub-native 3D geometry diff over stock CVAT annotation payloads), `backend/quality/` (`JobQualitySnapshot`, frame `checked_object_count`), `backend/analytics/views.py` (`QualityScorecardView`) |
-| **Transactional Event Ledger (`D04` Stock Export Ingestion)** | [`qc_events.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/qc_events.py), [`WebhookCvatStageView`](../../issue-logging-management/cvat-dashboard/backend/dashboard/views.py#L751-L908) | `backend/cvat_integration/` (`CvatSyncScope`, `CvatExportBatch`, `CvatEventLedger`, `CvatWorkingTimeEvent`, `CvatEventQuarantine`, `ingest_cvat_events`, optional HMAC sync trigger) |
-| **Funnel WIP, P50/P95 Lead Times, SLA & Batch ETA Forecast** | [`DataCycleFunnelView`](../../issue-logging-management/cvat-dashboard/backend/dashboard/views.py#L121-L253), [`deadline.ts`](../../issue-logging-management/cvat-dashboard/frontend/src/mock/deadline.ts#L126-L160), [`DriftListPage.tsx`](../../issue-logging-management/cvat-dashboard/frontend/src/pages/pm/config/DriftListPage.tsx) | `backend/analytics/views.py` (`DataCycleFunnelView`), `backend/projects/` (`Batch.priority`, `BatchSerializer` forecast, `Delivery` manifest/reopen) |
+| **3D/2D Modality Profiles & `E1`–`E6` Taxonomy** | `cvat-dashboard/backend/dashboard/modalities.py`, `metrics.py`, `DefectParetoView` (`views.py#L458-L534`) | `backend/projects/models.py` (`Dataset` modality), `backend/quality/` (`ErrorCategory`, `ReviewError`), `backend/analytics/views.py` |
+| **Pure 3D Geometry, `S0` Baseline & Anti-Gaming Red Flags** | `cvat-dashboard` `JobQualitySnapshot` (`models.py#L194-L259`) + `QualityScorecardView` (`views.py#L350-L455`) | `backend/cvat_integration/` (`S0` capture + VanoHub-native 3D geometry diff over stock CVAT annotation payloads), `backend/quality/` (`JobQualitySnapshot`, frame `checked_object_count`), `backend/analytics/views.py` (`QualityScorecardView`) |
+| **Transactional Event Ledger (`D04` Stock Export Ingestion)** | `cvat-dashboard/backend/dashboard/qc_events.py`, `WebhookCvatStageView` (`views.py#L751-L908`) | `backend/cvat_integration/` (`CvatSyncScope`, `CvatExportBatch`, `CvatEventLedger`, `CvatWorkingTimeEvent`, `CvatEventQuarantine`, `ingest_cvat_events`, optional HMAC sync trigger) |
+| **Funnel WIP, P50/P95 Lead Times, SLA & Batch ETA Forecast** | `DataCycleFunnelView` (`views.py#L121-L253`), `cvat-dashboard/frontend/src/mock/deadline.ts#L126-L160`, `DriftListPage.tsx` | `backend/analytics/views.py` (`DataCycleFunnelView`), `backend/projects/` (`Batch.priority`, `BatchSerializer` forecast, `Delivery` manifest/reopen) |
 | **Untitled UI Analytics & Operations Screens** | `cvat-dashboard/frontend/src/pages/` (`DataStatisticPage`, `ProjectOverviewPage`, `DriftListPage`, `DataTypeConfigPage`) | `frontend/src/features/{analytics,projects,quality,jobs}/` (React 19 + Untitled UI / React Aria + Tailwind CSS 4) |
 
 ---
@@ -53,7 +53,7 @@ Reference snapshot: [`issue-logging-management/`](../../issue-logging-management
   - Add `dimension` (`"3d"` | `"2d"`, default `"3d"`) and `annotation_type` (`"cuboid"`, `"bbox"`, etc.) on `Dataset` ([`backend/projects/models.py`](../../backend/projects/models.py)), populated automatically during `sync_organization` when CVAT exposes task/project metadata.
   - Extend `ErrorCategory` ([`backend/quality/models.py`](../../backend/quality/models.py)) with optional `code` (e.g. `E1`–`E6` / sub-code) and `primary_category` (`E1`–`E6`), and add `root_cause` (`CharField(max_length=64, blank=True, default="")`) on `ReviewError` (additive migration, zero breaking change to existing `DEFAULT_ERROR_CATEGORIES`).
 - **Analytics & metrics:**
-  - Port pure math helpers (`wilson_score_interval`, `percentile`) from [`metrics.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/metrics.py) and modality metadata from [`modalities.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/modalities.py) into `backend/analytics/`.
+  - Port pure math helpers (`wilson_score_interval`, `percentile`) from `cvat-dashboard/backend/dashboard/metrics.py` and modality metadata from `modalities.py` into `backend/analytics/`.
   - Add `DefectParetoView` (`GET /api/projects/<project_id>/analytics/defect-pareto/`), inheriting `ProjectScopedViewMixin` (`required_capabilities = {"*": Cap.VIEW_DASHBOARD}`, `404` outside membership), aggregating `ReviewError(is_voided=False)` by `primary_category` (`E1`–`E6`), `ErrorCategory`, `root_cause`, and Wilson 95% CI upper bound (`rate_ci_upper`).
 - **Tests:** Add Pareto/Wilson CI math tests, `E1`–`E6` filter tests, and `404`/`403` isolation tests in `backend/analytics/tests.py`.
 
@@ -79,11 +79,11 @@ Reference snapshot: [`issue-logging-management/`](../../issue-logging-management
 - **API-only CVAT export consumer (never direct ClickHouse):**
   - Extend [`CvatClient`](../../backend/cvat_integration/client.py) with a separate `read_only=True` export token (`CVAT_EXPORT_ACCESS_TOKEN`), org-header-free `create_events_export(?org_id=...)`, `get_request_status`, and `CVAT_HOST_HEADER`-safe `stream_download(result_url)` (`allow_redirects=False`).
 - **PostgreSQL telemetry models (`backend/cvat_integration/models.py`):**
-  - Port the hardened ledger pattern from [`qc_events.py`](../../issue-logging-management/cvat-dashboard/backend/dashboard/qc_events.py): `CvatSyncScope`, `CvatExportBatch`, `CvatEventLedger` (unique `(cvat_instance, event_id)`, nullable `job`/`user` FKs), `CvatWorkingTimeEvent` (`send:working_time`), and `CvatEventQuarantine` (`org_id=null` / foreign-org / malformed rows).
+  - Port the hardened ledger pattern from `cvat-dashboard/backend/dashboard/qc_events.py`: `CvatSyncScope`, `CvatExportBatch`, `CvatEventLedger` (unique `(cvat_instance, event_id)`, nullable `job`/`user` FKs), `CvatWorkingTimeEvent` (`send:working_time`), and `CvatEventQuarantine` (`org_id=null` / foreign-org / malformed rows).
   - Add `manage.py ingest_cvat_events` with `pg_try_advisory_lock`, `create:comment` PII redaction, and hard quarantine: **ingested events never mutate `Job.status`, `ReviewError`, `DailyOutputRecord`, or `ActivityLog` four-eyes history**.
 - **Wire `NS04` & optional HMAC webhook:**
   - Feed `CvatWorkingTimeEvent` into `NS04` (`audit_speed` in `Qc1SummaryView` / `Qc2SummaryView`, preserving `"unavailable"` fallback).
-  - If real-time push is needed later, port HMAC + `X-CVAT-Timestamp` replay protection from [`WebhookCvatStageView`](../../issue-logging-management/cvat-dashboard/backend/dashboard/views.py#L751-L908) strictly as an enqueue trigger for `sync_organization` / `CvatAssigneeOutbox` — never mutating `Job.status` outside `SYNCABLE_STATUSES`.
+  - If real-time push is needed later, port HMAC + `X-CVAT-Timestamp` replay protection from `WebhookCvatStageView` (`cvat-dashboard/backend/dashboard/views.py#L751-L908`) strictly as an enqueue trigger for `sync_organization` / `CvatAssigneeOutbox` — never mutating `Job.status` outside `SYNCABLE_STATUSES`.
 
 ---
 
@@ -96,7 +96,7 @@ Reference snapshot: [`issue-logging-management/`](../../issue-logging-management
     - Rework loop counts (`qc1 -> annotation`, `qc2 -> annotation`),
     - Active SLA breach alerts (derived from `Job.deadline` and configurable step buffers).
 - **Batch ETA Forecast, Priority & Drift Diagnostic (`projects`):**
-  - Port `batchForecast` logic from [`deadline.ts`](../../issue-logging-management/cvat-dashboard/frontend/src/mock/deadline.ts#L126-L160) (`remainingJobs`, 7-day `APPROVED`/`DELIVERED` velocity, `etaAt`, `verdict`: `no_due|done|on_track|at_risk|late`, `daysLate`) onto `BatchSerializer` / `ProjectOverviewView`.
+  - Port `batchForecast` logic from `cvat-dashboard/frontend/src/mock/deadline.ts#L126-L160` (`remainingJobs`, 7-day `APPROVED`/`DELIVERED` velocity, `etaAt`, `verdict`: `no_due|done|on_track|at_risk|late`, `daysLate`) onto `BatchSerializer` / `ProjectOverviewView`.
   - Add optional `Batch.priority` (`1..5`, default `3`) + `step_buffer_days` (`JSONField`) if PM scheduling needs per-step deadlines.
   - Add read-only CVAT drift diagnostic (`cvat_stage`/`cvat_state` vs `Job.status` mismatch list in `JobsPage` / `BatchesPage` API) without adding manual fake-resolve toggles.
   - Keep `vanohub` `Delivery` gate unchanged (100% `APPROVED`, 0 locked, 0 pending `AuditSample`), optionally adding JSON manifest export (`GET .../deliveries/<id>/manifest/`) and client-reject reopen (`BG04`) with `Audit` reactivation and `ActivityLog`.

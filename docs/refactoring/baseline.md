@@ -15,7 +15,7 @@ The attached log contains evolving recommendations and some branch attribution e
 | `main` | `3e21fa11e9250b28af7a9b75e23b63c54ffe2da5` |
 | `feature/project-manager` | `24ca99c728c97d924b97c5a913533cfba36bee3b` |
 | `annotator-qclv1` | `25bd5f2f998152c4daf4dcc387063af8e7bade44` |
-| `feature/issue-logger` | `99027769c86536807d31808ff666e9a424505aea` |
+| `feature/issue-logger` | `99027769c86536807d31808ff666e9a424505aea` *(remote branch deleted 2026-11-28; commit reachable via `origin/annotator-qclv1`)* |
 
 These are snapshots, not a recommended merge base. No automatic branch merge or application migration is part of this documentation package.
 
