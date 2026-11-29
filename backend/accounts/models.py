@@ -37,6 +37,10 @@ class User(AbstractUser):
     # Mật khẩu tạm do hệ thống sinh khi PM tạo tài khoản, lưu MÃ HOÁ (accounts/credentials.py) để PM
     # xem lại trong bảng thành viên. Xoá ngay khi người dùng tự đổi mật khẩu.
     initial_password_encrypted = models.TextField(blank=True, default="")
+    # Lần cuối gọi API (middleware cập nhật, tối đa 5 phút/lần) → trạng thái Online / Offline của nhân sự.
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    # Cài đặt › Thông báo của riêng người dùng: {"progress": bool, "email_digest": bool}.
+    notify_prefs = models.JSONField(default=dict, blank=True)
 
     def get_project_roles(self, project):
         """Vai trò có hiệu lực của user trong một dự án (đã tính vai trò kéo theo)."""

@@ -6,4 +6,5 @@ urlpatterns = [
     path("status/", views.status, name="cvat-status"),
     path("link/", views.link, name="cvat-link"),
     path("sync-organizations/", views.sync_organizations_view, name="cvat-sync-organizations"),
+    path("organizations/", views.create_organization, name="cvat-create-organization"),
 ]

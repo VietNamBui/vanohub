@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import SimpleRouter
 
-from . import views
+from . import qc2_views, views
 
 P = r"projects/(?P<project_id>\d+)"
 
@@ -12,4 +12,5 @@ router.register(f"{P}/audit-samples", views.AuditSampleViewSet, basename="audit-
 
 urlpatterns = [
     path("projects/<int:project_id>/audit-strategy/", views.AuditStrategyView.as_view(), name="audit-strategy"),
+    path("projects/<int:project_id>/qc2/dashboard/", qc2_views.Qc2DashboardView.as_view(), name="qc2-dashboard"),
 ] + router.urls

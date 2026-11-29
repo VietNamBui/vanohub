@@ -8,10 +8,11 @@ type Result<T> = { key: string; data: T | null; error: unknown }
  * `key` đại diện cho "dữ liệu nào đang cần": khi key đổi (vd. đổi projectId), hook gọi lại.
  * Kết quả cũ của key khác không bị hiển thị nhầm vì `isLoading` so sánh key.
  */
-export function useRequest<T>(key: string, request: () => Promise<T>) {
+export function useRequest<T>(key: string, request: () => Promise<T>, options?: { refreshMs?: number }) {
   const [result, setResult] = useState<Result<T> | null>(null)
   const [attempt, setAttempt] = useState(0)
   const requestKey = `${key}#${attempt}`
+  const refreshMs = options?.refreshMs
 
   // useEffectEvent: luôn dùng `request` mới nhất mà không phải đưa vào dependency của effect.
   const run = useEffectEvent(() => request())
@@ -26,6 +27,24 @@ export function useRequest<T>(key: string, request: () => Promise<T>) {
       ignore = true
     }
   }, [requestKey])
+
+  // refreshMs: tải lại ngầm theo chu kỳ và khi quay lại tab (vd. vừa làm bên CVAT) — giữ dữ liệu đang hiện,
+  // không chớp "Đang tải"; lỗi khi tải ngầm thì bỏ qua, giữ số cũ.
+  useEffect(() => {
+    if (!refreshMs) return
+    let ignore = false
+    const refresh = () => {
+      if (document.visibilityState !== 'visible') return
+      run().then((data) => !ignore && setResult({ key: requestKey, data, error: null }), () => {})
+    }
+    const timer = window.setInterval(refresh, refreshMs)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      ignore = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', refresh)
+    }
+  }, [requestKey, refreshMs])
 
   const current = result?.key === requestKey ? result : null
   return {

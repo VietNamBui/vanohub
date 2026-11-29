@@ -62,6 +62,16 @@ class Job(models.Model):
     # Assignee hiện tại bên CVAT (ID user CVAT) — để biết đã đồng bộ người giữ job sang CVAT chưa.
     cvat_assignee_id = models.PositiveIntegerField(null=True, blank=True)
 
+    # --- Mốc thời gian (cho Ngày giao, thời gian chờ QC2, sản lượng theo ngày) ---
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    status_changed_at = models.DateTimeField(null=True, blank=True)
+    annotation_completed_at = models.DateTimeField(null=True, blank=True)
+    # updated_date của job trên CVAT lần đồng bộ trước — CVAT đổi giá trị này mỗi lần lưu annotation,
+    # nên khác đi nghĩa là job vừa được lưu → đếm lại object (sản lượng cập nhật trong lúc làm).
+    cvat_updated_at = models.DateTimeField(null=True, blank=True)
+    qc1_completed_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -88,3 +98,91 @@ class Job(models.Model):
         if not (base and self.cvat_job_id and self.cvat_task_id):
             return None
         return f"{base.rstrip('/')}/tasks/{self.cvat_task_id}/jobs/{self.cvat_job_id}"
+
+
+class AnnotationSubmission(models.Model):
+    """Mỗi lần Anno nộp job (chuyển annotation → completed) một bản ghi — lần đầu và từng lần nộp lại sau rework.
+
+    Dùng cho lịch sử nộp / số vòng; sản lượng KPI tính từ ObjectCountLog (cập nhật cả trong lúc làm).
+    """
+
+    class Source(models.TextChoices):
+        CVAT = "cvat", "Đồng bộ từ CVAT"
+        VANOHUB = "vanohub", "Nộp trên VanoHub"
+        BACKFILL = "backfill", "Bổ sung từ dữ liệu cũ"
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="submissions")
+    annotator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="annotation_submissions")
+    round = models.PositiveSmallIntegerField(default=0, help_text="0 = nộp lần đầu; n = nộp lại sau lần trả về thứ n")
+    submitted_at = models.DateTimeField(help_text="Giờ nộp thật (theo CVAT)")
+    detected_at = models.DateTimeField(auto_now_add=True, help_text="Lúc VanoHub ghi nhận")
+    object_count = models.PositiveIntegerField(default=0, help_text="Số object của job lúc nộp")
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.CVAT)
+
+    class Meta:
+        ordering = ["job", "round"]
+        constraints = [models.UniqueConstraint(fields=["job", "round"], name="unique_submission_per_round")]
+        indexes = [models.Index(fields=["round", "submitted_at"])]
+
+    def __str__(self):
+        return f"{self.job} · lần {self.round + 1}"
+
+
+class ObjectCountLog(models.Model):
+    """Số object của job tại một thời điểm — ghi mỗi khi số object đổi: lúc Anno lưu trên CVAT (đang làm),
+    lúc nộp, và mốc "baseline" khi QC trả job về (để phần QC sửa không tính cho Anno).
+
+    Sản lượng KPI (CHỐT 2026-11-29): mỗi object chỉ tính một lần, vào ngày nó xuất hiện — mỗi bản ghi được
+    tính phần CHÊNH so với bản ghi trước của cùng job (vẽ thêm 5 → +5, xoá 3 → −3), cho `annotator` của
+    bản ghi đó. Bản ghi baseline (annotator = None) không tính cho ai.
+    Cộng mọi bản ghi của một job = đúng số object hiện có trong job.
+    """
+
+    class Kind(models.TextChoices):
+        WORK = "work", "Đang làm (Anno lưu trên CVAT)"
+        SUBMIT = "submit", "Nộp"
+        BASELINE = "baseline", "Mốc khi QC trả về"
+        BACKFILL = "backfill", "Bổ sung từ dữ liệu cũ"
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="object_logs")
+    annotator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="object_logs")
+    counted_at = models.DateTimeField(help_text="Thời điểm có số object này (giờ lưu trên CVAT)")
+    object_count = models.PositiveIntegerField()
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.WORK)
+
+    class Meta:
+        ordering = ["job", "counted_at", "id"]
+        indexes = [models.Index(fields=["counted_at"]), models.Index(fields=["job", "counted_at"])]
+
+    def __str__(self):
+        return f"{self.job} · {self.object_count} object @ {self.counted_at:%d/%m %H:%M}"
+
+
+class CvatIssue(models.Model):
+    """Issue (ghi chú lỗi) trên CVAT job — đồng bộ về để đếm "Số lỗi sai" của Anno.
+
+    ĐỀ XUẤT (chưa chốt): một issue do người có vai trò QC1 viết trên job = một lỗi của Anno đang giữ job lúc
+    VanoHub thấy issue đó (lưu lại, đổi người giữ job sau này không chuyển lỗi sang người khác).
+    Issue bị xoá trên CVAT thì cũng xoá ở đây.
+    """
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="cvat_issues")
+    cvat_issue_id = models.PositiveIntegerField(unique=True)
+    frame = models.PositiveIntegerField(default=0)
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                              related_name="cvat_issues_written", help_text="Người viết issue (đã liên kết CVAT)")
+    owner_cvat_id = models.PositiveIntegerField(null=True, blank=True)
+    annotator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                  related_name="cvat_issues_received", help_text="Anno giữ job khi issue được ghi")
+    message = models.TextField(blank=True, help_text="Comment đầu tiên của issue")
+    resolved = models.BooleanField(default=False)
+    created_at = models.DateTimeField()
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["annotator", "created_at"])]
+
+    def __str__(self):
+        return f"Issue #{self.cvat_issue_id} · {self.job}"

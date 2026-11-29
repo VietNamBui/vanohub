@@ -9,6 +9,7 @@ from projects.models import ActivityLog
 
 from .assignee import jobs_held_by, push_assignees
 from .client import CvatClient, CvatError
+from .membership import ensure_user_in_orgs
 from .models import CvatAccount
 from .sync import sync_organizations, sync_organizations_quietly
 
@@ -97,6 +98,8 @@ def link(request):
     data = _link_state(user, _sync_held_jobs(user))
     # Organization trên CVAT mà tài khoản này là thành viên → hiện trên VanoHub ngay.
     data["organizations"] = sync_organizations_quietly(user)
+    # Ngược lại: organization VanoHub người này đã được thêm vào → thêm họ vào CVAT organization tương ứng.
+    data["cvat_membership"] = ensure_user_in_orgs(user)
     return Response(data, status=http_status.HTTP_200_OK)
 
 
@@ -110,3 +113,52 @@ def sync_organizations_view(request):
         return Response(sync_organizations(request.user))
     except CvatError as exc:
         return Response({"detail": str(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
+
+
+@api_view(["POST"])
+def create_organization(request):
+    """POST /api/cvat/organizations/ {"name", "data_type", "description"} — "Tạo Organization".
+
+    Tạo CVAT organization bằng tài khoản hệ thống, mời tài khoản CVAT của người tạo làm Maintainer
+    (= PM theo quy ước đồng bộ) rồi tạo Organization tương ứng trên VanoHub, gán người tạo làm PM.
+    ĐỀ XUẤT: chỉ người đang là PM ở ít nhất một organization mới được tạo organization mới.
+    """
+    from django.utils.text import slugify
+
+    from accounts.models import Role, RoleAssignment
+    from projects.models import Project
+
+    user = request.user
+    if not RoleAssignment.objects.filter(user=user, role=Role.PROJECT_MANAGER).exists():
+        return Response({"detail": "Chỉ Project Manager mới tạo được organization."}, status=http_status.HTTP_403_FORBIDDEN)
+    account = CvatAccount.objects.filter(user=user).first()
+    if account is None:
+        raise ValidationError("Liên kết tài khoản CVAT trước (Cài đặt → Liên kết CVAT) để trở thành PM của organization mới.")
+    name = str(request.data.get("name") or "").strip()
+    if not name:
+        raise ValidationError({"name": "Nhập tên organization."})
+    slug = (slugify(name) or "org")[:14]
+    try:
+        client = CvatClient()
+        existing = {o.get("slug") for o in client.list_organizations()}
+        base, n = slug, 2
+        while slug in existing:
+            slug, n = f"{base[:12]}{n}", n + 1
+        org = client.create_organization(slug, name[:64], str(request.data.get("description") or ""))
+        warning = None
+        cvat_user = client.get_user(account.cvat_user_id)
+        if cvat_user.get("email"):
+            client.invite_to_org(slug, cvat_user["email"], role="maintainer")
+        else:
+            warning = "Tài khoản CVAT của bạn chưa có email nên chưa tự thêm vào organization — thêm tay trên CVAT."
+    except CvatError as exc:
+        return Response({"detail": str(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
+    with transaction.atomic():
+        project = Project.objects.create(name=name, cvat_org_id=org["id"], cvat_org_slug=org.get("slug", slug),
+                                         data_type=str(request.data.get("data_type") or ""),
+                                         description=str(request.data.get("description") or ""), created_by=user)
+        RoleAssignment.objects.create(user=user, role=Role.PROJECT_MANAGER, project=project, granted_by=user)
+        ActivityLog.record(project=project, actor=user, action="project.create", target=project,
+                           after={"cvat_org_id": org["id"], "slug": project.cvat_org_slug})
+    return Response({"id": project.id, "name": project.name, "slug": project.cvat_org_slug, "warning": warning},
+                    status=http_status.HTTP_201_CREATED)

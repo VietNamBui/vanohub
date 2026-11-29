@@ -1,76 +1,36 @@
-import {
-  AuditOutlined,
-  BarChartOutlined,
-  DatabaseOutlined,
-  NotificationOutlined,
-  SettingOutlined,
-  TeamOutlined,
-} from '@ant-design/icons'
-import { Layout, Menu, type MenuProps } from 'antd'
-import { useEffect, useMemo } from 'react'
-import { Outlet, useLocation, useNavigate, useParams } from 'react-router'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Outlet, useLocation, useParams } from 'react-router'
 import { getErrorKind, getErrorMessage } from '../../shared/api/errors'
-import StateView from '../../shared/components/StateView'
 import { useRequest } from '../../shared/hooks/useRequest'
-import type { Capability } from '../../shared/types/capabilities'
+import { ErrorBox, Loading } from '../../shared/ui/primitives'
+import ChangePasswordDialog from '../auth/ChangePasswordDialog'
+import { AlertsBell, OrgSwitcher, SearchBox, UserMenu } from '../shell/Header'
+import Sidebar from '../shell/Sidebar'
 import { getProject } from './api'
 import { setLastProjectId } from './lastProject'
 import { ProjectContext, type ProjectContextValue } from './projectContext'
 
-type Item = { key: string; label: string; cap: Capability | Capability[] }
-type Group = { key: string; label: string; icon: React.ReactNode; items: Item[] }
+const COLLAPSE_KEY = 'vanohub.sidebar.collapsed'
 
-/** Menu theo workflow. Mục nào user không có capability thì ẩn đi. */
-const MENU: Group[] = [
-  {
-    key: 'g-overview', label: 'Tổng quan', icon: <BarChartOutlined />,
-    items: [
-      { key: 'overview', label: 'Tổng quan', cap: 'view_dashboard' },
-      { key: 'team-ranking', label: 'Xếp hạng team', cap: 'view_dashboard' },
-      { key: 'qc2/dashboard', label: 'Tổng quan QC2', cap: 'perform_audit' },
-    ],
-  },
-  {
-    key: 'g-ops', label: 'Vận hành', icon: <DatabaseOutlined />,
-    items: [
-      { key: 'datasets', label: 'Projects', cap: 'view_jobs' },
-      { key: 'batches', label: 'Tasks', cap: 'view_jobs' },
-      { key: 'jobs', label: 'Jobs', cap: 'view_jobs' },
-      { key: 'queue', label: 'Data Queue', cap: 'view_jobs' },
-    ],
-  },
-  {
-    key: 'g-people', label: 'Nhân sự', icon: <TeamOutlined />,
-    items: [
-      { key: 'teams', label: 'Team & Members', cap: 'manage_team' },
-    ],
-  },
-  {
-    key: 'g-quality', label: 'Chất lượng', icon: <AuditOutlined />,
-    items: [
-      { key: 'audits', label: 'Quản lý Audit', cap: 'manage_audits' },
-      { key: 'qc2/strategy', label: 'Chiến thuật audit', cap: 'manage_audits' },
-      { key: 'qc2/work', label: 'Job audit QC2', cap: 'perform_audit' },
-      { key: 'guidelines', label: 'Guidelines', cap: 'view_guidelines' },
-    ],
-  },
-  {
-    key: 'g-settings', label: 'Cấu hình', icon: <SettingOutlined />,
-    items: [
-      { key: 'cvat-link', label: 'Liên kết CVAT', cap: 'view_project' },
-    ],
-  },
-  {
-    key: 'g-notify', label: 'Thông báo', icon: <NotificationOutlined />,
-    items: [{ key: 'announcements', label: 'Thông báo', cap: 'view_project' }],
-  },
-]
-
+/**
+ * Khung giao diện trong một Organization (thiết kế "CVAT Ops"): sidebar bên trái, thanh trên cùng
+ * (chọn Organization, tìm kiếm, thông báo, tài khoản) và nội dung trang.
+ * Organization đang chọn lấy từ URL (/projects/:projectId/...) nên tải lại trang vẫn đúng.
+ */
 export default function ProjectLayout() {
   const projectId = Number(useParams().projectId)
-  const navigate = useNavigate()
-  const { pathname } = useLocation()
   const { data: project, error, isLoading, retry } = useRequest(`project:${projectId}`, () => getProject(projectId))
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem(COLLAPSE_KEY) === '1' } catch { return false }
+  })
+  const [changingPassword, setChangingPassword] = useState(false)
+  const { pathname } = useLocation()
+  const mainRef = useRef<HTMLElement>(null)
+
+  // Sang trang khác → cuộn vùng nội dung về đầu (đổi tham số trên URL như ?job= thì giữ nguyên vị trí).
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 })
+  }, [pathname])
 
   const context = useMemo<ProjectContextValue | null>(() => {
     if (!project) return null
@@ -78,52 +38,60 @@ export default function ProjectLayout() {
     return { project, projectId, can: (cap) => caps.has(cap), reload: retry }
   }, [project, projectId, retry])
 
-  // Chỉ nhớ dự án đã mở được (có quyền) → lần đăng nhập sau vào thẳng dự án này.
+  // Chỉ nhớ organization đã mở được (có quyền) → lần đăng nhập sau vào thẳng.
   useEffect(() => {
     if (project) setLastProjectId(project.id)
   }, [project])
 
-  if (isLoading) return <StateView kind="loading" />
-  if (error != null || !context) {
-    return getErrorKind(error) === 'not_found' ? (
-      <StateView kind="forbidden" title="Không tìm thấy dự án hoặc bạn không có quyền truy cập" />
-    ) : (
-      <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />
+  const toggle = () => {
+    setCollapsed((value) => {
+      try { localStorage.setItem(COLLAPSE_KEY, value ? '0' : '1') } catch { /* bỏ qua */ }
+      return !value
+    })
+  }
+
+  if (isLoading) return <div className="min-h-screen bg-[#F4F3F4]"><Loading /></div>
+  if (error != null || !context || !project) {
+    return (
+      <div className="min-h-screen bg-[#F4F3F4] p-6">
+        <ErrorBox
+          message={getErrorKind(error) === 'not_found' ? 'Không tìm thấy organization hoặc bạn không có quyền truy cập.' : getErrorMessage(error)}
+          onRetry={retry}
+        />
+      </div>
     )
   }
 
-  const allowed = (cap: Item['cap']) => (Array.isArray(cap) ? cap.some(context.can) : context.can(cap))
-  const items: MenuProps['items'] = MENU.map((group) => ({
-    key: group.key,
-    label: group.label,
-    icon: group.icon,
-    children: group.items.filter((item) => allowed(item.cap)).map((item) => ({ key: item.key, label: item.label })),
-  })).filter((group) => group.children.length > 0)
-
-  const base = `/projects/${projectId}/`
-  const subPath = pathname.startsWith(base) ? pathname.slice(base.length).replace(/\/$/, '') : ''
-  // Trang con (vd. teams/3) vẫn sáng mục cha "teams" trong menu.
-  const selected = MENU.flatMap((group) => group.items.map((item) => item.key))
-    .filter((key) => subPath === key || subPath.startsWith(`${key}/`))
-    .sort((a, b) => b.length - a.length)[0] ?? subPath
+  // Anno / QC1 / QC2: tìm kiếm và thông báo trong phạm vi việc của mình.
+  const personal = context.can('annotate') || context.can('review_qc1') || context.can('perform_audit')
 
   return (
     <ProjectContext.Provider value={context}>
-      <Layout style={{ minHeight: 'calc(100vh - 64px)' }}>
-        <Layout.Sider width={232} theme="light" breakpoint="lg" collapsedWidth={0} style={{ borderRight: '1px solid #f0f0f0' }}>
-          <Menu
-            mode="inline"
-            items={items}
-            selectedKeys={[selected]}
-            defaultOpenKeys={MENU.map((g) => g.key)}
-            onClick={({ key }) => navigate(`${base}${key}`)}
-            style={{ borderInlineEnd: 'none', paddingTop: 8 }}
-          />
-        </Layout.Sider>
-        <Layout.Content style={{ minWidth: 0 }}>
-          <Outlet />
-        </Layout.Content>
-      </Layout>
+      {/* Khung cố định đúng bằng màn hình: sidebar và cột nội dung cùng cách mép dưới 12px.
+          Chỉ vùng <main> tự cuộn → thanh trên cùng luôn đứng yên, mép dưới nội dung thẳng hàng với sidebar. */}
+      <div className="flex h-screen gap-3 overflow-hidden bg-[#F4F3F4] p-3 text-[#141414]">
+        <div className="hidden md:flex">
+          <Sidebar base={`/projects/${projectId}/`} can={context.can} collapsed={collapsed} onToggle={toggle} />
+        </div>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="mb-4 flex shrink-0 items-center gap-3">
+            <OrgSwitcher current={project} />
+            <div className="ml-auto flex items-center gap-2.5">
+              {/* PM: tìm / thông báo toàn organization; Anno: chỉ trong job của mình. */}
+              {(context.can('view_jobs') || personal) && <SearchBox orgId={projectId} mine={!context.can('view_jobs')} />}
+              {(context.can('view_dashboard') || personal) && <AlertsBell key={projectId} orgId={projectId} />}
+              <UserMenu project={project} onChangePassword={() => setChangingPassword(true)} />
+            </div>
+          </header>
+          <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+            {/* key theo đường dẫn → mỗi lần sang trang mới chạy lại hiệu ứng hiện dần. */}
+            <div key={pathname} className="h-full animate-[page-in_260ms_cubic-bezier(0.2,0,0,1)] motion-reduce:animate-none">
+              <Outlet />
+            </div>
+          </main>
+        </div>
+      </div>
+      {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
     </ProjectContext.Provider>
   )
 }

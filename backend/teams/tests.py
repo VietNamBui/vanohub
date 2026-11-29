@@ -13,13 +13,20 @@ class TeamTests(TestCase):
         self.team_a = Team.objects.create(project=self.f.project, name="A")
         self.team_b = Team.objects.create(project=self.f.project, name="B")
 
-    def test_add_member_then_transfer(self):
+    def test_member_must_leave_current_team_before_joining_another(self):
+        """Chốt 2026-11-28: mỗi người một team; muốn sang team khác phải rời team hiện tại trước."""
         url = self.f.url(f"teams/{self.team_a.id}/add-member/")
         self.assertEqual(self.pm.post(url, {"user": self.f.ann1.id}, format="json").status_code, 201)
         again = self.pm.post(self.f.url(f"teams/{self.team_b.id}/add-member/"), {"user": self.f.ann1.id}, format="json")
-        self.assertEqual(again.status_code, 400)  # đã thuộc team A → phải dùng điều chuyển
+        self.assertEqual(again.status_code, 400)
         moved = self.pm.post(self.f.url("teams/transfer/"), {"user": self.f.ann1.id, "to_team": self.team_b.id}, format="json")
-        self.assertEqual(moved.status_code, 200, moved.data)
+        self.assertEqual(moved.status_code, 400)
+        member = self.f.url(f"members/{self.f.ann1.id}/")
+        self.assertEqual(self.pm.patch(member, {"team": self.team_b.id}, format="json").status_code, 400)
+        self.assertEqual(TeamMember.objects.get(user=self.f.ann1).team, self.team_a)
+        # Rời team A → thêm vào team B được.
+        self.assertEqual(self.pm.patch(member, {"team": None}, format="json").status_code, 200)
+        self.assertEqual(self.pm.patch(member, {"team": self.team_b.id}, format="json").status_code, 200)
         self.assertEqual(TeamMember.objects.get(user=self.f.ann1).team, self.team_b)
 
     def test_member_without_role_defaults_to_annotator(self):

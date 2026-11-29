@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
 
@@ -157,7 +158,7 @@ AUTH_USER_MODEL = "accounts.User"
 # - Mặc định mọi API đều yêu cầu đăng nhập; API nào mở công khai phải tự khai báo.
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'accounts.authentication.JWTAuthenticationWithLastSeen',
         'rest_framework.authentication.SessionAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
@@ -181,6 +182,29 @@ CVAT_ACCESS_TOKEN = os.getenv('CVAT_ACCESS_TOKEN', '')
 # Vd. CVAT_URL=http://127.0.0.1:8080 + CVAT_HOST_HEADER=localhost:8080. Để trống = không gửi.
 CVAT_HOST_HEADER = os.getenv('CVAT_HOST_HEADER', '')
 CVAT_USERNAME = os.getenv('CVAT_USERNAME', '')
+
+# Email (nhắc liên kết CVAT, thông báo cho PM). Django 6.1 cấu hình bằng MAILERS (xem phía trên):
+# đặt EMAIL_HOST trong backend/.env → gửi qua SMTP; không đặt → in email ra console của backend.
+if os.getenv('EMAIL_HOST'):
+    MAILERS = {
+        'default': {
+            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+            'OPTIONS': {
+                'host': os.getenv('EMAIL_HOST'),
+                'port': int(os.getenv('EMAIL_PORT', '587')),
+                'username': os.getenv('EMAIL_HOST_USER', ''),
+                'password': os.getenv('EMAIL_HOST_PASSWORD', ''),
+                'use_tls': os.getenv('EMAIL_USE_TLS', '1') == '1',
+            },
+        },
+    }
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'VanoHub <no-reply@vanohub.local>')
+# Địa chỉ giao diện VanoHub (đặt link trong email).
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
+if 'test' in sys.argv[1:2]:
+    CVAT_URL = ''  # test dùng CVAT giả; không bao giờ gọi / sửa CVAT thật
+    # Hash mật khẩu nhanh khi chạy test (mỗi test tạo nhiều user) — không dùng ngoài test.
+    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 CVAT_PASSWORD = os.getenv('CVAT_PASSWORD', '')
 
 

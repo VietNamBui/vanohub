@@ -68,7 +68,7 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
         user = serializer.validated_data["user"]
         existing = self._current_membership(user)
         if existing:
-            raise ValidationError(f"{user} đã thuộc team {existing.team}. Dùng chức năng điều chuyển.")
+            raise ValidationError(f"{user} đã thuộc team {existing.team}. Gỡ khỏi team đó trước.")
         with transaction.atomic():
             # Thành viên team chưa có vai trò nào trong dự án → mặc định là Annotator.
             if not user.get_project_roles(self.project):
@@ -110,6 +110,9 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
             current = self._current_membership(user)
             if current and current.team_id == to_team.id:
                 raise ValidationError("Người này đã ở team đích.")
+            if current:
+                # Chốt 2026-11-28: không chuyển thẳng giữa hai team — phải rời team hiện tại trước.
+                raise ValidationError(f"{user} đang ở team {current.team}. Gỡ khỏi team đó trước rồi mới thêm vào team khác.")
             if not user.get_project_roles(self.project):
                 raise ValidationError("Người này chưa có vai trò nào trong dự án.")
             capacity = current.capacity if current else 5

@@ -15,6 +15,8 @@ export type Stage = 'annotation' | 'qc1' | 'qc2' | 'done'
 
 export interface Job {
   id: number
+  /** Mã hiển thị "J-<id CVAT job>". */
+  code: string
   name: string
   status: JobStatus
   status_label: string
@@ -41,7 +43,17 @@ export interface Job {
   cvat_stage: string
   cvat_state: string
   cvat_url: string | null
+  cvat_start_frame: number
   updated_at: string
+  /** Ngày giao cho Anno. */
+  assigned_at: string | null
+  /** Lần đổi trạng thái gần nhất (vd. lúc vào hàng Chờ QC2). */
+  status_changed_at: string | null
+  annotation_completed_at: string | null
+  qc1_completed_at: string | null
+  delivered_at: string | null
+  /** Mọi người đã / đang tham gia job (Anno → QC1 → QC2); current = false là người đã bị gỡ / đổi. */
+  participants?: { user: UserBrief; role: 'Anno' | 'QC1' | 'QC2'; current: boolean }[]
 }
 
 export interface JobErrorBrief {
@@ -56,8 +68,30 @@ export interface JobErrorBrief {
   created_at: string
 }
 
+/** Một dòng "Lịch sử thay đổi" (backend đã diễn giải thành câu). */
+export interface JobHistoryItem {
+  id: number
+  at: string
+  actor: UserBrief | null
+  action: string
+  summary: string
+  note: string
+}
+
+/** Một bước trong mục "Lịch sử" (Giao job → Anno → QC1 trả về → Anno làm lại → …). */
+export interface JobStep {
+  label: string
+  sub: string | null
+  at: string | null
+  who: UserBrief | null
+  /** done: đã xong · returned: bị trả về · removed: gỡ người · current: đang làm · todo: chưa tới */
+  state: 'done' | 'returned' | 'removed' | 'current' | 'todo'
+}
+
 export interface JobDetail extends Job {
   timeline: ActivityLog[]
+  history: JobHistoryItem[]
+  steps: JobStep[]
   errors: JobErrorBrief[]
 }
 

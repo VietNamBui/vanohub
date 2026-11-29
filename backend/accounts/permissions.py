@@ -34,6 +34,8 @@ class Cap:
     MANAGE_DELIVERY = "manage_delivery"
     SEND_ANNOUNCEMENT = "send_announcement"
     VIEW_ACTIVITY = "view_activity"
+    ANNOTATE = "annotate"  # màn hình Anno: Job của tôi, nộp job, dashboard cá nhân
+    REVIEW_QC1 = "review_qc1"  # màn hình QC1: hàng đợi, Đạt / Trả về, dashboard cá nhân
 
 
 CAPABILITY_ROLES = {
@@ -51,6 +53,8 @@ CAPABILITY_ROLES = {
     Cap.MANAGE_DELIVERY: {Role.PROJECT_MANAGER},
     Cap.SEND_ANNOUNCEMENT: {Role.PROJECT_MANAGER},
     Cap.VIEW_ACTIVITY: {Role.PROJECT_MANAGER},
+    Cap.ANNOTATE: {Role.ANNOTATOR},
+    Cap.REVIEW_QC1: {Role.QC1},
 }
 
 

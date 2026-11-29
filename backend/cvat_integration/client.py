@@ -1,4 +1,6 @@
-"""Client gọi CVAT REST API. Ghi duy nhất một thứ: assignee của CVAT job (xem assignee.py).
+"""Client gọi CVAT REST API.
+
+Ghi sang CVAT: assignee + stage/state của job (assignee.py, workflow.py), tạo / đổi tên organization.
 
 Tách riêng file này vì đây là code kỹ thuật (HTTP, xác thực, phân trang), không phải
 nghiệp vụ Vanohub. Nhờ vậy test có thể thay client giả mà không cần CVAT thật.
@@ -36,10 +38,11 @@ class CvatClient:
         else:
             raise CvatError("Chưa cấu hình tài khoản CVAT (CVAT_ACCESS_TOKEN hoặc CVAT_USERNAME/CVAT_PASSWORD).")
 
-    def _request(self, method, path, params=None, json=None):
+    def _request(self, method, path, params=None, json=None, data=None, files=None, timeout=None):
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         try:
-            response = self.session.request(method, url, params=params, json=json, timeout=self.timeout)
+            response = self.session.request(method, url, params=params, json=json, data=data, files=files,
+                                            timeout=timeout or self.timeout)
         except requests.RequestException as exc:
             raise CvatError(f"Không kết nối được CVAT tại {self.base_url}: {exc}") from exc
         if response.status_code == 401:
@@ -49,7 +52,8 @@ class CvatClient:
         if response.status_code == 404:
             raise CvatError(f"Không tìm thấy trên CVAT: {path}")
         if not response.ok:
-            raise CvatError(f"CVAT trả lỗi {response.status_code} cho {path}")
+            detail = response.text[:300] if response.status_code == 400 else ""
+            raise CvatError(f"CVAT trả lỗi {response.status_code} cho {path}. {detail}".strip())
         return response.json() if response.content else None
 
     def _get(self, path, params=None):
@@ -119,3 +123,16 @@ class CvatClient:
         """Số object = số shape + số track trong annotation của job."""
         data = self._get(f"jobs/{job_id}/annotations")
         return len(data.get("shapes", [])) + len(data.get("tracks", []))
+
+    # ---------------------------------------------------------------- ghi
+
+    def update_job(self, job_id, **fields):
+        """Đổi stage / state / assignee của job, vd. update_job(5, stage="validation", state="new")."""
+        return self._request("PATCH", f"jobs/{job_id}", json=fields)
+
+    def create_organization(self, slug, name, description=""):
+        return self._request("POST", "organizations", json={"slug": slug, "name": name, "description": description})
+
+    def update_organization(self, org_id, **fields):
+        return self._request("PATCH", f"organizations/{org_id}", json=fields)
+

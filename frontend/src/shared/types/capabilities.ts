@@ -14,6 +14,8 @@ export type Capability =
   | 'manage_delivery'
   | 'send_announcement'
   | 'view_activity'
+  | 'annotate'
+  | 'review_qc1'
 
 export const CAPABILITY_LABELS: Record<Capability, string> = {
   view_project: 'Xem dự án',
@@ -30,4 +32,6 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   manage_delivery: 'Bàn giao',
   send_announcement: 'Gửi thông báo',
   view_activity: 'Xem nhật ký hoạt động',
+  annotate: 'Gán nhãn: Job của tôi, nộp job',
+  review_qc1: 'QC1: hàng đợi kiểm, Đạt / Trả về',
 }

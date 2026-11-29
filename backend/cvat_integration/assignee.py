@@ -4,8 +4,9 @@ Quy tắc (ĐỀ XUẤT, chưa chốt): CVAT job chỉ có MỘT assignee, nên 
 job theo trạng thái trên VanoHub:
 - Chờ annotate / Đang annotate / Rework → annotator
 - Chờ QC1 / Đang QC1                   → người QC1
-- Chờ QC2 (job được lấy mẫu)           → auditor QC2 của mẫu
-- Các trạng thái khác (đã duyệt, đã bàn giao, chờ QC2 không lấy mẫu) → không động vào CVAT.
+- Chờ QC2                               → QC2 được PM giao (Giao QC2); chưa giao → bỏ assignee
+- Job bị khoá (quá hạn, chờ giao lại)    → bỏ assignee
+- Đã duyệt / Đã bàn giao                → không động vào CVAT.
 
 Người giữ job chưa liên kết CVAT → bỏ assignee bên CVAT (để người cũ không còn mở được job),
 khi người đó liên kết xong thì đẩy lại. VanoHub là nơi phân công: nếu ai đó đổi assignee
@@ -19,6 +20,7 @@ from django.db import transaction
 from jobs.models import STAGE_STATUSES, Job, JobStatus
 
 from .client import CvatClient, CvatError
+from .membership import OrgMembers as _OrgMembers
 
 logger = logging.getLogger(__name__)
 
@@ -27,54 +29,23 @@ _NOT_MANAGED = object()
 
 def current_holder(job):
     """User đang giữ job, None nếu chưa giao, _NOT_MANAGED nếu trạng thái này không đồng bộ."""
+    if job.status in (JobStatus.APPROVED, JobStatus.DELIVERED):
+        return _NOT_MANAGED
+    if job.is_locked:
+        return None
     if job.status in STAGE_STATUSES["annotation"]:
         return job.annotator
     if job.status in STAGE_STATUSES["qc1"]:
         return job.qc1_reviewer
     if job.status == JobStatus.PENDING_QC2:
-        sample = job.audit_samples.filter(audit__status="in_progress").select_related("auditor").first()
-        return sample.auditor if sample else _NOT_MANAGED
+        sample = job.audit_samples.filter(result="pending").select_related("auditor").first()
+        return sample.auditor if sample else None
     return _NOT_MANAGED
 
 
 def _cvat_user_id(user):
     account = getattr(user, "cvat_account", None) if user else None
     return account.cvat_user_id if account else None
-
-
-class _OrgMembers:
-    """Bảo đảm người được giao job là thành viên CVAT organization của job (nếu không, họ không thấy job).
-
-    Chưa là thành viên → mời bằng email với vai trò worker; CVAT tự chấp nhận khi
-    ORG_INVITATION_CONFIRM = "No" (mặc định) và email thuộc một tài khoản có sẵn.
-    Nhớ danh sách thành viên theo organization trong một lượt đẩy để không gọi CVAT lặp lại.
-    """
-
-    def __init__(self, client):
-        self.client = client
-        self.members = {}  # org_id → {cvat_user_id: is_active}
-
-    def ensure(self, project, cvat_user_id):
-        """Trả về None nếu ổn, hoặc câu cảnh báo nếu không tự thêm được."""
-        if not project.cvat_org_id or not project.cvat_org_slug:
-            return None
-        members = self.members.get(project.cvat_org_id)
-        if members is None:
-            members = {(m.get("user") or {}).get("id"): m.get("is_active", True)
-                       for m in self.client.list_memberships(project.cvat_org_id)}
-            self.members[project.cvat_org_id] = members
-        if members.get(cvat_user_id):
-            return None
-        user = self.client.get_user(cvat_user_id)
-        name = user.get("username", f"#{cvat_user_id}")
-        if cvat_user_id in members:
-            return f"{name} có lời mời vào organization {project.cvat_org_slug} nhưng chưa chấp nhận."
-        if not user.get("email"):
-            return (f"Tài khoản CVAT {name} chưa có email nên không tự mời vào organization "
-                    f"{project.cvat_org_slug} được — thêm tay trên CVAT.")
-        self.client.invite_to_org(project.cvat_org_slug, user["email"], role="worker")
-        members[cvat_user_id] = True
-        return None
 
 
 def push_assignees(jobs, client=None):

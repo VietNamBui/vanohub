@@ -2,17 +2,19 @@ import { AlertCircle, ArrowRight, Eye, EyeOff, Lock01, User01 } from '@untitledu
 import { isAxiosError } from 'axios'
 import { useState, type FormEvent } from 'react'
 import { Button as AriaButton } from 'react-aria-components'
-import { Navigate, useLocation, useNavigate } from 'react-router'
+import { Navigate, useLocation } from 'react-router'
 import { Button } from '@/components/base/buttons/button'
 import { Input } from '@/components/base/input/input'
 import { getErrorMessage } from '../../shared/api/errors'
+import { readLastUser } from './lastUser'
 import { useAuth } from './useAuth'
 
 export default function LoginPage() {
-  const { status, login } = useAuth()
-  const navigate = useNavigate()
+  const { status, user, login } = useAuth()
   const location = useLocation()
   const from = (location.state as { from?: string } | null)?.from ?? '/'
+  // Ai đã dùng trình duyệt này trước khi về trang đăng nhập (đọc một lần, trước khi đăng nhập ghi đè).
+  const [previousUser] = useState(readLastUser)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -20,7 +22,8 @@ export default function LoginPage() {
   const [triedSubmit, setTriedSubmit] = useState(false)
   const [submitting, setSubmitting] = useState(false)
 
-  if (status === 'authenticated') return <Navigate to={from} replace />
+  // Cùng người đăng nhập lại (vd. hết phiên) → quay về trang đang xem; tài khoản khác → trang chủ của tài khoản đó.
+  if (status === 'authenticated') return <Navigate to={user && user.id === previousUser ? from : '/'} replace />
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -32,8 +35,7 @@ export default function LoginPage() {
     setSubmitting(true)
     setError(null)
     try {
-      await login(username.trim(), password)
-      navigate(from, { replace: true })
+      await login(username.trim(), password) // đăng nhập xong → nhánh "authenticated" ở trên tự chuyển trang
     } catch (err) {
       setError(isAxiosError(err) && err.response?.status === 401 ? 'Sai tên đăng nhập hoặc mật khẩu.' : getErrorMessage(err))
     } finally {

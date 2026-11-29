@@ -18,16 +18,66 @@ class JobSerializer(serializers.ModelSerializer):
     max_rework_rounds = serializers.IntegerField(source="project.max_rework_rounds", read_only=True)
     cvat_url = serializers.CharField(read_only=True)
     qc2 = serializers.SerializerMethodField()
+    code = serializers.SerializerMethodField()
+    participants = serializers.SerializerMethodField()
 
     class Meta:
         model = Job
         fields = [
-            "id", "name", "status", "status_label", "stage", "batch", "batch_name", "dataset", "dataset_name",
+            "id", "code", "name", "status", "status_label", "stage", "batch", "batch_name", "dataset", "dataset_name",
             "annotator", "qc1_reviewer", "qc2", "deadline", "is_overdue", "rework_round", "max_rework_rounds",
-            "is_escalated", "is_locked", "frame_count", "object_count",
+            "is_escalated", "is_locked", "frame_count", "object_count", "cvat_start_frame",
             "cvat_job_id", "cvat_task_id", "cvat_stage", "cvat_state", "cvat_url", "updated_at",
+            "assigned_at", "status_changed_at", "annotation_completed_at", "qc1_completed_at", "delivered_at",
+            "participants",
         ]
         read_only_fields = fields
+
+    def get_participants(self, job):
+        """Mọi người đã / đang tham gia job (cột "Nhân sự tham gia"), theo thứ tự Anno → QC1 → QC2.
+
+        [{"user", "role": "Anno"|"QC1"|"QC2", "current": bool}] — current = false là người đã bị gỡ / đổi
+        (lấy từ nhật ký giao việc và các lượt QC2 trước đây).
+        """
+        current = {}
+        if job.annotator_id:
+            current[(job.annotator_id, "Anno")] = True
+        if job.qc1_reviewer_id:
+            current[(job.qc1_reviewer_id, "QC1")] = True
+        sample = _open_sample(job)
+        if sample and sample.auditor_id and sample.result == "pending":
+            current[(sample.auditor_id, "QC2")] = True
+
+        seen = dict.fromkeys(current)
+        events = getattr(job, "assign_events", None)
+        if events is None:
+            events = job.events.filter(action__in=["job.assign", "job.assign_qc2"]).order_by("created_at", "id")
+        for event in events:
+            for data in (event.before or {}, event.after or {}):
+                for field, role in (("annotator", "Anno"), ("qc1_reviewer", "QC1"), ("auditor", "QC2")):
+                    if isinstance(data.get(field), int):
+                        seen.setdefault((data[field], role), None)
+        samples = getattr(job, "all_samples", None)
+        if samples is None:
+            samples = job.audit_samples.all()
+        for past in samples:
+            if past.auditor_id:
+                seen.setdefault((past.auditor_id, "QC2"), None)
+
+        cache = self.context.setdefault("_participant_users", {})
+        missing = {uid for uid, _ in seen if uid not in cache}
+        if missing:
+            cache.update({u.pk: u for u in User.objects.filter(pk__in=missing)})
+        order = {"Anno": 0, "QC1": 1, "QC2": 2}
+        rows = [
+            {"user": UserBriefSerializer(cache[uid]).data, "role": role, "current": (uid, role) in current}
+            for uid, role in seen if uid in cache
+        ]
+        return sorted(rows, key=lambda r: (order[r["role"]], not r["current"]))
+
+    def get_code(self, job):
+        """Mã hiển thị "J-<id CVAT job>" — khớp với số job PM thấy trên CVAT."""
+        return f"J-{job.cvat_job_id or job.pk}"
 
     def get_qc2(self, job):
         """QC2 gắn với mẫu audit, không gắn cứng vào job: chỉ job được lấy mẫu trong audit đang mở mới có auditor."""
@@ -64,14 +114,26 @@ class ReviewErrorBriefSerializer(serializers.Serializer):
 
 class JobDetailSerializer(JobSerializer):
     timeline = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    steps = serializers.SerializerMethodField()
     errors = serializers.SerializerMethodField()
 
     class Meta(JobSerializer.Meta):
-        fields = JobSerializer.Meta.fields + ["timeline", "errors"]
+        fields = JobSerializer.Meta.fields + ["timeline", "history", "steps", "errors"]
         read_only_fields = fields
 
     def get_timeline(self, job):
         return ActivityLogSerializer(job.events.select_related("actor").order_by("created_at", "id"), many=True).data
+
+    def get_history(self, job):
+        """Nhật ký đã diễn giải thành câu (mục "Lịch sử thay đổi"), mới nhất trước."""
+        from .history import job_history
+        return job_history(job)
+
+    def get_steps(self, job):
+        """Mục "Lịch sử": các bước công việc đã qua (kể cả các vòng trả về / làm lại), bước đang làm, bước chưa tới."""
+        from .history import job_steps
+        return job_steps(job)
 
     def get_errors(self, job):
         errors = job.review_errors.select_related("category", "reported_by")
@@ -103,6 +165,17 @@ class AssignSerializer(serializers.Serializer):
         if "annotator" not in attrs and "qc1_reviewer" not in attrs:
             raise serializers.ValidationError("Chọn annotator hoặc người QC1.")
         return attrs
+
+
+class AssignQc2Serializer(serializers.Serializer):
+    auditor = serializers.IntegerField()
+
+    def validate_auditor(self, value):
+        project = self.context["project"]
+        user = User.objects.filter(pk=value).first()
+        if not user or Role.QC2 not in user.get_project_roles(project):
+            raise serializers.ValidationError("Người nhận phải có vị trí QC2 trong organization.")
+        return user
 
 
 class DeadlineSerializer(serializers.Serializer):

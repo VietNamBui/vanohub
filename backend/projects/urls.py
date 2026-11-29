@@ -1,7 +1,7 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
-from . import views
+from . import shell_views, views
 
 # Các route lồng trong dự án dùng tiền tố regex có project_id → view nhận kwargs["project_id"].
 P = r"projects/(?P<project_id>\d+)"
@@ -18,6 +18,13 @@ router.register(f"{P}/guidelines", views.GuidelineViewSet, basename="guideline")
 urlpatterns = [
     path("projects/<int:project_id>/settings/", views.ProjectSettingsView.as_view(), name="project-settings"),
     path("projects/<int:project_id>/members/", views.ProjectMembersView.as_view(), name="project-members"),
+    path("projects/<int:project_id>/members/<int:user_id>/", views.ProjectMemberDetailView.as_view(),
+         name="project-member-detail"),
+    path("projects/<int:project_id>/alerts/", shell_views.ProjectAlertsView.as_view(), name="project-alerts"),
+    path("projects/<int:project_id>/search/", shell_views.ProjectSearchView.as_view(), name="project-search"),
+    path("projects/<int:project_id>/members/<int:user_id>/remind-cvat/", views.RemindCvatLinkView.as_view(),
+         name="project-member-remind-cvat"),
+    path("projects/<int:project_id>/user-search/", views.UserSearchView.as_view(), name="project-user-search"),
     path("projects/<int:project_id>/cvat-sync/", views.ProjectCvatSyncView.as_view(), name="project-cvat-sync"),
     path("projects/<int:project_id>/members/<int:user_id>/credential/", views.MemberCredentialView.as_view(),
          name="project-member-credential"),

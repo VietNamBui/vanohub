@@ -31,4 +31,17 @@ class CurrentUserSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "username", "first_name", "last_name", "email", "role_assignments"]
+        fields = ["id", "username", "first_name", "last_name", "email", "notify_prefs", "role_assignments"]
+
+
+class ProfileSerializer(serializers.ModelSerializer):
+    """Người dùng tự sửa hồ sơ (không đổi được tên tài khoản)."""
+
+    class Meta:
+        model = User
+        fields = ["first_name", "last_name", "email", "notify_prefs"]
+
+    def validate_notify_prefs(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Sai định dạng.")
+        return {k: bool(v) for k, v in value.items() if k in ("progress", "email_digest")}

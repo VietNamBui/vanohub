@@ -29,6 +29,9 @@ class ErrorCategory(models.Model):
     severity = models.CharField(max_length=20, choices=Severity.choices, default=Severity.MINOR)
     applies_to = models.CharField(max_length=10, choices=AppliesTo.choices, default=AppliesTo.BOTH)
     is_active = models.BooleanField(default=True)
+    weight = models.PositiveSmallIntegerField(default=1, help_text="Trọng số điểm trừ")
+    # ĐỀ XUẤT: lỗi bật "Tự trả về" → QC2 ghi lỗi này thì job tự về Anno (không cần QC2 bấm Reject riêng).
+    auto_return = models.BooleanField(default=False)
 
     class Meta:
         ordering = ["name"]
@@ -51,8 +54,16 @@ class Audit(models.Model):
         IN_PROGRESS = "in_progress", "Đang audit"
         COMPLETED = "completed", "Đã chốt"
 
+    class Scope(models.TextChoices):
+        TASK = "task", "Task"
+        JOB = "job", "Job"
+
     project = models.ForeignKey("projects.Project", on_delete=models.CASCADE, related_name="audits")
     batch = models.ForeignKey("projects.Batch", on_delete=models.CASCADE, related_name="audits")
+    scope = models.CharField(max_length=10, choices=Scope.choices, default=Scope.TASK)
+    # QC2 phụ trách cả đợt (PM chọn khi tạo audit / giao QC2). Từng mẫu vẫn có auditor riêng.
+    auditor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name="owned_audits")
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.IN_PROGRESS)
     method = models.CharField(max_length=20, choices=SamplingMethod.choices)
     sampling_rate = models.PositiveSmallIntegerField()
@@ -98,6 +109,8 @@ class AuditSample(models.Model):
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     reviewed_at = models.DateTimeField(null=True, blank=True)
     comment = models.TextField(blank=True)
+    # QC2 đánh dấu từng frame mẫu khi chấm: {"412": {"state": "ok" | "error", "category": id, "note": "..."}}
+    frame_marks = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["id"]

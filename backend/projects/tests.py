@@ -1,5 +1,6 @@
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import Role, RoleAssignment, User
@@ -78,9 +79,26 @@ class DataManagementTests(TestCase):
         self.pm = self.f.client(self.f.pm)
 
     def test_projects_and_tasks_are_not_created_on_vanohub(self):
-        """Project (Dataset) và Task (Batch) đến từ đồng bộ CVAT, không tạo tay."""
+        """Project (Dataset) và Task (Batch) đến từ đồng bộ CVAT, không tạo trên VanoHub."""
         self.assertEqual(self.pm.post(self.f.url("datasets/"), {"name": "X"}, format="json").status_code, 405)
         self.assertEqual(self.pm.post(self.f.url("batches/"), {"name": "X"}, format="json").status_code, 405)
+
+    def test_edit_task_team_assigned_date_and_deadline(self):
+        """Pop-up "Sửa task": chọn team, ngày giao, hạn. Ngày giao cần có team và không sau hạn."""
+        from teams.models import Team
+
+        team = Team.objects.create(project=self.f.project, name="Team A")
+        url = self.f.url(f"batches/{self.f.batch.id}/")
+        response = self.pm.patch(url, {"team": team.id, "assigned_at": "2026-11-20T08:00:00Z",
+                                       "deadline": "2026-12-01T00:00:00Z"}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertTrue(response.data["assigned_at"].startswith("2026-11-20"))
+        late = self.pm.patch(url, {"assigned_at": "2026-12-05T08:00:00Z"}, format="json")
+        self.assertEqual(late.status_code, 400)  # sau hạn
+        cleared = self.pm.patch(url, {"team": None}, format="json")
+        self.assertIsNone(cleared.data["assigned_at"])  # bỏ team → xoá ngày giao
+        orphan = self.pm.patch(url, {"assigned_at": "2026-11-21T08:00:00Z"}, format="json")
+        self.assertEqual(orphan.status_code, 400)  # chưa có team
 
     def test_task_deadline_applies_to_its_unfinished_jobs(self):
         open_job = self.f.job(status=JobStatus.ANNOTATING)
@@ -152,9 +170,10 @@ class DataManagementTests(TestCase):
 class FakeCvat:
     """CVAT giả: 1 organization (#7, owner = user CVAT 50, worker = 77), 1 project (#900), 1 task (#5)."""
 
-    def __init__(self, jobs, owner=50):
+    def __init__(self, jobs, owner=50, objects=7):
         self.jobs = jobs
         self.owner = owner
+        self.objects = objects  # số object CVAT đếm được trong job (đổi được giữa các lần đồng bộ)
         self.pushed = []
 
     def list_organizations(self):
@@ -175,11 +194,17 @@ class FakeCvat:
     def list_task_jobs(self, task_id):
         return self.jobs
 
+    def _get_all(self, path, params=None):  # đồng bộ nhanh: mọi job của organization trong một lệnh
+        return self.jobs if path == "jobs" else []
+
     def count_job_objects(self, job_id):
-        return 7
+        return self.objects
 
     def set_job_assignee(self, job_id, cvat_user_id):
         self.pushed.append((job_id, cvat_user_id))
+
+    def update_job(self, job_id, **fields):
+        self.pushed.append((job_id, fields))
 
 
 class CvatSyncTests(TestCase):
@@ -217,8 +242,10 @@ class CvatSyncTests(TestCase):
         j101 = Job.objects.get(cvat_job_id=101)
         self.assertEqual((j101.status, j101.annotator, j101.frame_count, j101.batch), (JobStatus.ANNOTATING, self.f.ann1, 10, task))
         j102 = Job.objects.get(cvat_job_id=102)
-        self.assertEqual((j102.status, j102.cvat_start_frame), (JobStatus.PENDING_QC2, 10))
-        self.assertEqual(j102.audit_samples.count(), 1)  # vào Chờ QC2 → có lượt QC2
+        # QC1 xong → VanoHub tự chuyển job sang stage acceptance trên CVAT, job vào hàng Chờ QC2.
+        self.assertEqual((j102.status, j102.cvat_start_frame, j102.cvat_stage), (JobStatus.PENDING_QC2, 10, "validation"))  # QC2 ở lại validation (ghi issue được)
+        self.assertIn((102, {"stage": "validation", "state": "new"}), client.pushed)
+        self.assertEqual(j102.audit_samples.count(), 0)  # QC2 chỉ có khi PM bấm Giao QC2
         self.assertFalse(Job.objects.filter(cvat_job_id=103).exists())  # bỏ Ground Truth job
 
     def _linked_fixture(self):
@@ -229,13 +256,228 @@ class CvatSyncTests(TestCase):
         self.f.batch.cvat_task_id = 5
         self.f.batch.save()
 
-    def test_sync_never_overrides_jobs_already_in_qc2(self):
+    def test_sync_never_overrides_delivered_jobs(self):
         self._linked_fixture()
-        job = self.f.job(status=JobStatus.APPROVED, cvat_job_id=201)
+        job = self.f.job(status=JobStatus.DELIVERED, cvat_job_id=201)
         sync.sync_organization(self.f.project, self.f.pm,
                                client=FakeCvat([{"id": 201, "stage": "annotation", "state": "new"}]), count_objects=True)
         job.refresh_from_db()
-        self.assertEqual((job.status, job.object_count), (JobStatus.APPROVED, 7))
+        self.assertEqual((job.status, job.object_count), (JobStatus.DELIVERED, 7))
+
+    def test_quick_sync_picks_up_cvat_state_change_right_away(self):
+        """Anno bấm hoàn thành trên CVAT → lần tải trang kế tiếp (sau vài giây) đã thấy job sang QC1."""
+        from unittest import mock
+
+        from django.utils import timezone
+
+        self._linked_fixture()
+        self.f.project.cvat_org_slug = "acme"
+        self.f.project.cvat_synced_at = timezone.now()  # vừa đồng bộ đầy đủ xong
+        self.f.project.save()
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=301, cvat_stage="annotation", cvat_state="in progress")
+        client = FakeCvat([{"id": 301, "type": "annotation", "stage": "annotation", "state": "completed",
+                            "start_frame": 0, "stop_frame": 9, "assignee": None}])
+        sync._quick_synced_at.pop(self.f.project.pk, None)
+        with mock.patch("cvat_integration.sync.CvatClient", lambda *a, **k: client):
+            sync.sync_if_stale(self.f.project)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.cvat_stage), (JobStatus.PENDING_QC1, "validation"))
+        self.assertIn((301, {"stage": "validation", "state": "new"}), client.pushed)
+
+    def test_quick_sync_falls_back_to_full_sync_for_unknown_jobs(self):
+        self._linked_fixture()
+        self.f.project.cvat_org_slug = "acme"
+        self.f.project.save()
+        client = FakeCvat([{"id": 999, "type": "annotation", "stage": "annotation", "state": "new"}])
+        self.assertIsNone(sync.sync_job_states(self.f.project, client=client))
+
+    def test_status_follows_cvat_stage_and_state(self):
+        self._linked_fixture()
+        # Job ở bước QC1 mà CVAT báo acceptance = QC1 xong → sang QC2 (không bỏ qua QC2 mà duyệt luôn).
+        job = self.f.job(status=JobStatus.PENDING_QC1, cvat_job_id=202)
+        sync.sync_organization(self.f.project, self.f.pm,
+                               client=FakeCvat([{"id": 202, "stage": "acceptance", "state": "completed"}]))
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.PENDING_QC2)
+
+    def test_qc2_completed_on_cvat_passes_the_pending_sample(self):
+        from quality.qc2 import ensure_qc2_sample
+
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=204, frame_count=10)
+        sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        sync.sync_organization(self.f.project, self.f.pm,
+                               client=FakeCvat([{"id": 204, "stage": "acceptance", "state": "completed"}]))
+        job.refresh_from_db()
+        sample.refresh_from_db()
+        self.assertEqual((job.status, sample.result, sample.reviewed_by), (JobStatus.APPROVED, "pass", self.f.qc2))
+
+    def test_annotation_completed_moves_job_to_qc1_and_counts_objects(self):
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=203)
+        client = FakeCvat([{"id": 203, "stage": "annotation", "state": "completed"}])
+        sync.sync_organization(self.f.project, self.f.pm, client=client)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.cvat_stage, job.object_count), (JobStatus.PENDING_QC1, "validation", 7))
+        self.assertIsNotNone(job.annotation_completed_at)
+
+    def test_submission_uses_cvat_time_and_is_recorded_once(self):
+        from datetime import timedelta
+
+        from analytics.production import output_between
+
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=205, annotator=self.f.ann1)
+        submitted = timezone.now() - timedelta(hours=30)  # nộp hôm qua trên CVAT, hôm nay VanoHub mới phát hiện
+        client = FakeCvat([{"id": 205, "stage": "annotation", "state": "completed", "updated_date": submitted.isoformat()}])
+        sync.sync_organization(self.f.project, self.f.pm, client=client)
+        sync.sync_organization(self.f.project, self.f.pm, client=client)  # đồng bộ lặp không nhân đôi
+        job.refresh_from_db()
+        self.assertEqual(job.annotation_completed_at, submitted)
+        first = job.submissions.get()
+        self.assertEqual((first.round, first.submitted_at, first.object_count, first.annotator),
+                         (0, submitted, 7, self.f.ann1))
+        day = submitted.replace(hour=0, minute=0, second=0, microsecond=0)
+        self.assertEqual(output_between(self.f.project, day, day + timedelta(days=1))[self.f.ann1.id]["anno"], 7)
+
+    def _resubmit(self, cvat_job_id, first_count):
+        """Job đã nộp lần đầu 2 ngày trước với `first_count` object, bị trả về, hôm nay nộp lại (CVAT đếm được 7)."""
+        from datetime import timedelta
+
+        from jobs.models import AnnotationSubmission, ObjectCountLog
+
+        self._linked_fixture()
+        first_at = timezone.now() - timedelta(days=2)
+        job = self.f.job(status=JobStatus.REWORK, cvat_job_id=cvat_job_id, annotator=self.f.ann2, rework_round=1,
+                         annotation_completed_at=first_at, object_count=first_count)
+        AnnotationSubmission.objects.create(job=job, annotator=self.f.ann1, round=0, submitted_at=first_at,
+                                            object_count=first_count)
+        ObjectCountLog.objects.create(job=job, annotator=self.f.ann1, counted_at=first_at, object_count=first_count,
+                                      kind="submit")
+        sync.sync_organization(self.f.project, self.f.pm, client=FakeCvat(
+            [{"id": cvat_job_id, "stage": "annotation", "state": "completed", "updated_date": timezone.now().isoformat()}]))
+        return job, first_at
+
+    def test_resubmission_credits_only_added_objects_on_resubmit_day(self):
+        from datetime import timedelta
+
+        from analytics.production import output_between
+
+        job, first_at = self._resubmit(206, first_count=5)  # vẽ thêm 2 object khi sửa
+        self.assertEqual(list(job.submissions.values_list("round", "object_count")), [(0, 5), (1, 7)])
+        today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+        self.assertEqual(output_between(self.f.project, today)[self.f.ann2.id]["anno"], 2)  # người sửa được +2
+        old = output_between(self.f.project, first_at - timedelta(hours=1), first_at + timedelta(hours=1))
+        self.assertEqual(old[self.f.ann1.id]["anno"], 5)  # ngày nộp đầu giữ nguyên
+        self.assertEqual(sum(v["anno"] for v in output_between(self.f.project, first_at - timedelta(hours=1)).values()), 7)
+
+    def test_resubmission_with_removed_objects_subtracts(self):
+        from analytics.production import output_between
+
+        self._resubmit(208, first_count=10)  # xoá 3 object vẽ thừa
+        today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+        self.assertEqual(output_between(self.f.project, today)[self.f.ann2.id]["anno"], -3)
+
+    def test_resubmission_without_changes_adds_nothing(self):
+        from analytics.production import output_between
+
+        self._resubmit(209, first_count=7)
+        today = timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+        self.assertEqual(output_between(self.f.project, today).get(self.f.ann2.id, {}).get("anno", 0), 0)
+
+    def _today(self):
+        return timezone.localtime().replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def test_output_updates_while_working_without_submitting(self):
+        from datetime import timedelta
+
+        from analytics.production import output_between
+
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=210, annotator=self.f.ann1)
+        opened = timezone.now() - timedelta(minutes=40)
+        cvat = FakeCvat([{"id": 210, "stage": "annotation", "state": "in progress", "updated_date": opened.isoformat()}],
+                        objects=0)
+        sync.sync_organization(self.f.project, self.f.pm, client=cvat)  # vừa mở job, chưa vẽ gì
+        cvat.jobs[0]["updated_date"] = (timezone.now() - timedelta(minutes=30)).isoformat()
+        cvat.objects = 4  # Anno vẽ 4 object rồi bấm Save trên CVAT
+        sync.sync_job_states(self.f.project, client=cvat)
+        self.assertEqual(output_between(self.f.project, self._today())[self.f.ann1.id]["anno"], 4)
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.object_count, job.submissions.count()), (JobStatus.ANNOTATING, 4, 0))
+
+        # Anno lưu tiếp trên CVAT (updated_date đổi) → đồng bộ nhanh đếm lại: 9 object, tính thêm 5.
+        cvat.jobs[0]["updated_date"] = timezone.now().isoformat()
+        cvat.objects = 9
+        sync.sync_job_states(self.f.project, client=cvat)
+        self.assertEqual(output_between(self.f.project, self._today())[self.f.ann1.id]["anno"], 9)
+
+        # Chưa lưu lần nào mới (updated_date giữ nguyên) → không đếm lại.
+        cvat.objects = 20
+        sync.sync_job_states(self.f.project, client=cvat)
+        self.assertEqual(list(job.object_logs.values_list("object_count", flat=True)), [0, 4, 9])
+
+    def test_job_first_seen_with_existing_objects_is_not_credited_today(self):
+        from analytics.production import output_between
+
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=213, annotator=self.f.ann1)  # đang làm dở từ trước
+        cvat = FakeCvat([{"id": 213, "stage": "annotation", "state": "in progress",
+                          "updated_date": timezone.now().isoformat()}], objects=15)
+        sync.sync_organization(self.f.project, self.f.pm, client=cvat)
+        self.assertEqual(output_between(self.f.project, self._today()).get(self.f.ann1.id, {}).get("anno", 0), 0)
+        self.assertEqual(job.object_logs.get().kind, "baseline")
+        cvat.jobs[0]["updated_date"] = timezone.now().isoformat()
+        cvat.objects = 18
+        sync.sync_job_states(self.f.project, client=cvat)
+        self.assertEqual(output_between(self.f.project, self._today())[self.f.ann1.id]["anno"], 3)
+
+    def test_work_across_days_counts_on_each_day(self):
+        from datetime import timedelta
+
+        from analytics.production import output_between
+        from jobs.models import ObjectCountLog
+
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=211, annotator=self.f.ann1)
+        yesterday = self._today() - timedelta(hours=5)
+        ObjectCountLog.objects.create(job=job, annotator=self.f.ann1, counted_at=yesterday, object_count=30)
+        sync.sync_organization(self.f.project, self.f.pm, client=FakeCvat(
+            [{"id": 211, "stage": "annotation", "state": "completed", "updated_date": timezone.now().isoformat()}],
+            objects=50))
+        self.assertEqual(output_between(self.f.project, self._today() - timedelta(days=1), self._today())
+                         [self.f.ann1.id]["anno"], 30)  # hôm qua giữ nguyên
+        self.assertEqual(output_between(self.f.project, self._today())[self.f.ann1.id]["anno"], 20)  # hôm nay +20
+
+    def test_objects_changed_by_qc_before_return_are_not_credited(self):
+        from datetime import timedelta
+
+        from analytics.production import output_between
+        from jobs.models import ObjectCountLog
+
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=212, annotator=self.f.ann1)
+        ObjectCountLog.objects.create(job=job, annotator=self.f.ann1, counted_at=timezone.now() - timedelta(days=2),
+                                      object_count=7)
+        cvat = FakeCvat([{"id": 212, "stage": "validation", "state": "rejected",
+                          "updated_date": (timezone.now() - timedelta(minutes=20)).isoformat()}], objects=10)
+        sync.sync_organization(self.f.project, self.f.pm, client=cvat)  # QC1 thêm 3 object rồi trả về
+        self.assertEqual(output_between(self.f.project, self._today()).get(self.f.ann1.id, {}).get("anno", 0), 0)
+        cvat.jobs[0].update(stage="annotation", state="in progress", updated_date=timezone.now().isoformat())
+        cvat.objects = 12  # Anno sửa, vẽ thêm 2
+        sync.sync_job_states(self.f.project, client=cvat)
+        self.assertEqual(output_between(self.f.project, self._today())[self.f.ann1.id]["anno"], 2)
+
+    def test_submission_time_from_cvat_never_in_the_future(self):
+        from datetime import timedelta
+
+        self._linked_fixture()
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=207)
+        future = timezone.now() + timedelta(hours=2)  # đồng hồ CVAT lệch
+        sync.sync_organization(self.f.project, self.f.pm, client=FakeCvat(
+            [{"id": 207, "stage": "annotation", "state": "completed", "updated_date": future.isoformat()}]))
+        job.refresh_from_db()
+        self.assertLessEqual(job.annotation_completed_at, timezone.now())
 
     def test_cvat_rejection_increments_rework_round(self):
         self._linked_fixture()
@@ -403,3 +645,213 @@ class MemberRoleRemovalTests(TestCase):
 
     def test_only_manage_team_can_remove(self):
         self.assertEqual(self._remove(self.f.ann1, "qc1", client=self.f.client(self.f.qc2)).status_code, 403)
+
+
+class FakeOrgCvat:
+    """CVAT giả cho phần thành viên organization: org #7 (slug "acme") đang có các user CVAT trong `members`."""
+
+    def __init__(self, members=(50,), emails=None):
+        self.members = list(members)
+        self.emails = emails or {}
+        self.invited = []
+
+    def list_memberships(self, org_id):
+        return [{"user": {"id": uid}, "is_active": True} for uid in self.members]
+
+    def get_user(self, user_id):
+        return {"id": user_id, "username": f"cvat{user_id}", "email": self.emails.get(user_id, f"u{user_id}@x.local")}
+
+    def invite_to_org(self, org_slug, email, role="worker"):
+        self.invited.append((org_slug, email, role))
+
+
+class CvatMembershipTests(TestCase):
+    """Thành viên organization trên VanoHub ⇒ được thêm vào CVAT organization tương ứng."""
+
+    def setUp(self):
+        from accounts.testing import ProjectFixture, make_user
+        from cvat_integration.models import CvatAccount
+
+        self.f = ProjectFixture()
+        self.f.project.cvat_org_id, self.f.project.cvat_org_slug = 7, "acme"
+        self.f.project.save()
+        self.newbie = make_user("newbie")
+        CvatAccount.objects.create(user=self.newbie, cvat_user_id=88, cvat_username="cvat88")
+
+    def _add(self, fake):
+        from unittest import mock
+
+        with mock.patch("cvat_integration.membership.CvatClient", return_value=fake):
+            return self.f.client(self.f.pm).post(self.f.url("members/"),
+                                                 {"user": self.newbie.id, "roles": ["annotator"]}, format="json")
+
+    def test_adding_member_invites_them_to_cvat_org(self):
+        fake = FakeOrgCvat()
+        response = self._add(fake)
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(fake.invited, [("acme", "u88@x.local", "worker")])
+        self.assertEqual(response.data["cvat_membership"], {"added": ["cvat88"], "warnings": []})
+
+    def test_already_member_is_not_invited_again(self):
+        fake = FakeOrgCvat(members=(50, 88))
+        self._add(fake)
+        self.assertEqual(fake.invited, [])
+
+    def test_cvat_account_without_email_returns_warning(self):
+        fake = FakeOrgCvat(emails={88: ""})
+        response = self._add(fake)
+        self.assertEqual(response.status_code, 201)  # vẫn thêm trên VanoHub
+        self.assertEqual(fake.invited, [])
+        self.assertIn("chưa có email", response.data["cvat_membership"]["warnings"][0])
+
+    def test_member_not_linked_to_cvat_is_skipped(self):
+        from cvat_integration.membership import ensure_org_members
+
+        fake = FakeOrgCvat()
+        self.assertEqual(ensure_org_members(self.f.project, [self.f.ann1], fake), {"added": [], "warnings": []})
+        self.assertEqual(fake.invited, [])
+
+    def test_ensure_all_members_adds_only_missing_linked_ones(self):
+        from accounts.models import RoleAssignment
+        from cvat_integration.membership import ensure_org_members
+
+        RoleAssignment.objects.create(user=self.newbie, project=self.f.project, role="annotator")
+        fake = FakeOrgCvat()
+        result = ensure_org_members(self.f.project, client=fake)
+        self.assertEqual((result["added"], [e for _, e, _ in fake.invited]), (["cvat88"], ["u88@x.local"]))
+
+
+class CvatIssueSyncTests(TestCase):
+    """Issue QC1 ghi trên CVAT → "Số lỗi sai" của Anno."""
+
+    def setUp(self):
+        from accounts.testing import ProjectFixture
+        from cvat_integration.models import CvatAccount
+
+        self.f = ProjectFixture()
+        self.f.project.cvat_org_slug = "acme"
+        self.f.project.save()
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=61, cvat_username="qc1")
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=62, cvat_username="ann1")
+        self.job = self.f.job(status=JobStatus.REWORK, cvat_job_id=501, annotator=self.f.ann1)
+
+    def _fake(self, issues, comments):
+        class Fake:
+            def _get_all(self, path, params=None):
+                return {"issues": issues, "comments": comments}[path]
+        return Fake()
+
+    def _issue(self, iid, owner, resolved=False):
+        return {"id": iid, "job": 501, "frame": 3, "owner": {"id": owner}, "resolved": resolved,
+                "created_date": timezone.now().isoformat()}
+
+    def test_qc1_issues_count_as_annotator_errors(self):
+        from cvat_integration.issues import sync_issues
+
+        fake = self._fake([self._issue(1, 61), self._issue(2, 61, resolved=True), self._issue(3, 62)],
+                          [{"id": 10, "issue": 1, "message": "Lông mày lệch", "created_date": "2026-01-01T00:00:00Z"}])
+        self.assertEqual(sync_issues(self.f.project, fake), {"issues": 3, "issues_created": 3})
+        data = self.f.client(self.f.ann1).get(self.f.url("my/dashboard/")).data["errors"]
+        # Issue #3 do chính Anno viết → không tính.
+        self.assertEqual((data["total"], data["open"], data["resolved"]), (2, 1, 1))
+        self.assertIn("Lông mày lệch", [e["message"] for e in data["recent"]])
+
+    def test_issue_deleted_on_cvat_is_removed(self):
+        from cvat_integration.issues import sync_issues
+        from jobs.models import CvatIssue
+
+        sync_issues(self.f.project, self._fake([self._issue(1, 61), self._issue(2, 61)], []))
+        sync_issues(self.f.project, self._fake([self._issue(1, 61)], []))
+        self.assertEqual(list(CvatIssue.objects.values_list("cvat_issue_id", flat=True)), [1])
+
+
+class _LinkedOrgFixture:
+    """Organization đã gắn CVAT org #7 / project #900 / task #5 (khớp FakeCvat)."""
+
+    def setUp(self):
+        from accounts.testing import ProjectFixture
+
+        self.f = ProjectFixture()
+        self.f.project.cvat_org_id = 7
+        self.f.project.save()
+        self.f.dataset.cvat_project_id = 900
+        self.f.dataset.save()
+        self.f.batch.cvat_task_id = 5
+        self.f.batch.save()
+
+
+class Qc2OnValidationStageTests(_LinkedOrgFixture, TestCase):
+    """Bước QC2 ở stage validation (CVAT chỉ cho ghi issue ở stage này); phân biệt với QC1 bằng trạng thái VanoHub."""
+
+    def _sync(self, job_id, state):
+        cvat = FakeCvat([{"id": job_id, "stage": "validation", "state": state}])
+        sync.sync_organization(self.f.project, self.f.pm, client=cvat)
+        return cvat
+
+    def test_qc1_pass_stays_on_validation_as_pending_qc2(self):
+        job = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=601)
+        cvat = self._sync(601, "completed")
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.cvat_stage, job.cvat_state), (JobStatus.PENDING_QC2, "validation", "new"))
+        self.assertIn((601, {"stage": "validation", "state": "new"}), cvat.pushed)
+
+    def test_qc2_in_progress_on_validation_stays_pending_qc2(self):
+        job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=602)
+        self._sync(602, "in progress")
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.PENDING_QC2)
+
+    def test_qc2_completed_on_validation_approves_and_passes_sample(self):
+        from quality.qc2 import ensure_qc2_sample
+
+        job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=603, frame_count=10)
+        sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        cvat = self._sync(603, "completed")
+        job.refresh_from_db()
+        sample.refresh_from_db()
+        self.assertEqual((job.status, sample.result), (JobStatus.APPROVED, "pass"))
+        self.assertIn((603, {"stage": "acceptance", "state": "completed"}), cvat.pushed)
+
+    def test_qc2_rejected_on_validation_goes_back_to_anno_and_rejects_sample(self):
+        from quality.qc2 import ensure_qc2_sample
+
+        job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=604, frame_count=10)
+        sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        self._sync(604, "rejected")
+        job.refresh_from_db()
+        sample.refresh_from_db()
+        self.assertEqual((job.status, job.rework_round, sample.result), (JobStatus.REWORK, 1, "reject"))
+
+    def test_qc1_rejected_still_goes_back_to_anno(self):
+        job = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=605)
+        self._sync(605, "rejected")
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.rework_round), (JobStatus.REWORK, 1))
+
+
+class QcMovesStageToAcceptanceTests(_LinkedOrgFixture, TestCase):
+    """QC tự chuyển stage sang acceptance trên CVAT = xong bước của mình."""
+
+    def _sync_acceptance(self, job_id, state):
+        cvat = FakeCvat([{"id": job_id, "stage": "acceptance", "state": state}])
+        sync.sync_organization(self.f.project, self.f.pm, client=cvat)
+        return cvat
+
+    def test_qc1_moving_to_acceptance_goes_to_qc2_not_approved(self):
+        job = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=611)
+        cvat = self._sync_acceptance(611, "completed")
+        job.refresh_from_db()
+        self.assertEqual((job.status, job.cvat_stage, job.cvat_state), (JobStatus.PENDING_QC2, "validation", "new"))
+        self.assertIn((611, {"stage": "validation", "state": "new"}), cvat.pushed)
+
+    def test_qc2_moving_to_acceptance_approves_immediately(self):
+        from quality.qc2 import ensure_qc2_sample
+
+        job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=612, frame_count=10)
+        sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        cvat = self._sync_acceptance(612, "new")
+        job.refresh_from_db()
+        sample.refresh_from_db()
+        self.assertEqual((job.status, job.cvat_stage, job.cvat_state, sample.result),
+                         (JobStatus.APPROVED, "acceptance", "completed", "pass"))
+        self.assertIn((612, {"stage": "acceptance", "state": "completed"}), cvat.pushed)

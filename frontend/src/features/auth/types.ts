@@ -14,6 +14,8 @@ export interface CurrentUser {
   first_name: string
   last_name: string
   email: string
+  /** Cài đặt › Thông báo của riêng người dùng. */
+  notify_prefs?: Record<string, boolean>
   role_assignments: RoleAssignment[]
 }
 

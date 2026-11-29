@@ -9,7 +9,7 @@ from .models import Audit, AuditSample, ErrorCategory, ReviewError, Severity
 class ErrorCategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = ErrorCategory
-        fields = ["id", "name", "description", "severity", "applies_to", "is_active"]
+        fields = ["id", "name", "description", "severity", "applies_to", "is_active", "weight", "auto_return"]
 
     def validate_name(self, name):
         qs = ErrorCategory.objects.filter(project=self.context["project"], name=name)
@@ -36,11 +36,17 @@ class SampleJobSerializer(serializers.ModelSerializer):
     batch_name = serializers.CharField(source="batch.name", read_only=True)
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
     cvat_url = serializers.CharField(read_only=True)
+    code = serializers.SerializerMethodField()
+    is_overdue = serializers.BooleanField(read_only=True)
 
     class Meta:
         model = Job
-        fields = ["id", "name", "status", "dataset_name", "batch_name", "annotator", "qc1_reviewer", "rework_round",
-                  "object_count", "frame_count", "cvat_start_frame", "cvat_job_id", "cvat_url"]
+        fields = ["id", "code", "name", "status", "dataset_name", "batch_name", "annotator", "qc1_reviewer",
+                  "rework_round", "object_count", "frame_count", "cvat_start_frame", "cvat_job_id", "cvat_url",
+                  "cvat_stage", "cvat_state", "deadline", "is_overdue", "assigned_at"]
+
+    def get_code(self, job):
+        return f"J-{job.cvat_job_id or job.pk}"
 
 
 class AuditSampleSerializer(serializers.ModelSerializer):
@@ -52,7 +58,7 @@ class AuditSampleSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AuditSample
-        fields = ["id", "audit", "audit_status", "job", "frames", "rework_round", "auditor", "result",
+        fields = ["id", "audit", "audit_status", "job", "frames", "frame_marks", "rework_round", "auditor", "result",
                   "reviewed_by", "reviewed_at", "comment", "errors"]
 
 
@@ -66,10 +72,64 @@ class AuditSerializer(serializers.ModelSerializer):
     rejected = serializers.IntegerField(read_only=True)
     pending = serializers.IntegerField(read_only=True)
 
+    scope = serializers.CharField(read_only=True)
+    auditor = UserBriefSerializer(read_only=True)
+    target = serializers.SerializerMethodField()
+    conclusion = serializers.SerializerMethodField()
+    deadline = serializers.DateTimeField(source="batch.deadline", read_only=True)
+
     class Meta:
         model = Audit
-        fields = ["id", "batch", "batch_name", "dataset_name", "status", "sampling_rate",
-                  "created_at", "completed_at", "sample_count", "passed", "rejected", "pending"]
+        fields = ["id", "batch", "batch_name", "dataset_name", "status", "sampling_rate", "scope", "auditor",
+                  "target", "conclusion", "created_at", "completed_at", "sample_count", "passed", "rejected", "pending",
+                  "deadline"]
+
+    def get_target(self, audit):
+        """Mục tiêu hiển thị: tên task (phạm vi Task) hoặc mã các job (phạm vi Job)."""
+        if audit.scope == Audit.Scope.TASK:
+            return audit.batch.name
+        codes = [f"J-{s.job.cvat_job_id or s.job_id}" for s in audit.samples.all()]
+        return ", ".join(codes[:3]) + (f" +{len(codes) - 3}" if len(codes) > 3 else "") if codes else audit.batch.name
+
+    def get_conclusion(self, audit):
+        from .qc2 import conclusion
+        return conclusion(audit, audit.project.audit_fail_error_rate)
+
+
+class AuditDetailSerializer(AuditSerializer):
+    samples = serializers.SerializerMethodField()
+
+    class Meta(AuditSerializer.Meta):
+        fields = AuditSerializer.Meta.fields + ["samples"]
+
+    def get_samples(self, audit):
+        rows = []
+        for s in audit.samples.select_related("job", "auditor").prefetch_related("errors__category"):
+            reason = s.comment or "; ".join(f"{e.category.name}" + (f" tại {e.location}" if e.location else "")
+                                            for e in s.errors.all())
+            rows.append({
+                "id": s.id, "job": s.job_id, "code": f"J-{s.job.cvat_job_id or s.job_id}", "task": s.job.batch_id,
+                "frames": s.frames, "result": s.result, "reason": reason,
+                "auditor": UserBriefSerializer(s.auditor).data if s.auditor else None,
+            })
+        return rows
+
+
+class CreateAuditSerializer(serializers.Serializer):
+    """"Tạo audit": phạm vi Task (chọn nhiều task) hoặc Job (chọn các job đang Chờ QC2)."""
+
+    scope = serializers.ChoiceField(choices=Audit.Scope.choices)
+    tasks = serializers.ListField(child=serializers.IntegerField(), required=False, default=list)
+    jobs = serializers.ListField(child=serializers.IntegerField(), required=False, default=list)
+    rate = serializers.IntegerField(min_value=10, max_value=100)
+    auditor = serializers.IntegerField()
+
+    def validate(self, attrs):
+        if attrs["scope"] == Audit.Scope.TASK and not attrs["tasks"]:
+            raise serializers.ValidationError("Chọn ít nhất một task.")
+        if attrs["scope"] == Audit.Scope.JOB and not attrs["jobs"]:
+            raise serializers.ValidationError("Chọn ít nhất một job.")
+        return attrs
 
 
 class ErrorInputSerializer(serializers.Serializer):
@@ -89,6 +149,17 @@ class ErrorInputSerializer(serializers.Serializer):
 class RejectSerializer(serializers.Serializer):
     errors = ErrorInputSerializer(many=True, allow_empty=False)
     comment = serializers.CharField(required=False, allow_blank=True, default="")
+    # Trả về cho: "anno" — Anno sửa nhãn rồi đi lại QC1; "qc1" — QC1 kiểm lại (job về bước QC1).
+    to = serializers.ChoiceField(choices=["anno", "qc1"], required=False, default="anno")
+
+
+class FrameMarkSerializer(serializers.Serializer):
+    """QC2 đánh dấu một frame mẫu: ok = đã xem không lỗi, error = có lỗi (kèm danh mục + ghi chú), none = bỏ."""
+
+    frame = serializers.IntegerField()
+    state = serializers.ChoiceField(choices=["ok", "error", "none"])
+    category = serializers.IntegerField(required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
 
 
 class PassSerializer(serializers.Serializer):

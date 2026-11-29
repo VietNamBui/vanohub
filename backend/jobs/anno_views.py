@@ -1,0 +1,269 @@
+"""Màn hình Annotator (thiết kế uxui_anno.pdf): Dashboard Anno · Job của tôi · Nộp / Nộp lại.
+
+Mọi API chỉ thấy job mà người gọi đang là Anno (job.annotator = mình).
+
+Nhóm "Job của tôi" (ĐỀ XUẤT, chưa chốt):
+- Đang làm  = job ở bước Anno, chưa từng bị trả về;
+- Cần sửa   = job ở bước Anno sau khi bị QC1 / QC2 trả về (vòng rework > 0, chưa nộp lại);
+- Đã nộp    = job đã qua bước Anno (đang QC1, chờ QC2, đã duyệt, đã bàn giao).
+"""
+
+from datetime import datetime, time, timedelta
+
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from accounts.permissions import Cap, ProjectScopedViewMixin
+from analytics.metrics import period_start
+from analytics.production import daily_output, kpi_line, kpi_targets, output_between, start_of_today
+from cvat_integration.client import CvatError
+from cvat_integration.issues import qc1_errors
+from cvat_integration.sync import sync_if_stale
+from quality.models import ReviewError
+
+from .models import STAGE_STATUSES, AnnotationSubmission, Job, JobStatus
+from .serializers import JobDetailSerializer, JobSerializer
+from .submissions import record_submission
+from .transitions import cvat_client_for, move_job, start_job
+
+ANNO_STATUSES = set(STAGE_STATUSES["annotation"])
+
+
+def bucket(job):
+    if job.status in ANNO_STATUSES:
+        return "fix" if job.rework_round > 0 else "doing"
+    return "submitted"
+
+
+def last_return(job):
+    """Lần bị trả về gần nhất: {"stage": "QC1" | "QC2", "by", "at", "note"} — None nếu chưa từng bị trả về."""
+    log = (job.events.filter(Q(action="job.status", after__status=JobStatus.REWORK) | Q(action="qc2.reject", after__status=JobStatus.REWORK))
+           .select_related("actor").order_by("-created_at", "-id").first())
+    if log is None:
+        return None
+    before = (log.before or {}).get("status")
+    stage = "QC1" if log.action == "job.status" and before in STAGE_STATUSES["qc1"] else "QC2"
+    by_id = (log.after or {}).get("by")
+    by = None
+    if by_id:
+        from accounts.models import User
+        by = User.objects.filter(pk=by_id).first()
+    by = by or log.actor or (job.qc1_reviewer if stage == "QC1" else None)
+    # Lỗi QC ghi quanh thời điểm trả về (cùng bước) → nội dung cần sửa.
+    window = (log.created_at - timedelta(hours=1), log.created_at + timedelta(hours=1))
+    errors = ReviewError.objects.filter(job=job, stage=stage.lower(), created_at__range=window).select_related("category")
+    parts = []
+    for error in errors.order_by("created_at"):
+        text = error.category.name
+        if error.location:
+            text += f" · frame {error.location}"
+        if error.description:
+            text += f". {error.description}"
+        parts.append(text)
+    return {
+        "stage": stage,
+        "by": {"id": by.id, "username": by.username, "full_name": by.get_full_name() or by.username} if by else None,
+        "at": log.created_at,
+        "note": "\n".join(parts) or (log.note if log.note and "CVAT" not in log.note else ""),
+        "issues": job_issues(job),
+    }
+
+
+def job_issues(job):
+    """Issue QC ghi trên CVAT vào job (không tính issue chính Anno tự ghi): chưa sửa trước, rồi theo frame."""
+    rows = (job.cvat_issues.exclude(owner_id=job.annotator_id) if job.annotator_id else job.cvat_issues.all())
+    rows = sorted(rows.select_related("owner"), key=lambda i: (i.resolved, i.frame, i.created_at))
+    return [{"id": i.cvat_issue_id, "frame": i.frame, "message": i.message, "resolved": i.resolved,
+             "created_at": i.created_at,
+             "by": (i.owner.get_full_name() or i.owner.username) if i.owner else None} for i in rows]
+
+
+def _my_jobs(view):
+    return (Job.objects.filter(project=view.project, annotator=view.request.user)
+            .select_related("project", "batch", "dataset", "annotator", "qc1_reviewer"))
+
+
+class MyJobsView(ProjectScopedViewMixin, APIView):
+    """GET Job của tôi: [{...job, "bucket"}] + số lượng mỗi nhóm."""
+
+    required_capabilities = {"*": Cap.ANNOTATE}
+
+    def get(self, request, project_id):
+        sync_if_stale(self.project, request.user)
+        jobs = list(_my_jobs(self).order_by("deadline", "id"))
+        data = JobSerializer(jobs, many=True, context={"request": request}).data
+        for row, job in zip(data, jobs):
+            row["bucket"] = bucket(job)
+        counts = {key: sum(1 for j in jobs if bucket(j) == key) for key in ("doing", "submitted", "fix")}
+        order = {"fix": 0, "doing": 1, "submitted": 2}
+        data = sorted(data, key=lambda r: order[r["bucket"]])
+        return Response({"results": data, "counts": {"all": len(jobs), **counts}})
+
+
+class MyJobDetailView(ProjectScopedViewMixin, APIView):
+    required_capabilities = {"*": Cap.ANNOTATE}
+
+    def get(self, request, project_id, pk):
+        sync_if_stale(self.project, request.user)  # số object / trạng thái mới nhất từ CVAT (Anno vừa lưu)
+        job = get_object_or_404(_my_jobs(self), pk=pk)
+        data = JobDetailSerializer(job, context={"request": request}).data
+        data["bucket"] = bucket(job)
+        data["last_return"] = last_return(job) if job.rework_round else None
+        return Response(data)
+
+
+class MyJobSubmitView(ProjectScopedViewMixin, APIView):
+    """POST Nộp / Nộp lại: job chuyển sang Chờ QC1 (stage validation trên CVAT), người giữ job đổi sang QC1.
+
+    Tương đương bấm "Finish the job" trên CVAT. CVAT lỗi → không đổi gì, báo lỗi để Anno thử lại
+    (tránh lệch: VanoHub đã "Chờ QC1" mà CVAT vẫn ở annotation).
+    """
+
+    required_capabilities = {"*": Cap.ANNOTATE}
+
+    def post(self, request, project_id, pk):
+        with transaction.atomic():
+            job = get_object_or_404(_my_jobs(self).select_for_update(of=("self",)), pk=pk)
+            if job.annotator_id != request.user.id:
+                raise PermissionDenied("Bạn không còn phụ trách job này.")
+            if job.is_locked:
+                raise ValidationError("Job đang bị khoá (quá hạn). Liên hệ PM để được mở lại.")
+            if job.status not in ANNO_STATUSES:
+                raise ValidationError("Job đã được nộp.")
+            resubmit = job.rework_round > 0
+            client = cvat_client_for(job)
+            move_job(job, "validation", "new", request.user,
+                     f"Anno {'nộp lại' if resubmit else 'nộp'} trên VanoHub → chuyển sang QC1", client)
+            if client is not None:
+                try:  # sản lượng Anno = số object của job lúc nộp
+                    job.object_count = client.count_job_objects(job.cvat_job_id)
+                except CvatError:
+                    pass
+            job.annotation_completed_at = timezone.now()
+            job.save()
+            record_submission(job, job.annotation_completed_at, job.object_count, AnnotationSubmission.Source.VANOHUB)
+        job = get_object_or_404(_my_jobs(self), pk=pk)
+        data = JobDetailSerializer(job, context={"request": request}).data
+        data["bucket"] = bucket(job)
+        data["last_return"] = None
+        return Response(data)
+
+
+class MyJobStartView(ProjectScopedViewMixin, APIView):
+    """POST Anno bấm "Mở CVAT": job new / bị trả về → in progress (Đang annotate)."""
+
+    required_capabilities = {"*": Cap.ANNOTATE}
+
+    def post(self, request, project_id, pk):
+        with transaction.atomic():
+            job = get_object_or_404(_my_jobs(self).select_for_update(of=("self",)), pk=pk)
+            if job.status in ANNO_STATUSES and not job.is_locked:
+                start_job(job, "annotation", request.user, "Anno mở CVAT → bắt đầu làm (in progress)")
+        return Response({"cvat_state": job.cvat_state, "status": job.status})
+
+
+def _week_label(day):
+    return f"T{day.isocalendar()[1]}"
+
+
+class MyDashboardView(ProjectScopedViewMixin, APIView):
+    """GET Dashboard Anno (công thức ĐỀ XUẤT, chưa chốt — xem docstring từng mục)."""
+
+    required_capabilities = {"*": Cap.ANNOTATE}
+
+    def get(self, request, project_id):
+        project, user = self.project, request.user
+        sync_if_stale(project, request.user)  # Anno vừa lưu trên CVAT → sản lượng hôm nay cập nhật ngay
+        targets = kpi_targets(project)
+        today_output = output_between(project, start_of_today()).get(user.id, {})
+        days = max(7, min(int(request.query_params.get("days", 14) or 14), 31))
+        mine = Job.objects.filter(project=project, annotator=user)
+
+        return Response({
+            "unit": _unit(project),
+            "kpi_today": kpi_line("anno", today_output, targets),
+            # Sản lượng = tổng object của các job nộp trong ngày.
+            "daily": [{"date": row["date"], "value": row["anno"]} for row in daily_output(project, user.id, days)],
+            "target": targets["anno"],
+            # Số lỗi sai: issue QC1 ghi trên CVAT vào job của mình, 30 ngày (1 issue = 1 lỗi).
+            "errors": _errors(project, user),
+            "fpy": _fpy(project, mine),
+            "on_time": _on_time(mine),
+            "held": _held(mine),
+        })
+
+
+def _errors(project, user, days=30):
+    issues = list(qc1_errors(project, user, period_start(days)).order_by("-created_at"))
+    open_count = sum(1 for i in issues if not i.resolved)
+    return {
+        "days": days, "total": len(issues), "open": open_count, "resolved": len(issues) - open_count,
+        "recent": [{"id": i.cvat_issue_id, "job_id": i.job_id, "code": f"J-{i.job.cvat_job_id or i.job_id}",
+                    "frame": i.frame, "message": i.message, "resolved": i.resolved, "created_at": i.created_at}
+                   for i in issues[:20]],
+    }
+
+
+def _unit(project):
+    kind = (project.data_type or "").lower()
+    return "cuboid" if "cuboid" in kind or "3d" in kind or "lidar" in kind else "object"
+
+
+def _fpy(project, jobs, weeks=6):
+    """FPY cá nhân theo tuần: trong số job của mình QC1 cho đạt trong tuần, bao nhiêu % chưa từng bị trả về."""
+    from analytics.metrics import qc1_decisions, status_events
+
+    today = timezone.localtime().date()
+    monday = today - timedelta(days=today.weekday())
+    first = monday - timedelta(weeks=weeks - 1)
+    start = timezone.make_aware(datetime.combine(first, time.min))
+    job_ids = list(jobs.values_list("pk", flat=True))
+    passed, _ = qc1_decisions(status_events(project, job_ids, start))
+    reworked = {j for j, _, after, _ in status_events(project, job_ids, project.created_at) if after == JobStatus.REWORK}
+    rows = []
+    for i in range(weeks):
+        week_start = first + timedelta(weeks=i)
+        in_week = {j for j, at in passed if week_start <= timezone.localtime(at).date() < week_start + timedelta(weeks=1)}
+        ok = len(in_week - reworked)
+        rows.append({"week": _week_label(week_start), "passed": len(in_week), "first_pass": ok,
+                     "value": round(ok * 100 / len(in_week), 1) if in_week else None})
+    current = rows[-1]
+    previous = next((r["value"] for r in reversed(rows[:-1]) if r["value"] is not None), None)
+    return {"weeks": rows, "value": current["value"], "passed": current["passed"], "first_pass": current["first_pass"],
+            "week": current["week"],
+            "delta": round(current["value"] - previous, 1) if current["value"] is not None and previous is not None else None}
+
+
+def _on_time(jobs, weeks=5):
+    """Nộp đúng hạn: job đã nộp (qua bước Anno) trong `weeks` tuần, nộp trước hạn của job."""
+    today = timezone.localtime().date()
+    monday = today - timedelta(days=today.weekday())
+    first = monday - timedelta(weeks=weeks - 1)
+    rows = {(first + timedelta(weeks=i)): {"week": _week_label(first + timedelta(weeks=i)), "on_time": 0, "late": 0}
+            for i in range(weeks)}
+    for done_at, deadline in jobs.filter(annotation_completed_at__isnull=False).values_list("annotation_completed_at", "deadline"):
+        day = timezone.localtime(done_at).date()
+        week = day - timedelta(days=day.weekday())
+        if week in rows:
+            rows[week]["on_time" if deadline is None or done_at <= deadline else "late"] += 1
+    data = list(rows.values())
+    on_time = sum(r["on_time"] for r in data)
+    total = on_time + sum(r["late"] for r in data)
+    best = max(data, key=lambda r: r["on_time"]) if total else None
+    return {"weeks": data, "on_time": on_time, "total": total,
+            "value": round(on_time * 100 / total, 1) if total else None,
+            "best_week": best["week"] if best and best["on_time"] else None}
+
+
+def _held(jobs):
+    held = list(jobs.filter(status__in=STAGE_STATUSES["annotation"], is_locked=False).order_by("deadline", "id"))
+    rows = [{"id": j.pk, "code": f"J-{j.cvat_job_id or j.pk}", "bucket": bucket(j), "deadline": j.deadline,
+             "is_overdue": j.is_overdue, "status": j.status} for j in held]
+    rows.sort(key=lambda r: r["bucket"] != "fix")
+    return {"total": len(rows), "fix": sum(1 for r in rows if r["bucket"] == "fix"),
+            "doing": sum(1 for r in rows if r["bucket"] == "doing"), "jobs": rows[:3]}

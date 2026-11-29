@@ -53,11 +53,30 @@ class Qc2ReviewTests(TestCase):
         self.job = self.f.job(frame_count=10)
         self.sample = ensure_qc2_sample(self.job)
 
-    def test_audits_are_read_only(self):
-        response = self.pm.post(self.f.url("audits/"), {"batch": self.f.batch.id}, format="json")
-        self.assertEqual(response.status_code, 405)
+    def test_only_pm_creates_audits(self):
+        body = {"scope": "task", "tasks": [self.f.batch.id], "rate": 30, "auditor": self.f.qc2.id}
+        self.assertEqual(self.qc2.post(self.f.url("audits/"), body, format="json").status_code, 403)
         listed = self.pm.get(self.f.url("audits/")).data
         self.assertEqual((len(listed), listed[0]["sample_count"]), (1, 1))
+
+    def test_task_audit_assigns_waiting_and_future_qc2_jobs(self):
+        """Audit phạm vi Task: job đang Chờ QC2 và job vào Chờ QC2 về sau đều tự giao cho QC2 đã chọn."""
+        from cvat_integration.workflow import apply_cvat_job
+
+        other = self.f.job(frame_count=10, status=JobStatus.PENDING_QC1, cvat_job_id=901)
+        body = {"scope": "task", "tasks": [self.f.batch.id], "rate": 30, "auditor": self.f.qc2.id}
+        response = self.pm.post(self.f.url("audits/"), body, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual((response.data[0]["scope"], response.data[0]["sampling_rate"]), ("task", 30))
+        apply_cvat_job(other, {"id": 901, "stage": "acceptance", "state": "new", "start_frame": 0, "stop_frame": 9})
+        other.save()
+        sample = other.audit_samples.get()
+        self.assertEqual((sample.auditor, len(sample.frames)), (self.f.qc2, 3))
+
+    def test_audit_closes_with_verdict_when_all_samples_judged(self):
+        self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/pass/"), {}, format="json")
+        audit = self.pm.get(self.f.url("audits/")).data[0]
+        self.assertEqual((audit["status"], audit["conclusion"]["verdict"]), ("completed", "pass"))
 
     def test_qc2_passes_job(self):
         listed = self.qc2.get(self.f.url("audit-samples/?result=pending")).data
@@ -160,3 +179,50 @@ class Qc2ScreensTests(TestCase):
         self.assertEqual(len(data["trend"]), 7)
         self.assertEqual(data["trend"][-1]["audited"], 1)
         self.assertEqual(data["audit_speed"]["status"], "pending_definition")
+
+
+class Qc2WorkScreenTests(TestCase):
+    """Trang chấm audit của QC2: đánh dấu frame mẫu, trả về cho QC1 kiểm lại, dashboard QC2."""
+
+    def setUp(self):
+        self.f = ProjectFixture()
+        self.qc2 = self.f.client(self.f.qc2)
+        self.job = self.f.job(frame_count=10)
+        self.sample = ensure_qc2_sample(self.job, auditor=self.f.qc2)
+
+    def test_mark_frames_ok_error_and_clear(self):
+        frame = self.sample.frames[0]
+        url = self.f.url(f"audit-samples/{self.sample.id}/mark/")
+        self.assertEqual(self.qc2.post(url, {"frame": frame, "state": "error"}, format="json").status_code, 400)
+        body = {"frame": frame, "state": "error", "category": self.f.category.id, "note": "cuboid dài"}
+        marks = self.qc2.post(url, body, format="json").data["frame_marks"]
+        self.assertEqual(marks[str(frame)]["category_name"], self.f.category.name)
+        self.assertEqual(self.qc2.post(url, {"frame": 99999, "state": "ok"}, format="json").status_code, 400)
+        marks = self.qc2.post(url, {"frame": frame, "state": "none"}, format="json").data["frame_marks"]
+        self.assertEqual(marks, {})
+
+    def test_return_to_qc1_for_recheck(self):
+        body = {"errors": [{"category": self.f.category.id, "location": "#3", "description": "x"}],
+                "comment": "QC1 xem lại", "to": "qc1"}
+        response = self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/reject/"), body, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        job = Job.objects.get(pk=self.job.pk)
+        self.assertEqual((job.status, job.rework_round), (JobStatus.PENDING_QC1, 1))
+        steps = self.f.client(self.f.pm).get(self.f.url(f"jobs/{job.id}/")).data["steps"]
+        self.assertIn("QC2 trả về QC1", [s["label"] for s in steps])
+        # Hàng đợi QC1: job vào nhóm "Cần kiểm lại", kèm lý do QC2.
+        qc1 = self.f.client(self.f.qc1)
+        row = next(r for r in qc1.get(self.f.url("qc1/jobs/")).data["results"] if r["id"] == job.id)
+        self.assertEqual(row["bucket"], "recheck")
+        detail = qc1.get(self.f.url(f"qc1/jobs/{job.id}/")).data
+        self.assertEqual((detail["last_return"]["stage"], detail["last_return"]["note"]), ("QC2", "QC1 xem lại"))
+
+    def test_dashboard_counts_frames_and_today(self):
+        self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/mark/"),
+                      {"frame": self.sample.frames[0], "state": "ok"}, format="json")
+        data = self.qc2.get(self.f.url("qc2/dashboard/")).data
+        self.assertEqual((data["current"]["total"], data["current"]["viewed"]), (len(self.sample.frames), 1))
+        self.assertEqual(data["open_audits"]["total"], 1)
+        self.assertEqual([j["id"] for j in data["jobs"]], [self.job.id])
+        self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/pass/"), {}, format="json")
+        self.assertEqual(self.qc2.get(self.f.url("qc2/dashboard/")).data["kpi_today"]["value"], 1)

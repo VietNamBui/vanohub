@@ -3,6 +3,7 @@ import { setSessionExpiredHandler } from '../../shared/api/client'
 import { tokenStorage } from '../../shared/api/tokenStorage'
 import { fetchCurrentUser, obtainTokens } from './api'
 import { AuthContext, type AuthStatus } from './authContext'
+import { rememberUser } from './lastUser'
 import type { CurrentUser } from './types'
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -24,6 +25,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!tokenStorage.getAccess()) return
     fetchCurrentUser().then(
       (me) => {
+        rememberUser(me.id)
         setUser(me)
         setStatus('authenticated')
       },
@@ -38,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const tokens = await obtainTokens(username, password)
     tokenStorage.save(tokens.access, tokens.refresh)
     const me = await fetchCurrentUser()
+    rememberUser(me.id)
     setUser(me)
     setStatus('authenticated')
   }, [])
@@ -48,7 +51,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('anonymous')
   }, [])
 
-  const value = useMemo(() => ({ status, user, login, logout }), [status, user, login, logout])
+  /** Tải lại thông tin người dùng (sau khi tự sửa hồ sơ). */
+  const refreshUser = useCallback(async () => setUser(await fetchCurrentUser()), [])
+
+  const value = useMemo(() => ({ status, user, login, logout, refreshUser }), [status, user, login, logout, refreshUser])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

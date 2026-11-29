@@ -1,0 +1,64 @@
+"""Đồng bộ issue (ghi chú lỗi QC trên CVAT) về VanoHub — nguồn cho "Số lỗi sai" của Anno.
+
+Mỗi lượt đồng bộ đầy đủ: 2 lệnh CVAT cho cả organization (danh sách issue + danh sách comment).
+Thêm issue mới, cập nhật trạng thái đã xử lý / nội dung, xoá issue không còn trên CVAT.
+"""
+
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+
+from accounts.models import Role, RoleAssignment
+from jobs.models import CvatIssue, Job
+
+from .models import CvatAccount
+
+
+def sync_issues(project, client):
+    """Trả về {"issues": tổng số, "issues_created": số mới}."""
+    if not project.cvat_org_slug:
+        return {"issues": 0, "issues_created": 0}
+    scope = {"org": project.cvat_org_slug}
+    issues = client._get_all("issues", scope)
+    first_comment = {}
+    for comment in sorted(client._get_all("comments", scope), key=lambda c: (c.get("created_date") or "", c["id"])):
+        first_comment.setdefault(comment.get("issue"), comment.get("message") or "")
+
+    jobs = {j.cvat_job_id: j for j in Job.objects.filter(project=project, cvat_job_id__isnull=False)}
+    users = {a.cvat_user_id: a.user_id for a in CvatAccount.objects.all()}
+    existing = {i.cvat_issue_id: i for i in CvatIssue.objects.filter(job__project=project)}
+    created = 0
+    seen = set()
+    for issue in issues:
+        job = jobs.get(issue.get("job"))
+        if job is None:
+            continue
+        seen.add(issue["id"])
+        owner_cvat = (issue.get("owner") or {}).get("id")
+        fields = {
+            "job": job,
+            "frame": issue.get("frame") or 0,
+            "owner_cvat_id": owner_cvat,
+            "owner_id": users.get(owner_cvat),
+            "message": first_comment.get(issue["id"], ""),
+            "resolved": bool(issue.get("resolved")),
+            "created_at": parse_datetime(issue.get("created_date") or "") or timezone.now(),
+        }
+        row = existing.get(issue["id"])
+        if row is None:
+            # Lỗi tính cho Anno đang giữ job lúc VanoHub thấy issue này.
+            CvatIssue.objects.create(cvat_issue_id=issue["id"], annotator_id=job.annotator_id, **fields)
+            created += 1
+        elif any(getattr(row, k) != v for k, v in fields.items() if k != "job"):
+            for key, value in fields.items():
+                setattr(row, key, value)
+            row.save()
+    CvatIssue.objects.filter(job__project=project).exclude(cvat_issue_id__in=seen).delete()
+    return {"issues": len(seen), "issues_created": created}
+
+
+def qc1_errors(project, annotator, since):
+    """Issue tính là lỗi của `annotator` từ `since`: người viết có vai trò QC1 trong organization và không phải
+    chính Anno đó (ĐỀ XUẤT)."""
+    qc1 = RoleAssignment.objects.filter(project=project, role=Role.QC1).values("user")
+    return (CvatIssue.objects.filter(job__project=project, annotator=annotator, created_at__gte=since, owner__in=qc1)
+            .exclude(owner=annotator).select_related("job"))

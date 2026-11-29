@@ -12,10 +12,12 @@ export function RequireCap({ cap, children }: { cap: Capability | Capability[]; 
   return <>{children}</>
 }
 
-/** Trang mặc định khi vào dự án: PM → Tổng quan, QC2 → Job audit, còn lại → Hướng dẫn. */
+/** Trang mặc định khi vào organization: PM → Dashboard, QC2 → Dashboard QC2, QC1 → Dashboard QC1, Anno → Dashboard Anno, còn lại → Hướng dẫn. */
 export function ProjectIndexRedirect() {
   const { can } = useProject()
-  if (can('view_dashboard')) return <Navigate to="overview" replace />
+  if (can('view_dashboard')) return <Navigate to="dashboard" replace />
   if (can('perform_audit')) return <Navigate to="qc2/dashboard" replace />
+  if (can('review_qc1')) return <Navigate to="qc1/dashboard" replace />
+  if (can('annotate')) return <Navigate to="anno/dashboard" replace />
   return <Navigate to="guidelines" replace />
 }

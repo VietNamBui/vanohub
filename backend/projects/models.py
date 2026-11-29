@@ -41,6 +41,7 @@ class Project(models.Model):
     cvat_org_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     cvat_org_slug = models.CharField(max_length=60, blank=True)
     cvat_synced_at = models.DateTimeField(null=True, blank=True)
+    data_type = models.CharField(max_length=60, blank=True, help_text="Loại dữ liệu, vd. Cuboid 3D")
 
     # --- Cấu hình Rework & Sampling (PM-10) ---
     max_rework_rounds = models.PositiveSmallIntegerField(
@@ -59,9 +60,25 @@ class Project(models.Model):
     # --- Ngưỡng chất lượng (PM-11). Công thức KPI chưa chốt → chỉ lưu ngưỡng. ---
     quality_cl_threshold = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     defect_rate_threshold = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
-    kpi_annotation_target = models.PositiveIntegerField(null=True, blank=True, help_text="Object / ngày")
-    kpi_qc1_target = models.PositiveIntegerField(null=True, blank=True, help_text="Job / ngày")
-    kpi_qc2_target = models.PositiveIntegerField(null=True, blank=True, help_text="Job / ngày")
+    # KPI sản lượng mỗi người mỗi ngày (mặc định theo thiết kế: 400 object, 8 job QC1, 5 job QC2).
+    kpi_annotation_target = models.PositiveIntegerField(default=400, help_text="Object / ngày")
+    kpi_qc1_target = models.PositiveIntegerField(default=8, help_text="Job / ngày")
+    kpi_qc2_target = models.PositiveIntegerField(default=5, help_text="Job / ngày")
+    # ĐỀ XUẤT: "Quá tải" = đang giữ từ N job trở lên; job quá hạn quá N giờ thì tự khoá (nếu task bật).
+    overload_job_threshold = models.PositiveSmallIntegerField(default=5)
+    auto_lock_after_hours = models.PositiveSmallIntegerField(default=24)
+
+    # --- KPI chất lượng & ngưỡng tự động (Cấu hình › KPI & Ngưỡng; giá trị mặc định theo thiết kế) ---
+    kpi_fpy_target = models.PositiveSmallIntegerField(default=90, help_text="% job qua QC1 ngay lần đầu (tối thiểu)")
+    kpi_qc1_return_max = models.PositiveSmallIntegerField(default=8, help_text="% job QC1 trả về (tối đa)")
+    kpi_qc2_pass_min = models.PositiveSmallIntegerField(default=95, help_text="% job đạt audit QC2 (tối thiểu)")
+    kpi_qc1_miss_max = models.PositiveSmallIntegerField(default=3, help_text="% lỗi QC2 bắt được mà QC1 cho qua (tối đa)")
+    audit_fail_error_rate = models.PositiveSmallIntegerField(default=5, help_text="Audit Không đạt khi tỉ lệ lỗi > %")
+    rework_warn_per_week = models.PositiveSmallIntegerField(default=3, help_text="Cảnh báo khi bị trả về > N lần/tuần")
+    # Bật / tắt từng loại thông báo cho PM: {"<sự kiện>": {"app": bool, "email": bool}} (Cấu hình › Chung).
+    notification_prefs = models.JSONField(default=dict, blank=True)
+    # Khoá các thông báo đã gửi email (lệnh send_alert_emails) — không gửi lặp.
+    emailed_alert_keys = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -85,6 +102,10 @@ class Dataset(models.Model):
     status = models.CharField(max_length=20, choices=DataStatus.choices, default=DataStatus.ACTIVE)
     cvat_project_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
+    deadline = models.DateTimeField(null=True, blank=True, help_text="Hạn bàn giao; hạn task không được muộn hơn")
+    # % frame QC2 riêng cho project này (Cấu hình › Audit › Ghi đè theo Project). Trống = theo organization.
+    sampling_rate_override = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(10), MaxValueValidator(100)])
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -114,6 +135,10 @@ class Batch(models.Model):
     deadline = models.DateTimeField(null=True, blank=True)
     # Team phụ trách batch. Chỉ ghi nhận (chưa tự giao job cho thành viên team).
     team = models.ForeignKey("teams.Team", on_delete=models.SET_NULL, null=True, blank=True, related_name="batches")
+    assigned_at = models.DateTimeField(null=True, blank=True, help_text="Ngày giao task cho team")
+    priority = models.CharField(max_length=10, default="normal",
+                                choices=[("low", "Thấp"), ("normal", "Thường"), ("high", "Cao")])
+    auto_lock_overdue = models.BooleanField(default=False, help_text="Tự khoá job quá hạn để giao lại")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )

@@ -6,8 +6,11 @@ export interface ProjectSummary {
   id: number
   name: string
   description: string
+  /** Loại dữ liệu của organization, vd. "Cuboid 3D". */
+  data_type: string
   created_at: string
   my_roles: Role[] // vai trò có hiệu lực (đã gồm PM → QC2)
+  member_count: number
 }
 
 export interface ProjectDetail extends ProjectSummary {
@@ -23,15 +26,36 @@ export interface ProjectDetail extends ProjectSummary {
 export type SamplingMethod = 'random' | 'stratified'
 export type StratifyBy = 'annotator' | 'qc1_reviewer' | 'dataset'
 
+export interface NotificationPref {
+  label: string
+  app: boolean
+  email: boolean
+}
+
+/** Cấu hình organization (GET/PATCH /settings/): Chung · KPI & Ngưỡng · Audit. */
 export interface ProjectSettings {
+  name: string
+  data_type: string
+  description: string
   max_rework_rounds: number
-  /** % số frame của mỗi job QC2 kiểm (mọi job qua QC1 đều được kiểm). */
+  /** % số frame QC2 kiểm mặc định mỗi job. */
   sampling_rate: number
   quality_cl_threshold: string | null
   defect_rate_threshold: string | null
-  kpi_annotation_target: number | null
-  kpi_qc1_target: number | null
-  kpi_qc2_target: number | null
+  kpi_annotation_target: number
+  kpi_qc1_target: number
+  kpi_qc2_target: number
+  kpi_fpy_target: number
+  kpi_qc1_return_max: number
+  kpi_qc2_pass_min: number
+  kpi_qc1_miss_max: number
+  auto_lock_after_hours: number
+  audit_fail_error_rate: number
+  rework_warn_per_week: number
+  overload_job_threshold: number
+  notifications: Record<string, NotificationPref>
+  cvat_org_slug: string
+  cvat_synced_at: string | null
 }
 
 export interface Member {

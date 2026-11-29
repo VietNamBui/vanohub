@@ -142,7 +142,7 @@ export default function AuditWorkPage() {
             </Table>
           </SectionCard>
 
-          <div className="xl:sticky xl:top-20 xl:col-span-2">
+          <div className="xl:sticky xl:top-0 xl:col-span-2">
             {selected ? (
               <ReviewPanel key={selected.id} projectId={projectId} sample={selected} conflict={conflict(selected)} onDone={reload} />
             ) : (
