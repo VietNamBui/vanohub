@@ -8,7 +8,6 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc
 from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.workflow import push_job_stage_quietly
 from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, ObjectCountLog, ReworkScope
 from jobs.services import ensure_editable, ensure_not_escalated, lock_job, lock_job_with_batch
 from jobs.submissions import record_qc_baseline
@@ -151,7 +150,6 @@ def start_qc1(job_id: int, *, project: Any, actor: Any, note: str = "") -> Job:
         update_fields.append("qc1_reviewer")
     job.save(update_fields=update_fields)
     schedule_assignee_push([job.pk])
-    push_job_stage_quietly(job.pk, stage="validation", state="in progress")
     ActivityLog.record(
         project=project,
         actor=locked_actor,
@@ -228,7 +226,6 @@ def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job
         with timezone.override(app_timezone()):
             notify_assigned(project, job, sample.auditor, role_label="QC2", actor=actor)
     schedule_assignee_push([job.pk])
-    push_job_stage_quietly(job.pk, stage="validation", state="new")
     if job.annotator and job.annotator.notify_qc_pass:
         is_first_pass = job.rework_round == 0 and job.total_rework_rounds == 0
         body = (
@@ -324,7 +321,6 @@ def qc1_reject(
         is_pinned_pending=True,
     ).update(is_pinned_pending=False)
     schedule_assignee_push([job.pk])
-    push_job_stage_quietly(job.pk, stage="annotation", state="rejected")
 
     after_payload: dict[str, Any] = {
         "status": JobStatus.REWORK,

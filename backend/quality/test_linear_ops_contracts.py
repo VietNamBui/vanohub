@@ -15,7 +15,7 @@ from accounts.models import Role, User
 from accounts.testing import ProjectFixture, make_user
 from cvat_integration.models import CvatAccount
 from cvat_integration.sync.objects import _apply_object_count
-from cvat_integration.workflow import lock_overdue_jobs, push_job_stage_quietly, sync_if_stale
+from cvat_integration.workflow import lock_overdue_jobs, sync_if_stale
 from jobs.models import AnnotationSubmission, Job, JobStatus, ObjectCountLog
 from jobs.submissions import credited_by_user, credited_daily_for_user, credited_objects
 from projects.models import Batch, DataStatus, Delivery
@@ -442,13 +442,42 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         self.assertEqual(res.data["slug"], "org-888")
         fake_client.invite_org_maintainer.assert_called_once_with("org-888", "pm@cvat.local")
 
-        job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=999)
+        job = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=999,
+            frame_count=10,
+        )
         with (
-            patch("cvat_integration.workflow.CvatClient", return_value=fake_client),
+            patch("cvat_integration.client.CvatClient.update_job") as mock_update_job,
+            patch("cvat_integration.assignee.schedule_assignee_push"),
+            patch("jobs.services.schedule_assignee_push"),
+            patch("quality.qc1.schedule_assignee_push"),
+            patch("quality.views.audits.schedule_assignee_push"),
+            patch("jobs.views.management.schedule_assignee_push"),
+            patch("jobs.services._prefetch_submit_cvat_state", return_value=(False, None, None, False)),
             self.captureOnCommitCallbacks(execute=True),
         ):
-            push_job_stage_quietly(job.pk, stage="annotation", state="in progress")
-        fake_client.update_job.assert_called_once_with(999, stage="annotation", state="in progress")
+            self.assertEqual(self.ann1.post(self.f.url(f"my/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.ann1.post(self.f.url(f"my/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
+            self.assertEqual(
+                self.qc1.post(
+                    self.f.url(f"qc1/jobs/{job.id}/return/"),
+                    {"category": self.f.category.id, "description": "Lỗi kiểm"},
+                    format="json",
+                ).status_code,
+                200,
+            )
+            self.assertEqual(self.ann1.post(self.f.url(f"my/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.ann1.post(self.f.url(f"my/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/pass/"), {}, format="json").status_code, 200)
+            sample = AuditSample.objects.get(job=job, result=AuditSample.Result.PENDING)
+            self.assertEqual(self.qc2.post(self.f.url(f"audit-samples/{sample.id}/start/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.qc2.post(self.f.url(f"audit-samples/{sample.id}/pass/"), {}, format="json").status_code, 200)
+            self.assertEqual(self.pm.post(self.f.url("jobs/deliver/"), {"ids": [job.id]}, format="json").status_code, 200)
+        mock_update_job.assert_not_called()
 
         self.f.project.cvat_org_id = 889
         self.f.project.cvat_org_slug = "org-889"

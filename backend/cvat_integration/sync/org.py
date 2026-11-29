@@ -469,6 +469,7 @@ def _sync_org_remote_task(
     summary: dict[str, Any],
     seen_task_ids: set[int],
     handled_missing_task_ids: set[int],
+    assignee_ctx: Any = None,
 ) -> None:
     """Reconcile a single remote CVAT task and all of its jobs inside sync_organization transaction."""
     cvat_task = remote_task.raw
@@ -552,6 +553,7 @@ def _sync_org_remote_task(
             skip_create_if_frozen=batch_frozen,
             ensure_qc2_even_if_foreign=True,
             scope_retry_to_project=True,
+            assignee_ctx=assignee_ctx,
         )
         if created_one:
             summary["jobs_created"] += 1
@@ -624,6 +626,9 @@ def sync_organization(
             prefetched_contexts=prefetched_contexts,
         )
         linked = _linked_users()
+        from .assignment import build_assignee_sync_context
+
+        assignee_ctx = build_assignee_sync_context(project)
         annotator_ids = set(
             RoleAssignment.objects.filter(project=project, role=Role.ANNOTATOR).values_list("user_id", flat=True)
         )
@@ -672,6 +677,7 @@ def sync_organization(
                         summary=summary,
                         seen_task_ids=seen_task_ids,
                         handled_missing_task_ids=handled_missing_task_ids,
+                        assignee_ctx=assignee_ctx,
                     )
 
             with transaction.atomic():
@@ -703,6 +709,29 @@ def sync_organization(
         from ..workflow import lock_overdue_jobs
 
         summary["jobs_locked"] = len(lock_overdue_jobs(project, actor))
+        summary["assignees_adopted"] = assignee_ctx.adopted_count
+        summary["preserved_unlinked_assignees"] = len(assignee_ctx.preserved_unlinked_job_ids)
+        summary["assignee_conflicts"] = assignee_ctx.conflicts
+
+        if project.auto_assign_on_sync:
+            from jobs.auto_assign import smart_auto_assign
+
+            ann_auto = smart_auto_assign(
+                project,
+                stage="annotation",
+                actor=None,
+                note="Tự động phân bổ sau đồng bộ organization CVAT",
+                push_cvat=False,
+            )
+            qc1_auto = smart_auto_assign(
+                project,
+                stage="qc1",
+                actor=None,
+                note="Tự động phân bổ QC1 sau đồng bộ organization CVAT",
+                push_cvat=False,
+            )
+            summary["auto_assigned_annotation"] = ann_auto["assigned_count"]
+            summary["auto_assigned_qc1"] = qc1_auto["assigned_count"]
 
         if count_objects:
             org_cvat_jobs = {
@@ -721,6 +750,7 @@ def sync_organization(
 
         jobs = (
             project.jobs.filter(cvat_job_id__isnull=False)
+            .exclude(pk__in=assignee_ctx.preserved_unlinked_job_ids)
             .select_related("project", "annotator__cvat_account", "qc1_reviewer__cvat_account")
             .prefetch_related(pending_samples_prefetch())
         )

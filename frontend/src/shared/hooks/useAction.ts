@@ -1,13 +1,12 @@
 import { useCallback, useState } from 'react'
 import { getErrorMessage } from '../api/errors'
-import { useToast } from './toastContext'
+import { toast } from '../ui/toast'
 
 /**
  * Chạy một thao tác ghi (POST/PATCH...) và tự hiện thông báo thành công / lỗi.
  * Lỗi nghiệp vụ từ backend (vd. "Luật bốn mắt: ...") được hiện nguyên văn.
  */
 export function useAction() {
-  const toast = useToast()
   const [pending, setPending] = useState(false)
 
   const run = useCallback(
@@ -18,13 +17,13 @@ export function useAction() {
         if (successMessage) toast.success(successMessage)
         return result
       } catch (error) {
-        toast.error(getErrorMessage(error))
+        toast.error('Chưa lưu được', getErrorMessage(error))
         return undefined
       } finally {
         setPending(false)
       }
     },
-    [toast],
+    [],
   )
 
   return { run, pending }

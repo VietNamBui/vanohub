@@ -56,6 +56,8 @@ interface Props {
   selectedIssueIds?: number[]
   onSelectForReject?: (issue: JobIssue) => void
   onChanged?: () => void
+  /** MVP defers Annotator dispute UI; defaults to true. */
+  hideDisputeActions?: boolean
 }
 
 const RULE_DECISIONS: { id: JobIssueRuleDecision; label: string }[] = [
@@ -78,6 +80,7 @@ export default function JobIssuesPanel({
   selectedIssueIds,
   onSelectForReject,
   onChanged,
+  hideDisputeActions = true,
 }: Props) {
   const [version, setVersion] = useState(0)
   const [disputing, setDisputing] = useState<JobIssue | null>(null)
@@ -275,16 +278,18 @@ export default function JobIssuesPanel({
                           Đã sửa
                         </Button>
                       </span>
-                      <span title={disputeBlock ?? undefined}>
-                        <Button
-                          size="xs"
-                          color="secondary"
-                          isDisabled={pending || disputeBlock !== null}
-                          onPress={() => setDisputing(issue)}
-                        >
-                          Phản hồi
-                        </Button>
-                      </span>
+                      {!hideDisputeActions && (
+                        <span title={disputeBlock ?? undefined}>
+                          <Button
+                            size="xs"
+                            color="secondary"
+                            isDisabled={pending || disputeBlock !== null}
+                            onPress={() => setDisputing(issue)}
+                          >
+                            Phản hồi
+                          </Button>
+                        </span>
+                      )}
                     </>
                   )}
 
@@ -344,7 +349,7 @@ export default function JobIssuesPanel({
         </ul>
       )}
 
-      {disputing && (
+      {!hideDisputeActions && disputing && (
         <DisputeIssueDialog
           key={disputing.id}
           projectId={projectId}
@@ -362,6 +367,7 @@ export default function JobIssuesPanel({
           key={ruling.id}
           projectId={projectId}
           issue={ruling}
+          hideDisputeActions={hideDisputeActions}
           onClose={() => setRuling(null)}
           onDone={() => {
             setRuling(null)
@@ -434,11 +440,13 @@ function DisputeIssueDialog({
 function RuleIssueDialog({
   projectId,
   issue,
+  hideDisputeActions,
   onClose,
   onDone,
 }: {
   projectId: number
   issue: JobIssue
+  hideDisputeActions: boolean
   onClose: () => void
   onDone: () => void
 }) {
@@ -524,7 +532,7 @@ function RuleIssueDialog({
           placeholder="Giải thích quyết định để Annotator và QC thực hiện thống nhất…"
         />
 
-        {issue.is_disputed && decision !== 'not_an_issue' && (
+        {!hideDisputeActions && issue.is_disputed && decision !== 'not_an_issue' && (
           <Checkbox
             size="sm"
             isSelected={rejectDispute}

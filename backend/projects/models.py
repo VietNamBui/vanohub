@@ -74,6 +74,20 @@ class Project(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(50)],
         help_text="Số job tối đa mỗi annotator giữ cùng lúc.",
     )
+    qc1_wip_limit = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(49)],
+        help_text="Số job tối đa mỗi QC1 giữ cùng lúc (trống = 1/2 Annotator, luôn thấp hơn Annotator khi ≥ 2).",
+    )
+    auto_assign_on_sync = models.BooleanField(
+        default=False,
+        help_text="Tự động phân bổ thông minh cho job chưa có người giữ sau đồng bộ CVAT.",
+    )
+    auto_assign_on_submit = models.BooleanField(
+        default=False,
+        help_text="Tự động phân bổ người QC1 ngay khi Annotator nộp bài.",
+    )
     sampling_method = models.CharField(
         max_length=20, choices=SamplingMethod.choices, default=SamplingMethod.RANDOM
     )
@@ -160,7 +174,28 @@ class Project(models.Model):
                 & models.Q(audit_fail_error_rate__lte=100),
                 name="project_kpi_pct_bounds_0_to_100",
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(qc1_wip_limit__isnull=True)
+                    | (
+                        models.Q(qc1_wip_limit__gte=1)
+                        & (
+                            models.Q(annotator_wip_limit__gte=2, qc1_wip_limit__lt=models.F("annotator_wip_limit"))
+                            | models.Q(annotator_wip_limit=1, qc1_wip_limit=1)
+                        )
+                    )
+                ),
+                name="project_qc1_wip_limit_lt_annotator",
+            ),
         ]
+
+    @property
+    def effective_qc1_wip_limit(self) -> int:
+        ann_wip = max(1, int(self.annotator_wip_limit or 1))
+        limit = max(1, int(self.qc1_wip_limit)) if self.qc1_wip_limit is not None else max(1, ann_wip // 2)
+        if ann_wip >= 2 and limit >= ann_wip:
+            return ann_wip - 1
+        return limit
 
     def __str__(self):
         return self.name

@@ -19,7 +19,6 @@ from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.workflow import push_job_stage_quietly
 from jobs.models import Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.services import ensure_editable, ensure_not_escalated
@@ -472,7 +471,6 @@ class AuditSampleViewSet(
             maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
-            push_job_stage_quietly(job.pk, stage="acceptance", state="completed")
             ActivityLog.record(
                 project=self.project,
                 actor=request.user,
@@ -543,7 +541,6 @@ class AuditSampleViewSet(
             maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
-            push_job_stage_quietly(job.pk, stage="annotation", state="rejected")
             after_payload: dict[str, Any] = {
                 "status": JobStatus.REWORK,
                 "rework_round": job.rework_round,
@@ -599,7 +596,6 @@ class AuditSampleViewSet(
                 job.cvat_stage = target_stage
                 job.cvat_state = "in progress"
                 job.save(update_fields=["cvat_stage", "cvat_state", "updated_at"])
-                push_job_stage_quietly(job.pk, stage=target_stage, state="in progress")
         return Response({"cvat_state": job.cvat_state, "status": job.status})
 
     @extend_schema(request=FrameMarkSerializer, responses={200: AuditSampleSerializer})

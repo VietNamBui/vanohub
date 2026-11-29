@@ -1,5 +1,5 @@
 import { apiClient } from '../../shared/api/client'
-import { cleanParams, type Paginated } from '../../shared/api/types'
+import { cleanParams, type Paginated, type UserBrief } from '../../shared/api/types'
 import type { Role } from '../../shared/types/roles'
 import type {
   ActivityLog,
@@ -86,6 +86,11 @@ export const updateDelivery = async (
   deliveryId: number,
   data: { recipient?: string; output_path?: string; note?: string; client_feedback?: string },
 ) => (await apiClient.patch<Delivery>(p(id, `deliveries/${deliveryId}/`), data)).data
+export const reopenDelivery = async (
+  id: number,
+  deliveryId: number,
+  data: { reason: string; job_ids?: number[]; rework_scope?: 'partial' | 'full' },
+) => (await apiClient.post<Delivery>(p(id, `deliveries/${deliveryId}/reopen/`), data)).data
 
 // --- Nhật ký, thông báo, guideline ---
 export const listActivity = async (
@@ -136,6 +141,45 @@ export const addMemberRole = async (id: number, userId: number, role: Role) =>
   (await apiClient.post<MemberRoles>(p(id, `members/${userId}/roles/`), { role })).data
 export const removeMemberRole = async (id: number, userId: number, role: Role) =>
   (await apiClient.delete<MemberRoles>(p(id, `members/${userId}/roles/${role}/`))).data
+export const offboardMember = async (id: number, userId: number) =>
+  (
+    await apiClient.post<{ user_id: number; offboarded_from_project: boolean; user_deactivated: boolean }>(
+      p(id, `members/${userId}/offboard/`),
+      {},
+    )
+  ).data
+
+export interface CvatOutboxItem {
+  id: number
+  job: number
+  job_name: string
+  cvat_job_id: number
+  target_holder: UserBrief | null
+  target_cvat_user_id: number | null
+  status: 'pending' | 'processing' | 'done' | 'dead'
+  attempts: number
+  next_retry_at: string | null
+  last_error: string
+  updated_at: string | null
+}
+
+export interface CvatOutboxResponse {
+  counts: Record<'pending' | 'processing' | 'done' | 'dead', number>
+  dead_count: number
+  pending_count: number
+  items: CvatOutboxItem[]
+}
+
+export const listCvatOutbox = async (id: number, status?: string) =>
+  (await apiClient.get<CvatOutboxResponse>(p(id, 'cvat-outbox/'), { params: cleanParams({ status }) })).data
+
+export const retryCvatOutbox = async (id: number, outboxIds?: number[]) =>
+  (
+    await apiClient.post<{ retried: number; outbox_ids: number[]; job_ids: number[] }>(
+      p(id, 'cvat-outbox/retry/'),
+      outboxIds && outboxIds.length > 0 ? { outbox_ids: outboxIds } : {},
+    )
+  ).data
 
 export interface MemberRoles {
   user: number

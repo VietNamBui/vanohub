@@ -18,6 +18,7 @@ export type DueState = 'overdue' | 'soon' | 'normal' | 'none'
 
 export interface Job {
   id: number
+  code?: string
   name: string
   status: JobStatus
   status_label: string
@@ -31,6 +32,7 @@ export interface Job {
   qc1_reviewer: UserBrief | null
   /** Chỉ có khi job được lấy mẫu trong đợt audit QC2 đang mở. */
   qc2: Qc2Assignment | null
+  participants?: { user: UserBrief; role: 'Anno' | 'QC1' | 'QC2'; current: boolean }[]
   deadline: string | null
   is_overdue: boolean
   due_state?: DueState
@@ -49,6 +51,7 @@ export interface Job {
   is_locked: boolean
   frame_count: number
   object_count: number
+  cvat_start_frame?: number
   last_counted_objects?: number
   round_credited_objects?: number
   target_object_count?: number
@@ -56,6 +59,11 @@ export interface Job {
   open_error_count?: number
   started_at?: string | null
   submitted_at?: string | null
+  assigned_at?: string | null
+  status_changed_at?: string | null
+  annotation_completed_at?: string | null
+  qc1_completed_at?: string | null
+  delivered_at?: string | null
   cvat_job_id: number | null
   cvat_task_id: number | null
   cvat_stage: string
@@ -91,8 +99,35 @@ export interface JobWithErrors extends Job {
   errors: JobErrorBrief[]
 }
 
+export interface JobHistoryItem {
+  id: number
+  at: string
+  actor: UserBrief | null
+  action: string
+  summary: string
+  note: string
+}
+
+export interface JobStep {
+  label: string
+  sub: string | null
+  at: string | null
+  who: UserBrief | null
+  state: 'done' | 'returned' | 'removed' | 'current' | 'todo'
+}
+
+export interface ReworkDuration {
+  round: number
+  hours: number
+  started_at: string
+  submitted_at: string
+}
+
 export interface JobDetail extends JobWithErrors {
   timeline: ActivityLog[]
+  history?: JobHistoryItem[]
+  steps?: JobStep[]
+  rework_durations?: ReworkDuration[]
 }
 
 export interface JobFilters {

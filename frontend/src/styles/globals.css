@@ -6,6 +6,52 @@
 @plugin "tailwindcss-react-aria-components";
 @plugin "tailwindcss-animate";
 
+@keyframes drawer-in {
+    from { transform: translateX(calc(100% + 24px)); }
+}
+@keyframes drawer-out {
+    to { transform: translateX(calc(100% + 24px)); }
+}
+@keyframes loading-dots {
+    from { clip-path: inset(0 100% 0 0); }
+    to { clip-path: inset(0 0 0 0); }
+}
+@keyframes page-in {
+    from { opacity: 0; transform: translateY(8px); }
+}
+@keyframes soft-in {
+    from { opacity: 0; }
+}
+@keyframes pipe-flow {
+    from { background-position: 0 0, 0 0; }
+    to { background-position: 20px 0, 0 0; }
+}
+@keyframes pipe-flow-down {
+    from { background-position: 0 0, 0 0; }
+    to { background-position: 0 20px, 0 0; }
+}
+.pipe-tube {
+    background-image:
+        radial-gradient(circle at center, rgb(255 255 255 / 0.95) 0 3px, transparent 3.5px),
+        linear-gradient(90deg, var(--pipe-from), var(--pipe-to));
+    background-size: 20px 100%, 100% 100%;
+    background-repeat: repeat-x, no-repeat;
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.15);
+    animation: pipe-flow 0.8s linear infinite;
+}
+.pipe-tube-down {
+    background-image:
+        radial-gradient(circle at center, rgb(255 255 255 / 0.95) 0 3px, transparent 3.5px),
+        linear-gradient(180deg, var(--pipe-from), var(--pipe-to));
+    background-size: 100% 20px, 100% 100%;
+    background-repeat: repeat-y, no-repeat;
+    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.15);
+    animation: pipe-flow-down 0.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .pipe-tube, .pipe-tube-down { animation: none; }
+}
+
 @custom-variant dark (&:where(.dark-mode, .dark-mode *));
 @custom-variant label (& [data-label]);
 @custom-variant focus-input-within (&:has(input:focus));

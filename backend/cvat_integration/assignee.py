@@ -11,9 +11,9 @@ Người giữ job chưa liên kết CVAT → bỏ assignee bên CVAT (None), kh
 
 import logging
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.conf import settings
@@ -21,6 +21,7 @@ from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import Prefetch, Q, QuerySet
 from django.utils import timezone
 
+from accounts.datetime_utils import parse_rfc3339_datetime
 from jobs.models import STAGE_STATUSES, Job, JobStatus
 from projects.models import ActivityLog
 
@@ -297,6 +298,7 @@ def _persist_push_success(
     orgs: _OrgMembers | None = None,
     outbox_id: int | None = None,
     expected_updated_at: Any = None,
+    pushed_assignee_updated_at: datetime | None = None,
 ) -> tuple[bool, bool]:
     """Khoá Job, kiểm tra chống ghi đè stale-write, cập nhật cvat_assignee_id và ghi ActivityLog.
 
@@ -343,9 +345,16 @@ def _persist_push_success(
             return False, True
 
         prev_assignee = fresh_job.cvat_assignee_id
+        update_fields: list[str] = []
         if prev_assignee != fresh_target:
             fresh_job.cvat_assignee_id = fresh_target
-            fresh_job.save(update_fields=["cvat_assignee_id", "updated_at"])
+            update_fields.append("cvat_assignee_id")
+        if pushed_assignee_updated_at is not None and fresh_job.cvat_assignee_updated_at != pushed_assignee_updated_at:
+            fresh_job.cvat_assignee_updated_at = pushed_assignee_updated_at
+            update_fields.append("cvat_assignee_updated_at")
+        if update_fields:
+            fresh_job.save(update_fields=[*update_fields, "updated_at"])
+        if prev_assignee != fresh_target:
             ActivityLog.record(
                 project=fresh_job.project,
                 actor=None,
@@ -552,7 +561,15 @@ def drain_cvat_outbox(
                         else:
                             stats["skipped"] += 1
                         continue
-                    client.set_job_assignee(job.cvat_job_id, target)
+                    pushed_assignee_updated_at: datetime | None = None
+                    patch_res = client.set_job_assignee(job.cvat_job_id, target)
+                    if isinstance(patch_res, Mapping):
+                        raw_ts = patch_res.get("assignee_updated_date")
+                        if isinstance(raw_ts, datetime):
+                            pushed_assignee_updated_at = raw_ts
+                        elif isinstance(raw_ts, str) and raw_ts:
+                            with suppress(ValueError):
+                                pushed_assignee_updated_at = parse_rfc3339_datetime(raw_ts)
                 except CvatError as exc:
                     if orgs is not None:
                         with transaction.atomic():
@@ -579,6 +596,7 @@ def drain_cvat_outbox(
                     orgs=orgs,
                     outbox_id=row.pk,
                     expected_updated_at=claimed_at,
+                    pushed_assignee_updated_at=pushed_assignee_updated_at,
                 )
                 if updated:
                     stats["pushed"] += 1

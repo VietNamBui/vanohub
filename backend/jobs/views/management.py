@@ -21,7 +21,7 @@ from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.workflow import push_job_stage_quietly, sync_if_stale
+from cvat_integration.workflow import sync_if_stale
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery, UserNotification
 from projects.notifications import notify_assigned
 from projects.services import member_rows
@@ -586,8 +586,6 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
 
             delivered_ids = [j.pk for j in jobs]
             schedule_assignee_push(delivered_ids)
-            for j_id in delivered_ids:
-                push_job_stage_quietly(j_id, stage="acceptance", state="completed")
         return Response({"delivered": len(jobs)})
 
 

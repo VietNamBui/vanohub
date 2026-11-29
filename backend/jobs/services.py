@@ -11,7 +11,6 @@ from accounts.datetime_utils import PG_INT32_MAX, format_rfc3339_utc
 from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError
-from cvat_integration.workflow import push_job_stage_quietly
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import notify_assigned, notify_review_needed, project_users_with_roles
 from quality.issues import import_job_issues, submit_blocking_issues
@@ -170,7 +169,6 @@ def start_annotation(job_id, *, project, actor, note=""):
         note=note,
     )
     schedule_assignee_push([job.pk])
-    push_job_stage_quietly(job.pk, stage="annotation", state="in progress")
     return job
 
 
@@ -486,19 +484,32 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
             after=after,
             note=note,
         )
-        review_targets = _qc1_review_targets(project, job)
-        if review_targets:
-            notify_review_needed(
+        auto_assigned_qc1 = False
+        if project.auto_assign_on_submit and job.qc1_reviewer_id is None:
+            from .auto_assign import smart_auto_assign
+
+            assign_res = smart_auto_assign(
                 project,
-                review_targets,
-                title=f"{job.name} chờ kiểm tra QC1",
-                body=f"{actor.get_full_name() or actor.username} vừa nộp bài (vòng {job.rework_round}).",
-                action_url=f"/projects/{project.id}/qc1/work",
-                job=job,
-                actor=actor,
+                stage="qc1",
+                actor=None,
+                push_cvat=False,
+                already_locked_jobs=[job],
             )
+            auto_assigned_qc1 = bool(assign_res.get("assigned_count"))
+
+        if not auto_assigned_qc1:
+            review_targets = _qc1_review_targets(project, job)
+            if review_targets:
+                notify_review_needed(
+                    project,
+                    review_targets,
+                    title=f"{job.name} chờ kiểm tra QC1",
+                    body=f"{actor.get_full_name() or actor.username} vừa nộp bài (vòng {job.rework_round}).",
+                    action_url=f"/projects/{project.id}/qc1/work",
+                    job=job,
+                    actor=actor,
+                )
         schedule_assignee_push([job.pk])
-        push_job_stage_quietly(job.pk, stage="validation", state="new")
         job._issue_sync_warning = issue_sync_warning
         job._object_count_sync_warning = object_count_sync_warning
         return job

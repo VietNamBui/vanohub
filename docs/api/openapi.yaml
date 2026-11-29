@@ -7032,8 +7032,11 @@ components:
           nullable: true
         auto_assign_on_sync:
           type: boolean
+          description: Tự động phân bổ thông minh cho job chưa có người giữ sau đồng
+            bộ CVAT.
         auto_assign_on_submit:
           type: boolean
+          description: Tự động phân bổ người QC1 ngay khi Annotator nộp bài.
         sampling_method:
           $ref: '#/components/schemas/SamplingMethodEnum'
         sampling_rate:
@@ -7288,6 +7291,23 @@ components:
           maximum: 50
           minimum: 1
           description: Số job tối đa mỗi annotator giữ cùng lúc.
+        qc1_wip_limit:
+          type: integer
+          maximum: 49
+          minimum: 1
+          nullable: true
+          description: Số job tối đa mỗi QC1 giữ cùng lúc (trống = 1/2 Annotator,
+            luôn thấp hơn Annotator khi ≥ 2).
+        effective_qc1_wip_limit:
+          type: integer
+          readOnly: true
+        auto_assign_on_sync:
+          type: boolean
+          description: Tự động phân bổ thông minh cho job chưa có người giữ sau đồng
+            bộ CVAT.
+        auto_assign_on_submit:
+          type: boolean
+          description: Tự động phân bổ người QC1 ngay khi Annotator nộp bài.
         issue_gate_enabled:
           type: boolean
           description: Bật cổng chặn Submit/QC1/QC2/Delivery theo JobIssue mở từ CVAT.
@@ -7297,6 +7317,7 @@ components:
       - deadline
       - done_count
       - due_state
+      - effective_qc1_wip_limit
       - escalated_count
       - id
       - is_overdue
@@ -7451,8 +7472,11 @@ components:
           readOnly: true
         auto_assign_on_sync:
           type: boolean
+          description: Tự động phân bổ thông minh cho job chưa có người giữ sau đồng
+            bộ CVAT.
         auto_assign_on_submit:
           type: boolean
+          description: Tự động phân bổ người QC1 ngay khi Annotator nộp bài.
         sampling_method:
           $ref: '#/components/schemas/SamplingMethodEnum'
         sampling_rate:

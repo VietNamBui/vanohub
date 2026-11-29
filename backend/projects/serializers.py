@@ -142,6 +142,7 @@ class ProjectDetailSerializer(ProjectListSerializer):
     member_counts = serializers.SerializerMethodField()
     member_total = serializers.SerializerMethodField()
     my_capabilities = serializers.SerializerMethodField()
+    effective_qc1_wip_limit = serializers.IntegerField(read_only=True)
 
     class Meta(ProjectListSerializer.Meta):
         fields = ProjectListSerializer.Meta.fields + [
@@ -152,6 +153,10 @@ class ProjectDetailSerializer(ProjectListSerializer):
             "max_rework_rounds",
             "escalation_policy",
             "annotator_wip_limit",
+            "qc1_wip_limit",
+            "effective_qc1_wip_limit",
+            "auto_assign_on_sync",
+            "auto_assign_on_submit",
             "issue_gate_enabled",
         ]
 
@@ -280,6 +285,8 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
     notifications = serializers.SerializerMethodField()
     max_rework_rounds = serializers.IntegerField(min_value=1, max_value=32767, required=False)
     annotator_wip_limit = serializers.IntegerField(min_value=1, max_value=50, required=False)
+    qc1_wip_limit = serializers.IntegerField(min_value=1, max_value=49, allow_null=True, required=False)
+    effective_qc1_wip_limit = serializers.IntegerField(read_only=True)
     sampling_rate = serializers.IntegerField(min_value=1, max_value=100, required=False)
     overload_job_threshold = serializers.IntegerField(min_value=1, max_value=1000, required=False)
     auto_lock_after_hours = serializers.IntegerField(min_value=1, max_value=8760, required=False)
@@ -321,6 +328,10 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
             "max_rework_rounds",
             "escalation_policy",
             "annotator_wip_limit",
+            "qc1_wip_limit",
+            "effective_qc1_wip_limit",
+            "auto_assign_on_sync",
+            "auto_assign_on_submit",
             "sampling_method",
             "sampling_rate",
             "stratify_by",
@@ -340,12 +351,29 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
             "overload_job_threshold",
             "notifications",
         ]
-        read_only_fields = ["cvat_org_id", "cvat_org_slug", "cvat_synced_at"]
+        read_only_fields = ["cvat_org_id", "cvat_org_slug", "cvat_synced_at", "effective_qc1_wip_limit"]
 
     def get_notifications(self, project: Project) -> dict[str, dict[str, Any]]:
         return notification_prefs(project)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        ann_wip = attrs.get(
+            "annotator_wip_limit",
+            self.instance.annotator_wip_limit if self.instance is not None else 2,
+        )
+        qc1_wip = attrs.get(
+            "qc1_wip_limit",
+            self.instance.qc1_wip_limit if self.instance is not None else None,
+        )
+        if qc1_wip is not None:
+            if ann_wip >= 2 and qc1_wip >= ann_wip:
+                raise serializers.ValidationError(
+                    {"qc1_wip_limit": "Giới hạn WIP của QC1 phải nhỏ hơn WIP của Annotator."}
+                )
+            if ann_wip == 1 and qc1_wip != 1:
+                raise serializers.ValidationError(
+                    {"qc1_wip_limit": "Khi WIP của Annotator bằng 1, WIP của QC1 chỉ có thể để trống hoặc bằng 1."}
+                )
         raw = self.initial_data.get("notifications") if isinstance(getattr(self, "initial_data", None), dict) else None
         if isinstance(raw, dict):
             valid = {key for key, _ in NOTIFICATION_EVENTS}

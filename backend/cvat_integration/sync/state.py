@@ -374,6 +374,7 @@ def _new_job(
         cvat_stage=initial_stage,
         cvat_state=initial_state,
         cvat_assignee_id=assignee_id,
+        cvat_assignee_updated_at=cvat_job.assignee_updated_date if annotator is not None else None,
         frame_count=cvat_job.resolved_frame_count,
         object_count=0,
         status=initial_status,
@@ -475,6 +476,7 @@ def _sync_single_remote_job(
     skip_create_if_frozen: bool = False,
     ensure_qc2_even_if_foreign: bool = False,
     scope_retry_to_project: bool = False,
+    assignee_ctx: Any = None,
 ) -> tuple[bool, bool, bool]:
     """Create or update a single Job inside an atomic sync loop.
 
@@ -515,6 +517,10 @@ def _sync_single_remote_job(
                 issue_fetch_error=issue_fetch_error,
             )
             _ensure_qc2_sample_and_notify(project, job, prev_status=None, actor=state_actor)
+            if assignee_ctx is not None:
+                from .assignment import reconcile_inbound_assignee
+
+                reconcile_inbound_assignee(job, cvat_job, linked=linked, ctx=assignee_ctx)
             return True, False, job.status == JobStatus.QC1_PASSED
         if job.batch_id != batch.id:
             if ensure_qc2_even_if_foreign:
@@ -538,6 +544,11 @@ def _sync_single_remote_job(
         issue_snapshot=issue_snapshot,
         issue_fetch_error=issue_fetch_error,
     )
+    if assignee_ctx is not None:
+        from .assignment import reconcile_inbound_assignee
+
+        if reconcile_inbound_assignee(job, cvat_job, linked=linked, ctx=assignee_ctx):
+            was_updated = True
     _ensure_qc2_sample_and_notify(project, job, prev_status=prev_status, actor=state_actor)
     entered_qc1 = was_updated and prev_status != JobStatus.QC1_PASSED and job.status == JobStatus.QC1_PASSED
     return False, was_updated, entered_qc1

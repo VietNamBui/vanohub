@@ -1,10 +1,11 @@
-import { Edit05, InfoCircle, PackageCheck } from '@untitledui/icons'
+import { Edit05, InfoCircle, PackageCheck, RefreshCw01 } from '@untitledui/icons'
 import { useState } from 'react'
 import { Table } from '@/components/application/table/table'
 import { Badge } from '@/components/base/badges/badges'
 import { Button } from '@/components/base/buttons/button'
 import { Input } from '@/components/base/input/input'
 import { ProgressBarBase } from '@/components/base/progress-indicators/progress-indicators'
+import { Select } from '@/components/base/select/select'
 import { TextArea } from '@/components/base/textarea/textarea'
 import { getErrorMessage } from '../../../shared/api/errors'
 import EmptyRow from '../../../shared/components/ui/EmptyRow'
@@ -14,7 +15,7 @@ import SectionCard from '../../../shared/components/ui/SectionCard'
 import { useAction } from '../../../shared/hooks/useAction'
 import { useRequest } from '../../../shared/hooks/useRequest'
 import { formatDateTime } from '../../../shared/utils/format'
-import { createDelivery, listDeliveries, listDeliveryCandidates, updateDelivery } from '../api'
+import { createDelivery, listDeliveries, listDeliveryCandidates, reopenDelivery, updateDelivery } from '../api'
 import { computeDeliveryDh07Summary, validateDeliveryUpdateInput } from '../projectHelpers'
 import { useProject } from '../projectContext'
 import type { Delivery, DeliveryCandidate, DueState } from '../types'
@@ -34,6 +35,7 @@ export default function DeliveryPage() {
   const [version, setVersion] = useState(0)
   const [delivering, setDelivering] = useState<DeliveryCandidate | null>(null)
   const [feedbackFor, setFeedbackFor] = useState<Delivery | null>(null)
+  const [reopening, setReopening] = useState<Delivery | null>(null)
   const candidates = useRequest(`delivery-candidates:${projectId}:${version}`, () => listDeliveryCandidates(projectId))
   const history = useRequest(`deliveries:${projectId}:${version}`, () => listDeliveries(projectId))
   const reload = () => setVersion((v) => v + 1)
@@ -137,6 +139,16 @@ export default function DeliveryPage() {
                           <Badge type="pill-color" size="sm" color="gray">Chưa đủ</Badge>
                         )}
                         {blockReason && <span className="text-xs text-tertiary">{blockReason}</span>}
+                        {(c.open_critical_errors ?? 0) > 0 && (
+                          <span className="text-xs text-error-primary">
+                            {c.open_critical_errors} lỗi nghiêm trọng chưa xử lý
+                          </span>
+                        )}
+                        {c.cl12_reasons && c.cl12_reasons.length > 0 && (
+                          <span className="text-xs text-warning-primary" title={c.cl12_reasons.join(' · ')}>
+                            CL12: {c.cl12_reasons.join(' · ')}
+                          </span>
+                        )}
                       </div>
                     </Table.Cell>
                     <Table.Cell className="text-right">
@@ -183,7 +195,21 @@ export default function DeliveryPage() {
               {(d) => (
                 <Table.Row id={d.id}>
                   <Table.Cell className="font-medium text-primary">
-                    {d.dataset_name ? `${d.dataset_name} / ${d.batch_name}` : d.batch_name}
+                    <div className="flex flex-col items-start gap-1">
+                      <span>{d.dataset_name ? `${d.dataset_name} / ${d.batch_name}` : d.batch_name}</span>
+                      {d.is_reopened && (
+                        <span title={d.reopen_reason || undefined}>
+                          <Badge type="pill-color" size="sm" color="warning">
+                            Đã mở lại{d.reopened_at ? ` · ${formatDateTime(d.reopened_at)}` : ''}
+                          </Badge>
+                        </span>
+                      )}
+                      {d.is_reopened && d.reopen_reason && (
+                        <span className="max-w-56 truncate text-xs text-tertiary" title={d.reopen_reason}>
+                          Lý do: {d.reopen_reason}
+                        </span>
+                      )}
+                    </div>
                   </Table.Cell>
                   <Table.Cell className="whitespace-nowrap tabular-nums">{formatDateTime(d.deadline)}</Table.Cell>
                   <Table.Cell>
@@ -232,9 +258,16 @@ export default function DeliveryPage() {
                     {d.client_feedback || <span className="text-quaternary">—</span>}
                   </Table.Cell>
                   <Table.Cell className="text-right">
-                    <Button size="xs" color="link-color" iconLeading={Edit05} onPress={() => setFeedbackFor(d)}>
-                      Cập nhật
-                    </Button>
+                    <div className="inline-flex items-center justify-end gap-2">
+                      <Button size="xs" color="link-color" iconLeading={Edit05} onPress={() => setFeedbackFor(d)}>
+                        Cập nhật
+                      </Button>
+                      {!d.is_reopened && (
+                        <Button size="xs" color="secondary" iconLeading={RefreshCw01} onPress={() => setReopening(d)}>
+                          Mở lại
+                        </Button>
+                      )}
+                    </div>
                   </Table.Cell>
                 </Table.Row>
               )}
@@ -264,6 +297,19 @@ export default function DeliveryPage() {
           onClose={() => setFeedbackFor(null)}
           onDone={() => {
             setFeedbackFor(null)
+            reload()
+          }}
+        />
+      )}
+
+      {reopening && (
+        <ReopenDeliveryDialog
+          key={reopening.id}
+          projectId={projectId}
+          delivery={reopening}
+          onClose={() => setReopening(null)}
+          onDone={() => {
+            setReopening(null)
             reload()
           }}
         />
@@ -438,6 +484,81 @@ function FeedbackDialog({
         placeholder="Ghi nhận phản hồi từ khách hàng…"
       />
       <TextArea label="Ghi chú" rows={2} value={note} onChange={setNote} placeholder="Ghi chú nội bộ…" />
+      {submitError && <p className="text-sm text-error-primary">{submitError}</p>}
+    </FormDialog>
+  )
+}
+
+const REOPEN_SCOPES: { id: 'partial' | 'full'; label: string }[] = [
+  { id: 'partial', label: 'Sửa cục bộ (partial)' },
+  { id: 'full', label: 'Làm lại toàn bộ (full)' },
+]
+
+function ReopenDeliveryDialog({
+  projectId,
+  delivery,
+  onClose,
+  onDone,
+}: {
+  projectId: number
+  delivery: Delivery
+  onClose: () => void
+  onDone: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const [scope, setScope] = useState<'partial' | 'full'>('partial')
+  const [showError, setShowError] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
+  const { run, pending } = useAction()
+  const taskLabel = delivery.dataset_name ? `${delivery.dataset_name} / ${delivery.batch_name}` : delivery.batch_name
+  const trimmed = reason.trim()
+
+  async function submit() {
+    setShowError(true)
+    setSubmitError(null)
+    if (!trimmed) return
+    const res = await run(
+      () =>
+        reopenDelivery(projectId, delivery.id, {
+          reason: trimmed,
+          rework_scope: scope,
+        }).catch((err: unknown) => {
+          setSubmitError(getErrorMessage(err))
+          throw err
+        }),
+      'Đã mở lại task từ bàn giao',
+    )
+    if (res) onDone()
+  }
+
+  return (
+    <FormDialog
+      isOpen
+      title={`Mở lại bàn giao ${delivery.batch_name}`}
+      description={`${taskLabel} · Các job trong task sẽ mở khoá và chuyển về trạng thái sửa lỗi (rework).`}
+      submitLabel="Xác nhận mở lại"
+      onClose={onClose}
+      onSubmit={submit}
+      pending={pending}
+    >
+      <Select
+        label="Phạm vi sửa lỗi"
+        size="sm"
+        items={REOPEN_SCOPES}
+        selectedKey={scope}
+        onSelectionChange={(k) => setScope(k as 'partial' | 'full')}
+      >
+        {(item) => <Select.Item id={item.id} label={item.label} />}
+      </Select>
+      <TextArea
+        label="Lý do mở lại bàn giao *"
+        rows={3}
+        value={reason}
+        onChange={setReason}
+        isInvalid={showError && !trimmed}
+        hint={showError && !trimmed ? 'Vui lòng nhập lý do mở lại bàn giao.' : undefined}
+        placeholder="VD: Khách hàng yêu cầu bổ sung nhãn frame 120–145…"
+      />
       {submitError && <p className="text-sm text-error-primary">{submitError}</p>}
     </FormDialog>
   )

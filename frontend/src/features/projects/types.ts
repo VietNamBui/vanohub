@@ -8,12 +8,17 @@ export interface ProjectSummary {
   id: number
   name: string
   description: string
+  data_type?: string
+  deadline?: string | null
+  is_overdue?: boolean
+  due_state?: DueState
   /** CVAT organization ứng với "Organization" này (null nếu tạo nội bộ / demo). */
   cvat_org_id: number | null
   cvat_org_slug: string
   cvat_synced_at: string | null
   created_at: string
   my_roles: Role[] // vai trò có hiệu lực (đã gồm PM → QC2)
+  member_count?: number
   project_managers: UserBrief[]
   job_count: number
   done_count: number
@@ -30,12 +35,18 @@ export interface ProjectDetail extends ProjectSummary {
   escalation_policy: EscalationPolicy
   max_rework_rounds: number
   annotator_wip_limit: number
+  qc1_wip_limit?: number | null
+  effective_qc1_wip_limit?: number
+  auto_assign_on_sync?: boolean
+  auto_assign_on_submit?: boolean
   issue_gate_enabled?: boolean
 }
 
 export interface ProjectWriteInput {
   name: string
   description?: string
+  data_type?: string
+  deadline?: string | null
   max_rework_rounds?: number
   escalation_policy?: EscalationPolicy
   annotator_wip_limit?: number
@@ -45,13 +56,26 @@ export interface ProjectWriteInput {
 export type SamplingMethod = 'random' | 'stratified'
 export type StratifyBy = 'annotator' | 'qc1_reviewer' | 'dataset'
 
+export interface NotificationPref {
+  label: string
+  app: boolean
+  email: boolean
+}
+
 export interface ProjectSettings {
+  name?: string
+  data_type?: string
+  description?: string
   cvat_org_id: number | null
   cvat_org_slug: string
   cvat_synced_at: string | null
   max_rework_rounds: number
   escalation_policy: EscalationPolicy
   annotator_wip_limit: number
+  qc1_wip_limit?: number | null
+  effective_qc1_wip_limit?: number
+  auto_assign_on_sync?: boolean
+  auto_assign_on_submit?: boolean
   sampling_method: SamplingMethod
   /** % số frame của mỗi job QC2 kiểm (mọi job qua QC1 đều được kiểm). */
   sampling_rate: number
@@ -62,10 +86,19 @@ export interface ProjectSettings {
   kpi_annotation_target: number | null
   kpi_qc1_target: number | null
   kpi_qc2_target: number | null
+  kpi_fpy_target?: number
+  kpi_qc1_return_max?: number
+  kpi_qc2_pass_min?: number
+  kpi_qc1_miss_max?: number
+  auto_lock_after_hours?: number
+  audit_fail_error_rate?: number
+  rework_warn_per_week?: number
+  overload_job_threshold?: number
+  notifications?: Record<string, NotificationPref>
 }
 
 export type ProjectSettingsUpdateInput = Partial<
-  Omit<ProjectSettings, 'cvat_org_id' | 'cvat_org_slug' | 'cvat_synced_at'>
+  Omit<ProjectSettings, 'cvat_org_id' | 'cvat_org_slug' | 'cvat_synced_at' | 'effective_qc1_wip_limit'>
 >
 
 export interface CvatStatus {
@@ -124,12 +157,23 @@ export interface Dataset {
   name: string
   description: string
   status: DataStatus
+  deadline?: string | null
+  sampling_rate_override?: number | null
+  is_overdue?: boolean
+  due_state?: DueState
   cvat_project_id: number | null
   last_synced_at: string | null
   created_at: string
   task_count: number
   job_count: number
   done_count: number
+  delivered_count?: number
+  delivered_batch_count?: number
+  progress?: number
+  is_delivered?: boolean
+  ready_batch_count?: number
+  ready_for_delivery?: boolean
+  delivery_status?: 'empty' | 'delivered' | 'ready' | 'in_progress'
 }
 
 export type SyncStatus = '' | 'ok' | 'error'
@@ -140,11 +184,15 @@ export interface Batch {
   name: string
   dataset: number
   dataset_name: string
+  dataset_deadline?: string | null
   cvat_task_id: number | null
   status: DataStatus
   deadline: string | null
   team: number | null
   team_name: string | null
+  assigned_at?: string | null
+  priority?: 'low' | 'normal' | 'high'
+  auto_lock_overdue?: boolean
   source_missing: boolean
   last_synced_at: string | null
   last_sync_status: SyncStatus
@@ -158,6 +206,8 @@ export interface Batch {
   blocking_qc2_count: number
   pending_qc2_count: number
   escalated_count: number
+  overdue_count?: number
+  in_progress_count?: number
   pending_qc2_samples: number
   locked_jobs: number
   ready_for_qc2_confirm: boolean
@@ -203,6 +253,10 @@ export interface Delivery {
   client_feedback: string
   delivered_by: UserBrief | null
   delivered_at: string
+  reopened_at?: string | null
+  reopened_by?: UserBrief | null
+  reopen_reason?: string
+  is_reopened?: boolean
   job_count: number
 }
 
@@ -224,6 +278,9 @@ export interface DeliveryCandidate {
   in_progress_audits: number
   open_audits: number
   blocking_issues?: number
+  cl12_status?: string
+  cl12_reasons?: string[]
+  open_critical_errors?: number
   ready: boolean
 }
 
@@ -293,6 +350,7 @@ export interface RatioMetric extends Metric {
 export interface ProjectOverview {
   counts: {
     datasets: number
+    overdue_datasets?: number
     batches: number
     ready_batches: number
     delivered_batches: number
@@ -301,6 +359,8 @@ export interface ProjectOverview {
     remaining_jobs: number
     escalated: number
     overdue: number
+    project_deadline?: string | null
+    is_project_overdue?: boolean
   }
   by_status: Record<string, number>
   by_stage: Record<'annotation' | 'qc1' | 'qc2' | 'done', number>
@@ -330,17 +390,40 @@ export interface ProjectOverview {
     delivered_rate: Metric
     delivery_on_time_rate: DeliveryOnTimeMetric
     rework_rate: Metric
+    avg_rework_rounds?: Metric
+    avg_rework_hours?: Metric & { median_hours?: number | null; count?: number }
+    end_to_end_cycle_hours?: Metric & { mean_hours?: number | null; count?: number }
     first_pass_yield: RatioMetric
+    full_flow_fpy?: Metric & { passed?: number; total?: number }
+    recent_completion_rate?: Metric
     qc2_pass_rate: Metric
     quality_cl: Metric
+    edge_rate?: Metric
     defect_error_rate: Metric
     defect_rate_by_severity: Metric
     dispute_overturn_rate: RatioMetric
+    kpi_compliance_rate?: Metric & { passed?: number; total?: number }
+    under_threshold_rate?: Metric & { count?: number; total?: number }
     estimated_completion: Metric
     submitted_in_period: Metric
     active_members: Metric
   }
   thresholds: { quality_cl: string | null; defect_error_rate: string | null }
+  under_threshold_members?: { user: UserBrief; role: string; achievement_pct: number }[]
+  kpi_targets?: { annotation: number | null; qc1: number | null; qc2: number | null; total_team_target?: number | null }
+  workflow_timings?: {
+    annotation_wait_median_hours?: number | null
+    qc1_wait_median_hours?: number | null
+    qc2_wait_median_hours?: number | null
+  }
+  quality_gate?: {
+    status: string
+    reasons: string[]
+    open_critical_errors: number
+    quality_cl: number | null
+    defect_error_rate: number | null
+  }
+  freshness?: { last_cvat_sync_at: string | null; dead_outbox_count: number }
   alerts: { level: 'error' | 'warning' | 'info'; type: string; job: number; message: string }[]
 }
 

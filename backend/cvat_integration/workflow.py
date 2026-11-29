@@ -1,8 +1,7 @@
-"""Đồng bộ trạng thái stage/state CVAT sau khi commit DB, tự khoá job quá hạn và sync_if_stale."""
+"""Tự khoá job quá hạn và sync_if_stale (chỉ đọc/ghi assignee theo ranh giới PV04/VH02)."""
 
 from __future__ import annotations
 
-import logging
 from datetime import timedelta
 from typing import Any
 
@@ -14,42 +13,10 @@ from jobs.models import Job, JobStatus
 from projects.models import ActivityLog, Project
 
 from .assignee import _release_advisory_lock, _try_advisory_lock, schedule_assignee_push
-from .client import CvatClient, CvatError
-
-logger = logging.getLogger(__name__)
+from .client import CvatError
 
 _AUTO_SYNC_ADVISORY_NS = 0x56484153
 SYNC_MIN_INTERVAL_SECONDS = 120
-
-
-def push_job_stage_quietly(job_id: int, *, stage: str, state: str) -> None:
-    """Đẩy stage/state của job sang CVAT sau khi transaction commit (ngoài lock DB).
-
-    Chỉ chạy khi đã cấu hình CVAT_URL và job có cvat_job_id. Lỗi mạng CVAT chỉ ghi log cảnh báo
-    để không huỷ kết quả thao tác đã lưu trên VanoHub.
-    """
-    if not getattr(settings, "CVAT_URL", ""):
-        return
-
-    def _push() -> None:
-        if not getattr(settings, "CVAT_URL", ""):
-            return
-        row = (
-            Job.objects.filter(pk=job_id, cvat_job_id__isnull=False)
-            .select_related("project")
-            .only("id", "cvat_job_id", "project__cvat_org_slug")
-            .first()
-        )
-        if row is None or row.cvat_job_id is None:
-            return
-        try:
-            with CvatClient(organization=row.project.cvat_org_slug or None, timeout=8) as client:
-                client.update_job(row.cvat_job_id, stage=stage, state=state)
-            Job.objects.filter(pk=job_id).update(cvat_stage=stage, cvat_state=state)
-        except CvatError as exc:
-            logger.warning("Không đẩy được stage/state job %s sang CVAT: %s", job_id, exc)
-
-    transaction.on_commit(_push)
 
 
 def lock_overdue_jobs(project: Project, actor: Any = None) -> list[int]:

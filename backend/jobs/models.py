@@ -141,6 +141,11 @@ class Job(models.Model):
     )
     # Assignee hiện tại bên CVAT (ID user CVAT) — để biết đã đồng bộ người giữ job sang CVAT chưa.
     cvat_assignee_id = models.PositiveIntegerField(null=True, blank=True)
+    cvat_assignee_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Mốc assignee_updated_date từ CVAT để đồng bộ an toàn không ghi đè chéo.",
+    )
 
     # --- Mốc thời gian phục vụ Dashboard / Lịch sử / Sản lượng ---
     assigned_at = models.DateTimeField(null=True, blank=True)
