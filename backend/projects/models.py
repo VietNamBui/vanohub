@@ -57,6 +57,7 @@ class Project(models.Model):
     cvat_org_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     cvat_org_slug = models.CharField(max_length=60, blank=True)
     cvat_synced_at = models.DateTimeField(null=True, blank=True)
+    data_type = models.CharField(max_length=60, blank=True, default="", help_text="Loại dữ liệu, vd. Cuboid 3D")
 
     # --- Cấu hình Rework & Sampling ---
     max_rework_rounds = models.PositiveSmallIntegerField(
@@ -95,6 +96,24 @@ class Project(models.Model):
     kpi_annotation_target = models.PositiveIntegerField(null=True, blank=True, help_text="Object / ngày")
     kpi_qc1_target = models.PositiveIntegerField(null=True, blank=True, help_text="Job / ngày")
     kpi_qc2_target = models.PositiveIntegerField(null=True, blank=True, help_text="Job / ngày")
+    overload_job_threshold = models.PositiveSmallIntegerField(default=5)
+    auto_lock_after_hours = models.PositiveSmallIntegerField(default=24)
+
+    # --- KPI chất lượng & ngưỡng tự động (Cấu hình › KPI & Ngưỡng) ---
+    kpi_fpy_target = models.PositiveSmallIntegerField(default=90, help_text="% job qua QC1 ngay lần đầu (tối thiểu)")
+    kpi_qc1_return_max = models.PositiveSmallIntegerField(default=8, help_text="% job QC1 trả về (tối đa)")
+    kpi_qc2_pass_min = models.PositiveSmallIntegerField(default=95, help_text="% job đạt audit QC2 (tối thiểu)")
+    kpi_qc1_miss_max = models.PositiveSmallIntegerField(
+        default=3, help_text="% lỗi QC2 bắt được mà QC1 cho qua (tối đa)"
+    )
+    audit_fail_error_rate = models.PositiveSmallIntegerField(
+        default=5, help_text="Audit Không đạt khi tỉ lệ lỗi > %"
+    )
+    rework_warn_per_week = models.PositiveSmallIntegerField(
+        default=3, help_text="Cảnh báo khi bị trả về > N lần/tuần"
+    )
+    notification_prefs = models.JSONField(default=dict, blank=True)
+    emailed_alert_keys = models.JSONField(default=list, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -125,6 +144,22 @@ class Project(models.Model):
                 ),
                 name="project_defect_rate_threshold_0_to_100",
             ),
+            models.CheckConstraint(
+                condition=models.Q(overload_job_threshold__gte=1),
+                name="project_overload_job_threshold_gte_1",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(auto_lock_after_hours__gte=1),
+                name="project_auto_lock_after_hours_gte_1",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kpi_fpy_target__lte=100)
+                & models.Q(kpi_qc1_return_max__lte=100)
+                & models.Q(kpi_qc2_pass_min__lte=100)
+                & models.Q(kpi_qc1_miss_max__lte=100)
+                & models.Q(audit_fail_error_rate__lte=100),
+                name="project_kpi_pct_bounds_0_to_100",
+            ),
         ]
 
     def __str__(self):
@@ -148,6 +183,7 @@ class Dataset(models.Model):
         task_count: int
         job_count: int
         done_count: int
+        delivered_count: int
         delivered_batch_count: int
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="datasets")
@@ -155,6 +191,12 @@ class Dataset(models.Model):
     description = models.TextField(blank=True)
     status = models.CharField(max_length=20, choices=DataStatus.choices, default=DataStatus.ACTIVE)
     deadline = models.DateTimeField(null=True, blank=True)
+    sampling_rate_override = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(10), MaxValueValidator(100)],
+        help_text="% frame QC2 riêng cho project này; trống = theo organization.",
+    )
     cvat_project_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
@@ -169,6 +211,13 @@ class Dataset(models.Model):
             models.CheckConstraint(
                 condition=models.Q(cvat_project_id__isnull=True) | models.Q(cvat_project_id__gte=1),
                 name="dataset_cvat_project_id_positive",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(sampling_rate_override__isnull=True)
+                    | models.Q(sampling_rate_override__gte=10, sampling_rate_override__lte=100)
+                ),
+                name="dataset_sampling_rate_override_10_to_100",
             ),
         ]
 
@@ -199,8 +248,15 @@ class Batch(models.Model):
         blocking_qc2_count: int
         pending_qc2_count: int
         escalated_count: int
+        overdue_count: int
+        in_progress_count: int
         pending_qc2_samples: int
         locked_jobs: int
+
+    class Priority(models.TextChoices):
+        LOW = "low", "Thấp"
+        NORMAL = "normal", "Thường"
+        HIGH = "high", "Cao"
 
     class SyncStatus(models.TextChoices):
         IDLE = "", "Chưa đồng bộ"
@@ -222,6 +278,9 @@ class Batch(models.Model):
     status = models.CharField(max_length=20, choices=DataStatus.choices, default=DataStatus.ACTIVE)
     deadline = models.DateTimeField(null=True, blank=True)
     team = models.ForeignKey("teams.Team", on_delete=models.SET_NULL, null=True, blank=True, related_name="batches")
+    assigned_at = models.DateTimeField(null=True, blank=True, help_text="Ngày giao task cho team")
+    priority = models.CharField(max_length=10, choices=Priority.choices, default=Priority.NORMAL)
+    auto_lock_overdue = models.BooleanField(default=False, help_text="Tự khoá job quá hạn để giao lại")
     qc2_confirmed_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -238,6 +297,10 @@ class Batch(models.Model):
             models.CheckConstraint(
                 condition=models.Q(cvat_task_id__isnull=True) | models.Q(cvat_task_id__gte=1),
                 name="batch_cvat_task_id_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(priority__in=["low", "normal", "high"]),
+                name="batch_valid_priority",
             ),
         ]
 

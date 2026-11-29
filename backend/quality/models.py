@@ -61,6 +61,8 @@ class ErrorCategory(models.Model):
     severity = models.CharField(max_length=20, choices=Severity.choices, default=Severity.MINOR)
     applies_to = models.CharField(max_length=10, choices=AppliesTo.choices, default=AppliesTo.BOTH)
     is_active = models.BooleanField(default=True)
+    weight = models.PositiveSmallIntegerField(default=1, help_text="Trọng số điểm trừ")
+    auto_return = models.BooleanField(default=False, help_text="Tự trả về khi ghi lỗi này")
 
     class Meta:
         ordering = ["name"]
@@ -75,12 +77,18 @@ class ErrorCategory(models.Model):
                 condition=models.Q(primary_category__in=PrimaryCategory.values),
                 name="error_category_valid_primary_category",
             ),
+            models.CheckConstraint(
+                condition=models.Q(weight__gte=1),
+                name="error_category_weight_gte_1",
+            ),
         ]
 
     def clean(self) -> None:
         super().clean()
         if self.primary_category not in PrimaryCategory.values:
             raise ValidationError({"primary_category": "Nhóm lỗi chính không hợp lệ."})
+        if self.weight < 1:
+            raise ValidationError({"weight": "Trọng số điểm trừ phải lớn hơn hoặc bằng 1."})
 
     def __str__(self):
         return self.name
@@ -127,14 +135,31 @@ class Audit(models.Model):
         id: int
         project_id: int
         batch_id: int
+        auditor_id: int | None
         samples: Any
+        sample_count: int
+        passed: int
+        rejected: int
+        pending: int
 
     class Status(models.TextChoices):
         IN_PROGRESS = "in_progress", "Đang audit"
         COMPLETED = "completed", "Đã chốt"
 
+    class Scope(models.TextChoices):
+        TASK = "task", "Task"
+        JOB = "job", "Job"
+
     project = models.ForeignKey("projects.Project", on_delete=models.CASCADE, related_name="audits")
     batch = models.ForeignKey("projects.Batch", on_delete=models.CASCADE, related_name="audits")
+    scope = models.CharField(max_length=10, choices=Scope.choices, default=Scope.TASK)
+    auditor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="owned_audits",
+    )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.IN_PROGRESS)
     method = models.CharField(max_length=20, choices=SamplingMethod.choices)
     sampling_rate = models.PositiveSmallIntegerField()
@@ -154,9 +179,13 @@ class Audit(models.Model):
                 condition=models.Q(sampling_rate__gte=1, sampling_rate__lte=100),
                 name="audit_sampling_rate_1_to_100",
             ),
+            models.CheckConstraint(
+                condition=models.Q(scope__in=["task", "job"]),
+                name="audit_valid_scope",
+            ),
             models.UniqueConstraint(
                 fields=["batch"],
-                condition=models.Q(status="in_progress"),
+                condition=models.Q(status="in_progress", scope="task"),
                 name="unique_in_progress_audit_per_batch",
             ),
         ]
@@ -165,6 +194,8 @@ class Audit(models.Model):
         super().clean()
         if not (1 <= self.sampling_rate <= 100):
             raise ValidationError({"sampling_rate": "Tỉ lệ lấy mẫu phải nằm trong khoảng 1..100."})
+        if self.scope not in self.Scope.values:
+            raise ValidationError({"scope": "Phạm vi audit không hợp lệ."})
         if self.batch_id and self.project_id and self.batch.project_id != self.project_id:
             raise ValidationError({"batch": "Task không thuộc cùng organization với Audit."})
 
@@ -207,6 +238,7 @@ class AuditSample(models.Model):
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     reviewed_at = models.DateTimeField(null=True, blank=True)
     comment = models.TextField(blank=True)
+    frame_marks = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ["id"]

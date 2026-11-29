@@ -11,7 +11,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer, Toke
 from rest_framework_simplejwt.settings import api_settings
 
 from .models import Role, RoleAssignment, User, expand_roles
-from .permissions import capabilities_for_roles
+from .permissions import capabilities_for_roles, expand_capability_aliases
 
 if TYPE_CHECKING:
 
@@ -84,6 +84,8 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "notify_deadline",
             "notify_request_updates",
             "notify_qc_pass",
+            "notify_prefs",
+            "last_seen_at",
             "is_pm",
             "cvat_linked",
             "cvat_username",
@@ -135,7 +137,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
                     "cvat_org_slug": project.cvat_org_slug,
                     "roles": sorted(str(role) for role in effective_roles),
                     "direct_roles": sorted(direct_roles),
-                    "capabilities": sorted(capabilities_for_roles(effective_roles)),
+                    "capabilities": sorted(expand_capability_aliases(capabilities_for_roles(effective_roles))),
                 }
             )
         return result
@@ -158,7 +160,13 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
             "notify_deadline",
             "notify_request_updates",
             "notify_qc_pass",
+            "notify_prefs",
         ]
+
+    def validate_notify_prefs(self, value: Any) -> dict[str, bool]:
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Sai định dạng tuỳ chọn thông báo.")
+        return {k: bool(v) for k, v in value.items() if k in ("progress", "email_digest")}
 
     def validate_avatar_url(self, value: str) -> str:
         value = (value or "").strip()

@@ -7,9 +7,9 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import serializers
 
-from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
+from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField, app_timezone
 from accounts.models import Role, RoleAssignment, User, expand_roles
-from accounts.permissions import get_project_capabilities
+from accounts.permissions import expand_capability_aliases, get_project_capabilities
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
 from jobs.models import ReworkScope
 from teams.models import Team
@@ -63,6 +63,7 @@ def _compute_due_state(deadline: Any, *, is_done: bool) -> tuple[bool, str]:
 class ProjectListSerializer(serializers.ModelSerializer):
     my_roles = serializers.SerializerMethodField()
     project_managers = serializers.SerializerMethodField()
+    member_count = serializers.SerializerMethodField()
     deadline = RFC3339DateTimeField(read_only=True)
     is_overdue = serializers.SerializerMethodField()
     due_state = serializers.SerializerMethodField()
@@ -80,6 +81,7 @@ class ProjectListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "data_type",
             "deadline",
             "is_overdue",
             "due_state",
@@ -88,6 +90,7 @@ class ProjectListSerializer(serializers.ModelSerializer):
             "cvat_synced_at",
             "created_at",
             "my_roles",
+            "member_count",
             "project_managers",
             "job_count",
             "done_count",
@@ -95,6 +98,12 @@ class ProjectListSerializer(serializers.ModelSerializer):
             "escalated_count",
             "progress_percent",
         ]
+
+    def get_member_count(self, project: Project) -> int:
+        prefetched = getattr(project, "_prefetched_objects_cache", {})
+        if "role_assignments" in prefetched:
+            return len({a.user_id for a in project.role_assignments.all()})
+        return project.role_assignments.values("user_id").distinct().count()
 
     def _is_done(self, project: Project) -> bool:
         total = getattr(project, "job_count", 0) or 0
@@ -164,7 +173,7 @@ class ProjectDetailSerializer(ProjectListSerializer):
 
     def get_my_capabilities(self, project) -> list[str]:
         """Frontend dùng để ẩn/hiện menu. Backend vẫn tự kiểm tra lại ở từng API."""
-        return sorted(get_project_capabilities(self.context["request"].user, project))
+        return sorted(expand_capability_aliases(get_project_capabilities(self.context["request"].user, project)))
 
 
 class ProjectWriteSerializer(serializers.ModelSerializer):
@@ -238,11 +247,48 @@ class ProjectWriteSerializer(serializers.ModelSerializer):
         return unique_ids
 
 
+NOTIFICATION_EVENTS: list[tuple[str, str]] = [
+    ("overdue", "Job quá hạn"),
+    ("due_soon", "Job sắp quá hạn (24h)"),
+    ("rework", "QC1 trả về lần 3"),
+    ("audit", "Audit xong"),
+    ("audit_fail", "Audit Không đạt"),
+    ("overload", "Nhân sự quá tải"),
+    ("ready", "Task sẵn sàng Deliver"),
+    ("cvat_unlinked", "Thành viên chưa liên kết CVAT"),
+    ("new_task", "Task mới chưa phân công"),
+]
+DEFAULT_EMAIL_EVENTS = {"overdue", "rework", "audit_fail"}
+
+
+def notification_prefs(project: Project) -> dict[str, dict[str, Any]]:
+    saved = project.notification_prefs if isinstance(project.notification_prefs, dict) else {}
+    return {
+        key: {
+            "label": label,
+            "app": bool((saved.get(key) or {}).get("app", True)) if isinstance(saved.get(key), dict) else True,
+            "email": bool((saved.get(key) or {}).get("email", key in DEFAULT_EMAIL_EVENTS))
+            if isinstance(saved.get(key), dict)
+            else (key in DEFAULT_EMAIL_EVENTS),
+        }
+        for key, label in NOTIFICATION_EVENTS
+    }
+
+
 class ProjectSettingsSerializer(serializers.ModelSerializer):
     cvat_synced_at = RFC3339DateTimeField(read_only=True)
+    notifications = serializers.SerializerMethodField()
     max_rework_rounds = serializers.IntegerField(min_value=1, max_value=32767, required=False)
     annotator_wip_limit = serializers.IntegerField(min_value=1, max_value=50, required=False)
     sampling_rate = serializers.IntegerField(min_value=1, max_value=100, required=False)
+    overload_job_threshold = serializers.IntegerField(min_value=1, max_value=1000, required=False)
+    auto_lock_after_hours = serializers.IntegerField(min_value=1, max_value=8760, required=False)
+    kpi_fpy_target = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    kpi_qc1_return_max = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    kpi_qc2_pass_min = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    kpi_qc1_miss_max = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    audit_fail_error_rate = serializers.IntegerField(min_value=0, max_value=100, required=False)
+    rework_warn_per_week = serializers.IntegerField(min_value=1, max_value=1000, required=False)
     quality_cl_threshold = serializers.DecimalField(
         max_digits=5,
         decimal_places=2,
@@ -266,6 +312,9 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
     class Meta(ModelMetaBase):
         model = Project
         fields = [
+            "name",
+            "data_type",
+            "description",
             "cvat_org_id",
             "cvat_org_slug",
             "cvat_synced_at",
@@ -281,8 +330,38 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
             "kpi_annotation_target",
             "kpi_qc1_target",
             "kpi_qc2_target",
+            "kpi_fpy_target",
+            "kpi_qc1_return_max",
+            "kpi_qc2_pass_min",
+            "kpi_qc1_miss_max",
+            "auto_lock_after_hours",
+            "audit_fail_error_rate",
+            "rework_warn_per_week",
+            "overload_job_threshold",
+            "notifications",
         ]
         read_only_fields = ["cvat_org_id", "cvat_org_slug", "cvat_synced_at"]
+
+    def get_notifications(self, project: Project) -> dict[str, dict[str, Any]]:
+        return notification_prefs(project)
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        raw = self.initial_data.get("notifications") if isinstance(getattr(self, "initial_data", None), dict) else None
+        if isinstance(raw, dict):
+            valid = {key for key, _ in NOTIFICATION_EVENTS}
+            existing = (
+                dict(self.instance.notification_prefs)
+                if (self.instance is not None and isinstance(self.instance.notification_prefs, dict))
+                else {}
+            )
+            for key, v in raw.items():
+                if key in valid and isinstance(v, dict):
+                    existing[key] = {
+                        "app": bool(v.get("app", True)),
+                        "email": bool(v.get("email", key in DEFAULT_EMAIL_EVENTS)),
+                    }
+            attrs["notification_prefs"] = existing
+        return attrs
 
     def validate_max_rework_rounds(self, value):
         if value < 1:
@@ -361,10 +440,46 @@ class CreateMemberSerializer(serializers.Serializer):
         return team
 
 
+class AddExistingMemberSerializer(serializers.Serializer):
+    user = serializers.PrimaryKeyRelatedField(queryset=User.objects.filter(is_active=True))
+    roles = serializers.ListField(
+        child=serializers.ChoiceField(choices=GRANTABLE_ROLE_CHOICES),
+        allow_empty=False,
+        error_messages={"empty": "Chọn ít nhất một vị trí."},
+    )
+    team = serializers.PrimaryKeyRelatedField(
+        queryset=Team.objects.none(),
+        required=False,
+        allow_null=True,
+        error_messages={"does_not_exist": _INVALID_TEAM_MSG, "incorrect_type": _INVALID_TEAM_MSG},
+    )
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        project = self.context.get("project")
+        if project is not None:
+            team_field = cast(serializers.PrimaryKeyRelatedField, self.fields["team"])
+            team_field.queryset = Team.objects.filter(project=project)
+
+    def validate_user(self, user: User) -> User:
+        if RoleAssignment.objects.filter(project=self.context["project"], user=user).exists():
+            raise serializers.ValidationError("Người này đã ở trong organization.")
+        return user
+
+    def validate_roles(self, value: list[str]) -> list[str]:
+        return sorted(set(value))
+
+    def validate_team(self, team: Team | None) -> Team | None:
+        if team and team.project_id != self.context["project"].id:
+            raise serializers.ValidationError(_INVALID_TEAM_MSG)
+        return team
+
+
 class DatasetSerializer(ProjectScopedSerializer):
     """"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT; VanoHub chỉnh mô tả, deadline, khoá/mở."""
 
     deadline = RFC3339DateTimeField(allow_null=True, required=False)
+    sampling_rate_override = serializers.IntegerField(min_value=10, max_value=100, allow_null=True, required=False)
     is_overdue = serializers.SerializerMethodField()
     due_state = serializers.SerializerMethodField()
     last_synced_at = RFC3339DateTimeField(read_only=True)
@@ -372,7 +487,10 @@ class DatasetSerializer(ProjectScopedSerializer):
     task_count = serializers.IntegerField(read_only=True, default=0)
     job_count = serializers.IntegerField(read_only=True, default=0)
     done_count = serializers.IntegerField(read_only=True, default=0)
+    delivered_count = serializers.IntegerField(read_only=True, default=0)
     delivered_batch_count = serializers.IntegerField(read_only=True, default=0)
+    progress = serializers.SerializerMethodField()
+    is_delivered = serializers.SerializerMethodField()
     ready_batch_count = serializers.SerializerMethodField()
     ready_for_delivery = serializers.SerializerMethodField()
     delivery_status = serializers.SerializerMethodField()
@@ -385,6 +503,7 @@ class DatasetSerializer(ProjectScopedSerializer):
             "description",
             "status",
             "deadline",
+            "sampling_rate_override",
             "is_overdue",
             "due_state",
             "cvat_project_id",
@@ -393,12 +512,25 @@ class DatasetSerializer(ProjectScopedSerializer):
             "task_count",
             "job_count",
             "done_count",
+            "delivered_count",
             "delivered_batch_count",
+            "progress",
+            "is_delivered",
             "ready_batch_count",
             "ready_for_delivery",
             "delivery_status",
         ]
         read_only_fields = ["name", "status", "cvat_project_id", "last_synced_at"]
+
+    def get_progress(self, dataset: Dataset) -> int:
+        job_count = getattr(dataset, "job_count", 0) or 0
+        done_count = getattr(dataset, "done_count", 0) or 0
+        return round(done_count * 100 / job_count) if job_count else 0
+
+    def get_is_delivered(self, dataset: Dataset) -> bool:
+        job_count = getattr(dataset, "job_count", 0) or 0
+        delivered_count = getattr(dataset, "delivered_count", 0) or 0
+        return dataset.status == DataStatus.DELIVERED or (job_count > 0 and delivered_count == job_count)
 
     def _is_done(self, dataset: Dataset) -> bool:
         total = getattr(dataset, "job_count", 0) or 0
@@ -445,7 +577,9 @@ class BatchSerializer(ProjectScopedSerializer):
     """"Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM đặt deadline và team phụ trách."""
 
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
+    dataset_deadline = RFC3339DateTimeField(source="dataset.deadline", read_only=True)
     deadline = RFC3339DateTimeField(allow_null=True, required=False)
+    assigned_at = RFC3339DateTimeField(allow_null=True, required=False)
     last_synced_at = RFC3339DateTimeField(read_only=True)
     qc2_confirmed_at = RFC3339DateTimeField(read_only=True)
     created_at = RFC3339DateTimeField(read_only=True)
@@ -455,6 +589,8 @@ class BatchSerializer(ProjectScopedSerializer):
     blocking_qc2_count = serializers.IntegerField(read_only=True, default=0)
     pending_qc2_count = serializers.IntegerField(read_only=True, default=0)
     escalated_count = serializers.IntegerField(read_only=True, default=0)
+    overdue_count = serializers.IntegerField(read_only=True, default=0)
+    in_progress_count = serializers.IntegerField(read_only=True, default=0)
     pending_qc2_samples = serializers.IntegerField(read_only=True, default=0)
     locked_jobs = serializers.IntegerField(read_only=True, default=0)
     ready_for_qc2_confirm = serializers.SerializerMethodField()
@@ -468,10 +604,14 @@ class BatchSerializer(ProjectScopedSerializer):
             "name",
             "dataset",
             "dataset_name",
+            "dataset_deadline",
             "status",
             "deadline",
             "team",
             "team_name",
+            "assigned_at",
+            "priority",
+            "auto_lock_overdue",
             "cvat_task_id",
             "source_missing",
             "last_synced_at",
@@ -486,6 +626,8 @@ class BatchSerializer(ProjectScopedSerializer):
             "blocking_qc2_count",
             "pending_qc2_count",
             "escalated_count",
+            "overdue_count",
+            "in_progress_count",
             "pending_qc2_samples",
             "locked_jobs",
             "ready_for_qc2_confirm",
@@ -539,6 +681,24 @@ class BatchSerializer(ProjectScopedSerializer):
         if team and team.project_id != self.project.id:
             raise serializers.ValidationError(_INVALID_TEAM_MSG)
         return team
+
+    def validate_deadline(self, deadline):
+        limit = self.instance.dataset.deadline if self.instance is not None else None
+        if deadline and limit and deadline > limit:
+            raise serializers.ValidationError("Hạn task không được muộn hơn hạn bàn giao của project.")
+        return deadline
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        team = attrs.get("team", self.instance.team if self.instance is not None else None)
+        assigned = attrs.get("assigned_at", self.instance.assigned_at if self.instance is not None else None)
+        deadline = attrs.get("deadline", self.instance.deadline if self.instance is not None else None)
+        if "assigned_at" in attrs and attrs["assigned_at"] is not None and not team:
+            raise serializers.ValidationError({"assigned_at": "Chọn team phụ trách trước khi đặt ngày giao."})
+        if assigned is not None and deadline is not None:
+            tz = app_timezone()
+            if timezone.localtime(assigned, tz).date() > timezone.localtime(deadline, tz).date():
+                raise serializers.ValidationError({"assigned_at": "Ngày giao không được sau hạn task."})
+        return attrs
 
 
 class DeliverySerializer(ProjectScopedSerializer):

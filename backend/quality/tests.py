@@ -98,9 +98,10 @@ class Qc2ReviewTests(TestCase):
         assert sample is not None
         self.sample = sample
 
-    def test_audits_are_read_only(self) -> None:
-        response = self.pm.post(self.f.url("audits/"), {"batch": self.f.batch.id}, format="json")
-        self.assertEqual(response.status_code, 405)
+    def test_audits_create_validates_capability_and_payload(self) -> None:
+        self.assertEqual(self.qc2.post(self.f.url("audits/"), {}, format="json").status_code, 403)
+        bad = self.pm.post(self.f.url("audits/"), {"batch": self.f.batch.id}, format="json")
+        self.assertEqual(bad.status_code, 400)
         listed = self.pm.get(self.f.url("audits/")).data
         self.assertEqual((len(listed), listed[0]["sample_count"]), (1, 1))
 
@@ -329,22 +330,23 @@ class Qc1WorkflowTests(TestCase):
         self.assertEqual(self.ann1.get(self.f.url("qc1/jobs/")).status_code, 403)
         self.assertEqual(self.f.client(self.f.qc2).get(self.f.url("qc1/jobs/")).status_code, 403)
 
-    def test_hybrid_a2_pre_confirm_transitions_to_qc1_passed_without_sample(self) -> None:
+    def test_linear_qc1_pass_transitions_directly_to_pending_qc2_with_sample(self) -> None:
         started = self.qc1.post(self.f.url(f"qc1/jobs/{self.job.id}/start/"), {}, format="json")
         self.assertEqual(started.status_code, 200, started.data)
         self.assertEqual(started.data["status"], JobStatus.QC1_REVIEWING)
 
         passed = self.qc1.post(self.f.url(f"qc1/jobs/{self.job.id}/pass/"), {"comment": "dat chuan"}, format="json")
         self.assertEqual(passed.status_code, 200, passed.data)
-        self.assertEqual(passed.data["status"], JobStatus.QC1_PASSED)
+        self.assertEqual(passed.data["status"], JobStatus.PENDING_QC2)
         self.assertEqual(passed.data["first_qc1_result"], FirstQc1Result.PASS)
         self.assertEqual([e["action"] for e in passed.data["timeline"]], ["qc1.start", "qc1.pass"])
-        # Chưa confirm-qc2 → KHÔNG tự tạo AuditSample trước
-        self.assertFalse(AuditSample.objects.filter(job=self.job).exists())
-        # Batch 100% QC1_PASSED → gửi thông báo cho PM
+        sample = AuditSample.objects.filter(job=self.job, result=AuditSample.Result.PENDING).first()
+        self.assertIsNotNone(sample)
+        assert sample is not None
+        self.assertEqual(sample.auditor_id, self.f.qc2.id)
         self.assertTrue(
             UserNotification.objects.filter(
-                recipient=self.f.pm, category=UserNotification.Category.REVIEW_NEEDED
+                recipient=self.f.qc2, category=UserNotification.Category.ASSIGNED, job=self.job
             ).exists()
         )
 
@@ -473,15 +475,14 @@ class Qc1WorkflowTests(TestCase):
         self.assertEqual(self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
         p1 = self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/pass/"), {}, format="json")
         self.assertEqual(p1.status_code, 200)
-        self.assertEqual(p1.data["status"], JobStatus.QC1_PASSED)
+        self.assertEqual(p1.data["status"], JobStatus.PENDING_QC2)
 
-        # Đưa job setUp sang QC1_PASSED để batch đạt 100%, rồi PM xác nhận chuyển QC2
+        # Đưa job setUp sang QC1_PASSED để kiểm thử cầu nối legacy confirm-qc2
         Job.objects.filter(pk=self.job.pk).update(status=JobStatus.QC1_PASSED)
         confirm = self.pm.post(self.f.url(f"batches/{self.f.batch.id}/confirm-qc2/"), {}, format="json")
         self.assertEqual(confirm.status_code, 200, confirm.data)
 
-        sample1 = ensure_qc2_sample(Job.objects.get(pk=job.pk))
-        assert sample1 is not None
+        sample1 = AuditSample.objects.get(job=job, result=AuditSample.Result.PENDING)
         # QC2 trả về rework hậu confirm-qc2
         self.assertEqual(
             qc2.post(
@@ -846,7 +847,7 @@ class P0RegressionTests(TestCase):
         job = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1)
         with CaptureQueriesContext(connection) as queries:
             updated = qc1_pass(job.id, project=self.f.project, actor=self.f.qc1)
-        self.assertEqual(updated.status, JobStatus.QC1_PASSED)
+        self.assertEqual(updated.status, JobStatus.PENDING_QC2)
         for_update = [q["sql"] for q in queries if "FOR UPDATE" in q["sql"]]
         self.assertTrue(for_update)
         self.assertIn("projects_batch", for_update[0])
@@ -937,7 +938,7 @@ class P0RegressionTests(TestCase):
         self.assertEqual(qc1.post(self.f.url(f"qc1/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
         pass_res = qc1.post(self.f.url(f"qc1/jobs/{job.id}/pass/"), {}, format="json")
         self.assertEqual(pass_res.status_code, 200, pass_res.data)
-        self.assertEqual(pass_res.data["status"], JobStatus.QC1_PASSED)
+        self.assertEqual(pass_res.data["status"], JobStatus.PENDING_QC2)
 
     def test_error_category_duplicate_integrity_error_returns_400(self) -> None:
         with patch.object(ErrorCategory, "save", side_effect=IntegrityError("unique_error_category")):

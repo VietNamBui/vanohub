@@ -700,6 +700,10 @@ def sync_organization(
             project.cvat_synced_at = now
             project.save(update_fields=["cvat_synced_at", "updated_at"])
 
+        from ..workflow import lock_overdue_jobs
+
+        summary["jobs_locked"] = len(lock_overdue_jobs(project, actor))
+
         if count_objects:
             org_cvat_jobs = {
                 rj.payload.id: rj.payload

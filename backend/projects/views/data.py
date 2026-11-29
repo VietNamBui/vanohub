@@ -18,7 +18,8 @@ from analytics.kpi import evaluate_batch_delivery_cl12
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatError, sanitize_cvat_gateway_error
 from cvat_integration.sync import dataset_labels
-from jobs.models import Job, JobStatus
+from cvat_integration.workflow import sync_if_stale
+from jobs.models import OPEN_STATUSES, Job, JobStatus
 from quality.issues import acceptance_blocking_batch_ids, acceptance_blocking_issues_for_jobs
 from quality.models import AuditSample
 from quality.qc2 import ensure_qc2_sample
@@ -76,6 +77,10 @@ class DatasetViewSet(
     serializer_class = DatasetSerializer
     required_capabilities = {"list": Cap.VIEW_JOBS, "retrieve": Cap.VIEW_JOBS, "*": Cap.MANAGE_DATA}
 
+    def list(self, request, *args, **kwargs):
+        sync_if_stale(self.project, request.user)
+        return super().list(request, *args, **kwargs)
+
     def _base_queryset(self):
         return Dataset.objects.filter(project=self.project).annotate(
             task_count=Count("batches", distinct=True),
@@ -88,6 +93,11 @@ class DatasetViewSet(
             done_count=Count(
                 "jobs",
                 filter=Q(jobs__status__in=[JobStatus.APPROVED, JobStatus.DELIVERED]),
+                distinct=True,
+            ),
+            delivered_count=Count(
+                "jobs",
+                filter=Q(jobs__status=JobStatus.DELIVERED),
                 distinct=True,
             ),
         )
@@ -165,6 +175,7 @@ class DatasetViewSet(
                 raise ValidationError("Project đã khoá hoặc đã bàn giao, không thể chỉnh sửa.")
             before_desc = locked.description
             before_deadline = locked.deadline
+            before_override = locked.sampling_rate_override
             serializer.instance = locked
             dataset = cast(Dataset, serializer.save())
             before_changes: dict[str, Any] = {}
@@ -175,6 +186,9 @@ class DatasetViewSet(
             if dataset.deadline != before_deadline:
                 before_changes["deadline"] = format_rfc3339_utc(before_deadline)
                 after_changes["deadline"] = format_rfc3339_utc(dataset.deadline)
+            if dataset.sampling_rate_override != before_override:
+                before_changes["sampling_rate_override"] = before_override
+                after_changes["sampling_rate_override"] = dataset.sampling_rate_override
             if after_changes:
                 ActivityLog.record(
                     project=self.project,
@@ -260,8 +274,13 @@ class BatchViewSet(
         "*": Cap.MANAGE_DATA,
     }
 
+    def list(self, request, *args, **kwargs):
+        sync_if_stale(self.project, request.user)
+        return super().list(request, *args, **kwargs)
+
     def _base_queryset(self):
         done = [JobStatus.APPROVED, JobStatus.DELIVERED]
+        now = timezone.now()
         return (
             Batch.objects.filter(project=self.project)
             .select_related("team", "dataset", "qc2_confirmed_by")
@@ -272,6 +291,8 @@ class BatchViewSet(
                 blocking_qc2_count=_batch_job_count_sq(Q(status__in=BLOCKING_QC2_STATUSES)),
                 pending_qc2_count=_batch_job_count_sq(Q(status=JobStatus.PENDING_QC2)),
                 escalated_count=_batch_job_count_sq(Q(is_escalated=True)),
+                overdue_count=_batch_job_count_sq(Q(deadline__lt=now, status__in=OPEN_STATUSES)),
+                in_progress_count=_batch_job_count_sq(Q(status__in=OPEN_STATUSES)),
                 locked_jobs=_batch_job_count_sq(Q(is_locked=True)),
                 pending_qc2_samples=_batch_pending_sample_count_sq(),
             )
@@ -343,7 +364,14 @@ class BatchViewSet(
                 before_deadline = locked_batch.deadline
                 before_team = locked_batch.team
                 serializer.instance = locked_batch
-                batch = cast(Batch, serializer.save())
+                vdata = serializer.validated_data
+                extra_save: dict[str, Any] = {}
+                if "team" in vdata and vdata["team"] != before_team:
+                    if not vdata["team"]:
+                        extra_save["assigned_at"] = None
+                    elif not vdata.get("assigned_at"):
+                        extra_save["assigned_at"] = timezone.now()
+                batch = cast(Batch, serializer.save(**extra_save))
                 if batch.deadline != before_deadline:
                     # Deadline đặt theo task → khoá Batch → Job theo thứ tự id trước khi cập nhật.
                     target_jobs = list(
@@ -460,7 +488,12 @@ class BatchViewSet(
                 raise ValidationError(
                     f"Còn {blocking_count} job chưa đạt QC1 — chỉ xác nhận chuyển QC2 khi 100% job trong task đã đạt QC1."
                 )
-            ready_jobs = [j for j in jobs if j.status == JobStatus.QC1_PASSED]
+            ready_jobs = [
+                j
+                for j in jobs
+                if j.status == JobStatus.QC1_PASSED
+                or (j.status == JobStatus.PENDING_QC2 and batch.qc2_confirmed_at is None)
+            ]
             if not ready_jobs:
                 raise ValidationError("Task không có job nào ở trạng thái Đạt QC1 cần chuyển sang QC2.")
             issue_blockers = acceptance_blocking_issues_for_jobs(self.project, jobs)

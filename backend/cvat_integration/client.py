@@ -591,3 +591,32 @@ class CvatClient:
     def set_job_assignee(self, job_id: int, cvat_user_id: int | None) -> Any:
         """Đặt người được giao (assignee) của một CVAT job. None = bỏ giao."""
         return self._request("PATCH", f"jobs/{job_id}", json={"assignee": cvat_user_id})
+
+    def update_job(self, job_id: int, **fields: Any) -> Any:
+        """Đổi stage / state / assignee của CVAT job qua HTTP PATCH an toàn."""
+        allowed = {k: v for k, v in fields.items() if k in {"stage", "state", "assignee"}}
+        if not allowed:
+            return None
+        return self._request("PATCH", f"jobs/{job_id}", json=allowed)
+
+    def create_organization(self, slug: str, name: str, description: str = "") -> dict[str, Any]:
+        """Tạo CVAT organization mới và kiểm tra cấu trúc phản hồi qua Pydantic."""
+        data = self._request("POST", "organizations", json={"slug": slug, "name": name, "description": description})
+        return _validate_model(CvatOrganizationPayload, data, "create_organization").model_dump()
+
+    def update_organization(self, org_id: int, **fields: Any) -> dict[str, Any]:
+        """Cập nhật tên / mô tả của CVAT organization."""
+        allowed = {k: v for k, v in fields.items() if k in {"name", "description"}}
+        data = self._request("PATCH", f"organizations/{org_id}", json=allowed)
+        return _validate_model(CvatOrganizationPayload, data, f"organizations/{org_id}").model_dump()
+
+    def invite_org_maintainer(self, org_slug: str, email: str) -> Any:
+        """Mời người tạo organization làm maintainer của CVAT organization vừa tạo."""
+        if self.session.headers.get("X-Organization") == org_slug:
+            return self._request("POST", "invitations", json={"role": "maintainer", "email": email})
+        return self._request(
+            "POST",
+            "invitations",
+            params={"org": org_slug},
+            json={"role": "maintainer", "email": email},
+        )

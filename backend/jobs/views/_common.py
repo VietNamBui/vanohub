@@ -7,6 +7,7 @@ from accounts.datetime_utils import (
     PG_INT32_MAX,
     parse_int_param,
 )
+from projects.models import ActivityLog
 from quality.models import Audit, AuditSample
 
 from ..models import (
@@ -54,6 +55,18 @@ def _base_job_queryset(project):
                 .select_related("auditor")
                 .order_by("id"),
                 to_attr="open_samples",
-            )
+            ),
+            Prefetch(
+                "events",
+                queryset=ActivityLog.objects.filter(action__in=["job.assign", "qc2.assign_auditor"]).order_by(
+                    "created_at", "id"
+                ),
+                to_attr="assign_events",
+            ),
+            Prefetch(
+                "audit_samples",
+                queryset=AuditSample.objects.all(),
+                to_attr="all_samples",
+            ),
         )
     )

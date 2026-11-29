@@ -5,6 +5,7 @@ from .annotator import (
     AnnotatorRequestViewSet,
 )
 from .management import JobQueueView, JobViewSet
+from .my_anno import MyDashboardView, MyJobDetailView, MyJobStartView, MyJobSubmitView, MyJobsView
 
 __all__ = [
     "ANNOTATOR_TABS",
@@ -13,4 +14,9 @@ __all__ = [
     "AnnotatorRequestViewSet",
     "JobQueueView",
     "JobViewSet",
+    "MyDashboardView",
+    "MyJobDetailView",
+    "MyJobStartView",
+    "MyJobSubmitView",
+    "MyJobsView",
 ]

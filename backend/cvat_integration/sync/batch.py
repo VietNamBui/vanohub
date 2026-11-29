@@ -18,6 +18,7 @@ from quality.issues import CvatIssueSnapshot
 from ..assignee import _close_quietly, schedule_assignee_push
 from ..client import CvatNotFoundError
 from ..schemas import CvatImportResult, CvatJobPayload, CvatSyncResult
+from .assignment import build_assignee_sync_context, reconcile_inbound_assignee
 from .common import (
     _DEFAULT_SYNC_TIMEOUT_SECONDS,
     _SYNC_ORG_LOCK_NS,
@@ -91,6 +92,7 @@ def import_task_jobs(batch: Batch, task_id: int, actor: Any, client: Any = None)
 
         cvat_jobs = [j for j in (_parse_job(raw) for raw in client.list_task_jobs(task_id)) if _is_annotation_job(j)]
         linked = _linked_users()
+        assignee_ctx = build_assignee_sync_context(project)
         annotator_ids = set(
             RoleAssignment.objects.filter(project=project, role=Role.ANNOTATOR).values_list("user_id", flat=True)
         )
@@ -159,6 +161,7 @@ def import_task_jobs(batch: Batch, task_id: int, actor: Any, client: Any = None)
                     custom_job_name=f"{task.name or 'task'} · job {cvat_job.id}"[:200],
                     issue_snapshot=issue_snap,
                     issue_fetch_error=issue_err,
+                    assignee_ctx=assignee_ctx,
                 )
                 if created_one:
                     created += 1
@@ -228,6 +231,7 @@ def sync_batch(
 
         by_id = {j.id: j for j in parsed_jobs}
         linked = _linked_users()
+        assignee_ctx = build_assignee_sync_context(project)
 
         # Thực hiện toàn bộ HTTP I/O đếm object NGOÀI transaction.atomic(); 404 theo từng job không làm vỡ cả batch.
         fetched_counts: dict[int, int] = {}
@@ -306,6 +310,8 @@ def sync_batch(
                         status_changed_ids.append(job.pk)
                     if prev_status != JobStatus.QC1_PASSED and job.status == JobStatus.QC1_PASSED:
                         qc1_passed_entered = True
+                if reconcile_inbound_assignee(job, cvat_job, linked=linked, ctx=assignee_ctx):
+                    updated += 1
 
                 _ensure_qc2_sample_and_notify(project, job, prev_status=prev_status, actor=actor)
 
@@ -330,6 +336,26 @@ def sync_batch(
                 project=project,
                 batch=batch,
                 prefetched_contexts=prefetched_contexts,
+            )
+
+        if project.auto_assign_on_sync:
+            from jobs.auto_assign import smart_auto_assign
+
+            smart_auto_assign(
+                project,
+                stage="annotation",
+                actor=None,
+                batch_id=locked_batch.pk,
+                note="Tự động phân bổ sau đồng bộ task CVAT",
+                push_cvat=True,
+            )
+            smart_auto_assign(
+                project,
+                stage="qc1",
+                actor=None,
+                batch_id=locked_batch.pk,
+                note="Tự động phân bổ QC1 sau đồng bộ task CVAT",
+                push_cvat=True,
             )
 
         batch.source_missing = locked_batch.source_missing

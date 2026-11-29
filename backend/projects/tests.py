@@ -324,8 +324,8 @@ class CvatSyncTests(TestCase):
             (JobStatus.ANNOTATING, self.f.ann1, 10, task),
         )
         j102 = Job.objects.get(cvat_job_id=102)
-        self.assertEqual((j102.status, j102.cvat_start_frame), (JobStatus.QC1_PASSED, 10))
-        self.assertEqual(j102.audit_samples.count(), 0)  # CVAT không tự vượt bước confirm-qc2
+        self.assertEqual((j102.status, j102.cvat_start_frame), (JobStatus.PENDING_QC2, 10))
+        self.assertEqual(j102.audit_samples.count(), 1)  # Luồng thẳng: vào thẳng PENDING_QC2 kèm mẫu QC2
         self.assertFalse(Job.objects.filter(cvat_job_id=103).exists())  # bỏ Ground Truth job
 
     def _linked_fixture(self):

@@ -45,6 +45,9 @@ class User(AbstractUser):
         notifications: Any
         cvat_account: Any
         audit_samples: Any
+        owned_audits: Any
+        object_logs: Any
+        annotation_submissions: Any
 
     avatar_url = models.TextField(blank=True, default="")
     timezone_name = models.CharField(max_length=64, default="Asia/Ho_Chi_Minh")
@@ -52,6 +55,10 @@ class User(AbstractUser):
     notify_deadline = models.BooleanField(default=True)
     notify_request_updates = models.BooleanField(default=True)
     notify_qc_pass = models.BooleanField(default=True)
+    # Lần cuối gọi API (cập nhật tối đa 5 phút/lần) → trạng thái Online / Offline của nhân sự.
+    last_seen_at = models.DateTimeField(null=True, blank=True)
+    # Cài đặt › Thông báo cá nhân: {"progress": bool, "email_digest": bool}.
+    notify_prefs = models.JSONField(default=dict, blank=True)
     # Mật khẩu tạm do hệ thống sinh khi PM tạo tài khoản, lưu MÃ HOÁ (accounts/credentials.py) để PM
     # xem lại trong bảng thành viên. Xoá ngay khi người dùng tự đổi mật khẩu.
     initial_password_encrypted = models.TextField(blank=True, default="")

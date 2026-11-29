@@ -21,17 +21,26 @@ from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
-from projects.models import ActivityLog, Batch, Dataset, DataStatus, UserNotification
-from quality.models import Audit
+from cvat_integration.workflow import push_job_stage_quietly, sync_if_stale
+from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery, UserNotification
+from projects.notifications import notify_assigned
+from projects.services import member_rows
+from quality.issues import acceptance_blocking_issues, acceptance_blocking_issues_for_jobs
+from quality.models import Audit, AuditSample
+from quality.qc2 import ensure_qc2_sample, four_eyes_conflicts, qc2_candidates
 
+from ..auto_assign import smart_auto_assign
 from ..models import (
     OPEN_STATUSES,
     STAGE_STATUSES,
     Job,
     JobStatus,
 )
+from ..pipeline import filter_pipeline, pipeline_counts
 from ..serializers import (
+    AssignQc2Serializer,
     AssignSerializer,
+    AutoAssignSerializer,
     BulkDeadlineSerializer,
     BulkMoveBatchSerializer,
     BulkSerializer,
@@ -55,19 +64,35 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
     """Danh sách & chi tiết Job cấp organization (PM)."""
 
     pagination_class = StandardPagination
-    required_capabilities = {"list": Cap.VIEW_JOBS, "retrieve": Cap.VIEW_JOBS, "*": Cap.MANAGE_JOBS}
+    required_capabilities = {
+        "list": Cap.VIEW_JOBS,
+        "retrieve": Cap.VIEW_JOBS,
+        "qc2_queue": Cap.VIEW_JOBS,
+        "assignee_candidates": Cap.VIEW_JOBS,
+        "assign_qc2": [Cap.MANAGE_JOBS, Cap.MANAGE_AUDITS],
+        "deliver": Cap.MANAGE_DELIVERY,
+        "*": Cap.MANAGE_JOBS,
+    }
 
     def get_serializer_class(self) -> Any:
         return JobDetailSerializer if self.action == "retrieve" else JobSerializer
+
+    def list(self, request: Any, *args: Any, **kwargs: Any) -> Response:
+        sync_if_stale(self.project, request.user)
+        return super().list(request, *args, **kwargs)
 
     def get_queryset(self) -> Any:
         queryset = _base_job_queryset(self.project)
         p = self.request.query_params
         now = timezone.now()
+        if p.get("cvat_state"):
+            queryset = queryset.filter(cvat_state__in=p["cvat_state"].split(","))
         if p.get("status"):
             queryset = queryset.filter(status__in=p["status"].split(","))
         if p.get("stage") in STAGE_STATUSES:
             queryset = queryset.filter(status__in=STAGE_STATUSES[p["stage"]])
+        if p.get("pipeline"):
+            queryset = filter_pipeline(queryset, p["pipeline"])
         if p.get("batch"):
             queryset = queryset.filter(batch_id__in=_parse_int_list(p["batch"], "batch"))
         if p.get("dataset"):
@@ -119,7 +144,18 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                     cond |= Q(cvat_job_id=num) | Q(pk=num)
             queryset = queryset.filter(cond)
         ordering = p.get("ordering")
-        if ordering in {"deadline", "-deadline", "rework_round", "-rework_round", "updated_at", "-updated_at"}:
+        if ordering in {
+            "deadline",
+            "-deadline",
+            "rework_round",
+            "-rework_round",
+            "updated_at",
+            "-updated_at",
+            "cvat_job_id",
+            "-cvat_job_id",
+            "status_changed_at",
+            "-status_changed_at",
+        }:
             queryset = queryset.order_by(ordering, "id")
         else:
             queryset = queryset.order_by("deadline", "id")
@@ -236,6 +272,24 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 schedule_assignee_push(changed_ids)
         return Response({"updated": len(jobs)})
 
+    @action(detail=False, methods=["post"], url_path="auto-assign")
+    def auto_assign(self, request, project_id):
+        """Phân bổ thông minh job chưa có người phụ trách theo WIP/capacity, team và luật bốn mắt."""
+        data = validated_dict(AutoAssignSerializer(data=request.data, context=self.get_serializer_context()))
+        result = smart_auto_assign(
+            self.project,
+            stage=data["stage"],
+            actor=request.user,
+            job_ids=data.get("job_ids"),
+            batch_id=data.get("batch"),
+            dataset_id=data.get("dataset"),
+            candidate_user_ids=data.get("candidate_user_ids"),
+            respect_wip_limit=data["respect_wip_limit"],
+            dry_run=data["dry_run"],
+            note=data["note"],
+        )
+        return Response(result)
+
     @action(detail=False, methods=["post"], url_path="bulk-deadline")
     def bulk_deadline(self, request, project_id):
         data = validated_dict(BulkDeadlineSerializer(data=request.data))
@@ -335,6 +389,207 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 )
         return Response({"updated": len(jobs), "batch": target_batch.id, "batch_name": target_batch.name})
 
+    @action(detail=True, methods=["post"], url_path="assign-qc2")
+    def assign_qc2(self, request: Any, project_id: Any, pk: Any = None) -> Response:
+        """PM phân hoặc đổi người QC2 cho job đang Chờ QC2."""
+        job_id = _parse_pk(pk, "Không tìm thấy job trong organization.")
+        data = validated_dict(AssignQc2Serializer(data=request.data, context=self.get_serializer_context()))
+        auditor = data["auditor"]
+        with transaction.atomic():
+            batch_id = Job.objects.filter(pk=job_id, project=self.project).values_list("batch_id", flat=True).first()
+            if batch_id is None:
+                from rest_framework.exceptions import NotFound
+
+                raise NotFound("Không tìm thấy job trong organization.")
+            Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id).first()
+            list(
+                AuditSample.objects.select_for_update(of=("self",))
+                .filter(job_id=job_id, result=AuditSample.Result.PENDING)
+                .order_by("id")
+                .values_list("id", flat=True)
+            )
+            job = lock_job(self.project, job_id)
+            ensure_editable(job)
+            if job.status not in (JobStatus.PENDING_QC2, JobStatus.QC1_PASSED):
+                raise ValidationError("Chỉ giao QC2 cho job đang Chờ QC2.")
+            if auditor.pk in four_eyes_conflicts(job):
+                raise ValidationError("Luật bốn mắt: QC2 không được là Anno / QC1 của chính job đó.")
+            blockers = acceptance_blocking_issues(job)
+            if blockers:
+                ids_str = ", ".join(f"#{b.cvat_issue_id}" for b in blockers[:5])
+                raise ValidationError(f"Không thể giao QC2 vì còn {len(blockers)} issue chưa xử lý ({ids_str}).")
+            if job.status == JobStatus.QC1_PASSED:
+                job.status = JobStatus.PENDING_QC2
+                job.status_changed_at = timezone.now()
+                job.save(update_fields=["status", "status_changed_at", "updated_at"])
+            sample = ensure_qc2_sample(job, auditor=auditor, actor=request.user)
+            if sample is None:
+                raise ValidationError("Không tạo được lượt QC2 cho job này.")
+            if sample.auditor_id != auditor.pk:
+                sample.auditor = auditor
+                sample.save(update_fields=["auditor"])
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="qc2.assign_auditor",
+                target=job,
+                job=job,
+                after={"auditor": auditor.username, "auditor_id": auditor.pk, "frames": len(sample.frames)},
+            )
+            notify_assigned(self.project, job, auditor, role_label="QC2", actor=request.user)
+            schedule_assignee_push([job.pk])
+        return self._detail(job)
+
+    @action(detail=False, url_path="qc2-queue")
+    def qc2_queue(self, request: Any, project_id: Any) -> Response:
+        """Hàng 'Chờ QC2': job đã qua QC1 nhưng chưa có người QC2 được giao."""
+        sync_if_stale(self.project, request.user)
+        assigned = AuditSample.objects.filter(result=AuditSample.Result.PENDING, auditor__isnull=False).values("job_id")
+        jobs = (
+            _base_job_queryset(self.project)
+            .filter(status__in=[JobStatus.PENDING_QC2, JobStatus.QC1_PASSED])
+            .exclude(pk__in=assigned)
+            .order_by("status_changed_at", "id")
+        )
+        if request.query_params.get("batch"):
+            jobs = jobs.filter(batch_id=parse_int_param(request.query_params["batch"], "batch"))
+        return Response(JobSerializer(jobs, many=True, context=self.get_serializer_context()).data)
+
+    @action(detail=False, url_path="assignee-candidates")
+    def assignee_candidates(self, request: Any, project_id: Any) -> Response:
+        """Danh sách ứng viên nhận job (Anno / QC1 / QC2) kèm tải đang giữ và sản lượng hôm nay."""
+        rows = member_rows(self.project, include_password_flag=False)
+        qc2_ids = set(qc2_candidates(self.project).values_list("pk", flat=True))
+        defaults = {
+            "anno": int(self.project.kpi_annotation_target if self.project.kpi_annotation_target is not None else 400),
+            "qc1": int(self.project.kpi_qc1_target if self.project.kpi_qc1_target is not None else 8),
+            "qc2": int(self.project.kpi_qc2_target if self.project.kpi_qc2_target is not None else 5),
+        }
+
+        def pick(role: str, key: str) -> list[dict[str, Any]]:
+            result: list[dict[str, Any]] = []
+            for row in rows:
+                if role not in row["roles"] and not (key == "qc2" and row["user"]["id"] in qc2_ids):
+                    continue
+                target = row["kpi"]["target"] if row["kpi"]["key"] == key else defaults[key]
+                result.append(
+                    {
+                        "user": row["user"],
+                        "team": row["team"],
+                        "status": row["status"],
+                        "held": row["held"][key],
+                        "held_total": row["held"]["total"],
+                        "today": row["today"][key],
+                        "cvat_linked": row["cvat_linked"],
+                        "target": target,
+                    }
+                )
+            return result
+
+        return Response(
+            {
+                "anno": pick("annotator", "anno"),
+                "qc1": pick("qc1", "qc1"),
+                "qc2": pick("qc2", "qc2"),
+                "targets": defaults,
+            }
+        )
+
+    @action(detail=False, methods=["post"])
+    def deliver(self, request: Any, project_id: Any) -> Response:
+        """Bàn giao các job đã duyệt (APPROVED → DELIVERED). Khi toàn bộ job của task đã bàn giao, chốt Task & Delivery."""
+        ids_data = validated_dict(BulkSerializer(data=request.data))
+        raw_ids = ids_data["ids"]
+        job_refs = list(
+            Job.objects.filter(project=self.project, pk__in=raw_ids).values_list("id", "batch_id", "dataset_id")
+        )
+        if not job_refs:
+            raise ValidationError("Chọn ít nhất một job.")
+        dataset_ids = sorted({ds_id for _, _, ds_id in job_refs})
+        batch_ids = sorted({b_id for _, b_id, _ in job_refs})
+        now = timezone.now()
+        with transaction.atomic():
+            locked_datasets = {
+                d.pk: d
+                for d in Dataset.objects.select_for_update(of=("self",))
+                .filter(project=self.project, pk__in=dataset_ids)
+                .order_by("id")
+            }
+            locked_batches = {
+                b.pk: b
+                for b in Batch.objects.select_for_update(of=("self",))
+                .filter(project=self.project, pk__in=batch_ids)
+                .order_by("id")
+            }
+            jobs = list(
+                Job.objects.select_for_update(of=("self",))
+                .select_related("batch", "dataset", "project")
+                .filter(project=self.project, pk__in=raw_ids)
+                .order_by("id")
+            )
+            if not jobs:
+                raise ValidationError("Chọn ít nhất một job.")
+            for job in jobs:
+                ds = locked_datasets.get(job.dataset_id)
+                bt = locked_batches.get(job.batch_id)
+                if ds is None or bt is None or ds.status != DataStatus.ACTIVE or bt.status != DataStatus.ACTIVE:
+                    raise ValidationError(f"Task hoặc Project của job {job} đã khoá hoặc đã bàn giao.")
+                if job.is_locked:
+                    raise ValidationError(f"Job {job} đang bị khoá.")
+            not_ready = [str(j) for j in jobs if j.status != JobStatus.APPROVED]
+            if not_ready:
+                raise ValidationError(f"Chỉ Deliver được job đã duyệt. Chưa sẵn sàng: {', '.join(not_ready[:5])}")
+            issue_blockers = acceptance_blocking_issues_for_jobs(self.project, jobs)
+            if issue_blockers:
+                ids_str = ", ".join(f"#{b.cvat_issue_id}" for b in issue_blockers[:5])
+                raise ValidationError(f"Không thể Deliver vì còn {len(issue_blockers)} issue chưa xử lý ({ids_str}).")
+
+            by_batch: dict[int, list[int]] = {}
+            for job in jobs:
+                job.status = JobStatus.DELIVERED
+                job.status_changed_at = now
+                job.delivered_at = now
+                job.save(update_fields=["status", "status_changed_at", "delivered_at", "updated_at"])
+                ActivityLog.record(
+                    project=self.project,
+                    actor=request.user,
+                    action="job.status",
+                    target=job,
+                    job=job,
+                    before={"status": JobStatus.APPROVED},
+                    after={"status": JobStatus.DELIVERED, "sub_action": "job.deliver"},
+                )
+                by_batch.setdefault(job.batch_id, []).append(job.pk)
+
+            for batch_id, delivered_job_ids in by_batch.items():
+                batch = locked_batches[batch_id]
+                if not batch.jobs.exclude(status=JobStatus.DELIVERED).exists():
+                    if not Delivery.objects.filter(batch=batch, reopened_at__isnull=True).exists():
+                        Delivery.objects.create(
+                            project=self.project,
+                            batch=batch,
+                            delivered_by=request.user,
+                            note=f"{len(delivered_job_ids)} job",
+                        )
+                    batch.status = DataStatus.DELIVERED
+                    batch.save(update_fields=["status"])
+                    batch.audits.filter(status=Audit.Status.IN_PROGRESS).update(
+                        status=Audit.Status.COMPLETED,
+                        completed_at=now,
+                    )
+                    ActivityLog.record(
+                        project=self.project,
+                        actor=request.user,
+                        action="batch.deliver",
+                        target=batch,
+                    )
+
+            delivered_ids = [j.pk for j in jobs]
+            schedule_assignee_push(delivered_ids)
+            for j_id in delivered_ids:
+                push_job_stage_quietly(j_id, stage="acceptance", state="completed")
+        return Response({"delivered": len(jobs)})
+
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class JobQueueView(ProjectScopedViewMixin, APIView):
@@ -347,6 +602,9 @@ class JobQueueView(ProjectScopedViewMixin, APIView):
         batch = request.query_params.get("batch")
         if batch:
             jobs = jobs.filter(batch_id=parse_int_param(batch, "batch"))
+        team = request.query_params.get("team")
+        if team:
+            jobs = jobs.filter(batch__team_id=parse_int_param(team, "team"))
         now = timezone.now()
         result = []
         for stage in ("annotation", "qc1", "qc2"):
@@ -370,4 +628,11 @@ class JobQueueView(ProjectScopedViewMixin, APIView):
             )
             result.append({"stage": stage, **stats, "by_status": by_status})
         done = jobs.filter(status__in=STAGE_STATUSES["done"]).count()
-        return Response({"stages": result, "done": done, "total": jobs.count()})
+        return Response(
+            {
+                "stages": result,
+                "done": done,
+                "total": jobs.count(),
+                "pipeline": pipeline_counts(jobs),
+            }
+        )

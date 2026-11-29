@@ -73,7 +73,9 @@ def pending_samples_prefetch() -> Prefetch:
 
 
 def current_holder(job: Job) -> Any:
-    """User đang giữ job, hoặc None nếu chưa giao / đã rời stage cần giữ job trên CVAT."""
+    """User đang giữ job, hoặc None nếu chưa giao / bị khoá / đã rời stage cần giữ job trên CVAT."""
+    if job.is_locked:
+        return None
     if job.status in STAGE_STATUSES["annotation"]:
         return job.annotator
     if job.status in _ACTIVE_QC1_STATUSES:

@@ -8,12 +8,13 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc
 from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
-from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, ReworkScope
+from cvat_integration.workflow import push_job_stage_quietly
+from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, ObjectCountLog, ReworkScope
 from jobs.services import ensure_editable, ensure_not_escalated, lock_job, lock_job_with_batch
+from jobs.submissions import record_qc_baseline
 from projects.models import ActivityLog, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import (
     notify_assigned,
-    notify_batch_ready_for_qc2,
     notify_escalated,
     notify_pm_rework_unassigned,
     notify_rework,
@@ -77,6 +78,7 @@ def _exclude_qc1_four_eyes_conflicts(project: Any, queryset: Any, user: Any) -> 
         .values("job_id")
     )
     hist_ann_output_job_ids = DailyOutputRecord.objects.filter(job__project=project, user=user).values("job_id")
+    hist_ann_obj_log_job_ids = ObjectCountLog.objects.filter(job__project=project, annotator=user).values("job_id")
     hist_qc2_sample_job_ids = (
         AuditSample.objects.filter(audit__project=project)
         .filter(Q(auditor=user) | Q(reviewed_by=user))
@@ -95,6 +97,7 @@ def _exclude_qc1_four_eyes_conflicts(project: Any, queryset: Any, user: Any) -> 
         Q(annotator=user)
         | Q(pk__in=hist_ann_job_ids)
         | Q(pk__in=hist_ann_output_job_ids)
+        | Q(pk__in=hist_ann_obj_log_job_ids)
         | Q(pk__in=hist_qc2_sample_job_ids)
         | Q(pk__in=hist_qc2_err_job_ids)
         | Q(pk__in=hist_qc2_issue_job_ids)
@@ -139,13 +142,16 @@ def start_qc1(job_id: int, *, project: Any, actor: Any, note: str = "") -> Job:
             f"Chỉ bắt đầu QC1 khi job ở trạng thái Chờ QC1 (hiện tại: {job.get_status_display()})."
         )
 
+    now = timezone.now()
     job.status = JobStatus.QC1_REVIEWING
-    update_fields = ["status", "updated_at"]
+    job.status_changed_at = now
+    update_fields = ["status", "status_changed_at", "updated_at"]
     if not job.qc1_reviewer_id:
         job.qc1_reviewer = locked_actor
         update_fields.append("qc1_reviewer")
     job.save(update_fields=update_fields)
     schedule_assignee_push([job.pk])
+    push_job_stage_quietly(job.pk, stage="validation", state="in progress")
     ActivityLog.record(
         project=project,
         actor=locked_actor,
@@ -161,9 +167,8 @@ def start_qc1(job_id: int, *, project: Any, actor: Any, note: str = "") -> Job:
 
 @transaction.atomic
 def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job:
-    """QC1 duyệt đạt (Hybrid A2 anti-deadlock):
-    - Nếu task chưa được PM xác nhận QC2 (qc2_confirmed_at is None): chuyển QC1_PASSED và báo PM khi đủ 100%.
-    - Nếu task đã được PM xác nhận QC2 (rework hậu QC2): chuyển thẳng PENDING_QC2 và tự tạo lượt QC2.
+    """QC1 duyệt đạt (luồng tuyến tính Anno → QC1 → QC2 → PM):
+    chuyển thẳng sang PENDING_QC2 và tạo lượt lấy mẫu QC2 (random hoặc stratified theo cấu hình).
     """
     job = lock_job_with_batch(project, job_id)
     _check_qc1_access(job, actor)
@@ -179,11 +184,13 @@ def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job
         )
 
     prev_status = job.status
-    is_post_qc2_rework = job.batch.qc2_confirmed_at is not None
-    target_status = JobStatus.PENDING_QC2 if is_post_qc2_rework else JobStatus.QC1_PASSED
+    now = timezone.now()
+    target_status = JobStatus.PENDING_QC2
 
     job.status = target_status
-    update_fields = ["status", "updated_at"]
+    job.status_changed_at = now
+    job.qc1_completed_at = now
+    update_fields = ["status", "status_changed_at", "qc1_completed_at", "updated_at"]
     if not job.first_qc1_result and job.total_rework_rounds == 0 and job.rework_round == 0:
         job.first_qc1_result = FirstQc1Result.PASS
         update_fields.append("first_qc1_result")
@@ -191,6 +198,7 @@ def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job
         job.qc1_reviewer = actor
         update_fields.append("qc1_reviewer")
     job.save(update_fields=update_fields)
+    record_qc_baseline(job, job.object_count, now)
 
     UserNotification.objects.filter(
         project=project,
@@ -208,25 +216,25 @@ def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job
         before={"status": prev_status},
         after={
             "status": target_status,
+            "by": actor.pk,
             "rework_round": job.rework_round,
             "deadline": format_rfc3339_utc(job.deadline),
         },
         note=comment,
     )
 
-    if is_post_qc2_rework:
-        sample = ensure_qc2_sample(job)
-        if sample and sample.auditor:
-            with timezone.override(app_timezone()):
-                notify_assigned(project, job, sample.auditor, role_label="QC2", actor=actor)
+    sample = ensure_qc2_sample(job, actor=actor)
+    if sample and sample.auditor:
+        with timezone.override(app_timezone()):
+            notify_assigned(project, job, sample.auditor, role_label="QC2", actor=actor)
     schedule_assignee_push([job.pk])
+    push_job_stage_quietly(job.pk, stage="validation", state="new")
     if job.annotator and job.annotator.notify_qc_pass:
         is_first_pass = job.rework_round == 0 and job.total_rework_rounds == 0
-        suffix = "chuyển thẳng sang QC2." if is_post_qc2_rework else "chờ PM xác nhận chuyển QC2."
         body = (
-            f"Job đạt QC1 ngay lần kiểm đầu — {suffix}"
+            "Job đạt QC1 ngay lần kiểm đầu — chuyển thẳng sang QC2."
             if is_first_pass
-            else f"Job đạt QC1 sau vòng sửa {job.rework_round} — {suffix}"
+            else f"Job đạt QC1 sau vòng sửa {job.rework_round} — chuyển thẳng sang QC2."
         )
         UserNotification.objects.create(
             recipient=job.annotator,
@@ -237,8 +245,6 @@ def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job
             body=body,
             action_url=f"/projects/{project.id}/annotator/jobs/{job.id}",
         )
-    if not is_post_qc2_rework:
-        notify_batch_ready_for_qc2(project, job.batch, actor=actor)
     return job
 
 
@@ -277,7 +283,9 @@ def qc1_reject(
         prev_annotator_name = job.annotator.username
         job.annotator = None
         cleared_inactive = True
+    now = timezone.now()
     job.status = JobStatus.REWORK
+    job.status_changed_at = now
     job.rework_round += 1
     job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
     job.rework_scope = rework_scope
@@ -289,6 +297,7 @@ def qc1_reject(
         newly_escalated = True
     update_fields = [
         "status",
+        "status_changed_at",
         "rework_round",
         "total_rework_rounds",
         "rework_scope",
@@ -306,6 +315,7 @@ def qc1_reject(
         job.qc1_reviewer = actor
         update_fields.append("qc1_reviewer")
     job.save(update_fields=update_fields)
+    record_qc_baseline(job, job.object_count, now)
 
     UserNotification.objects.filter(
         project=project,
@@ -314,9 +324,11 @@ def qc1_reject(
         is_pinned_pending=True,
     ).update(is_pinned_pending=False)
     schedule_assignee_push([job.pk])
+    push_job_stage_quietly(job.pk, stage="annotation", state="rejected")
 
     after_payload: dict[str, Any] = {
         "status": JobStatus.REWORK,
+        "by": actor.pk,
         "rework_round": job.rework_round,
         "rework_scope": rework_scope,
         "errors": err_count,

@@ -67,6 +67,21 @@ def capabilities_for_roles(roles):
     return {cap for cap, allowed in CAPABILITY_ROLES.items() if allowed & set(roles)}
 
 
+CAPABILITY_ALIASES: dict[str, str] = {
+    Cap.ANNOTATE_JOBS: "annotate",
+    Cap.PERFORM_QC1: "review_qc1",
+}
+
+
+def expand_capability_aliases(caps: set[str]) -> set[str]:
+    """Thêm tên capability tương thích với giao diện uxui.pdf (annotate, review_qc1)."""
+    expanded = set(caps)
+    for canonical, alias in CAPABILITY_ALIASES.items():
+        if canonical in expanded:
+            expanded.add(alias)
+    return expanded
+
+
 def get_project_capabilities(user, project):
     direct = list(
         RoleAssignment.objects.filter(user=user, project=project).values_list("role", flat=True)

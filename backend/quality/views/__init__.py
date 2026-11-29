@@ -1,7 +1,7 @@
-from .audits import AuditSampleViewSet, AuditStrategyView, AuditViewSet
+from .audits import AuditSampleViewSet, AuditStrategyView, AuditViewSet, Qc2DashboardView
 from .catalog import ErrorCategoryViewSet
 from .issues import JobIssueViewSet
-from .qc1 import Qc1JobViewSet
+from .qc1 import Qc1DashboardView, Qc1JobViewSet
 
 __all__ = [
     "AuditSampleViewSet",
@@ -9,5 +9,7 @@ __all__ = [
     "AuditViewSet",
     "ErrorCategoryViewSet",
     "JobIssueViewSet",
+    "Qc1DashboardView",
     "Qc1JobViewSet",
+    "Qc2DashboardView",
 ]

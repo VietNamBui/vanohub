@@ -287,6 +287,24 @@ class ProjectSettingsView(ProjectScopedViewMixin, APIView):
         return Response(ProjectSettingsSerializer(self.project).data)
 
     def patch(self, request, project_id):
+        pre_serializer = ProjectSettingsSerializer(self.project, data=request.data, partial=True)
+        pre_data = validated_dict(pre_serializer)
+        new_name = pre_data.get("name")
+        if new_name and new_name != self.project.name and self.project.cvat_org_id:
+            from django.conf import settings as django_settings
+
+            from cvat_integration.client import CvatClient, sanitize_cvat_gateway_error
+
+            if getattr(django_settings, "CVAT_URL", ""):
+                try:
+                    with CvatClient(timeout=10) as client:
+                        client.update_organization(self.project.cvat_org_id, name=new_name)
+                except CvatError as exc:
+                    return Response(
+                        {"detail": f"Không đổi được tên trên CVAT: {sanitize_cvat_gateway_error(exc)}"},
+                        status=status.HTTP_502_BAD_GATEWAY,
+                    )
+
         with transaction.atomic():
             project = Project.objects.select_for_update().get(pk=self.project.pk)
             before = dict(ProjectSettingsSerializer(project).data)

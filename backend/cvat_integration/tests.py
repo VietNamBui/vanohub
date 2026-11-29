@@ -470,9 +470,9 @@ class CvatSyncValidationTests(TestCase):
         res = import_task_jobs(self.f.batch, 201, self.f.pm, client=MixedJobsClient())
         self.assertEqual(res, {"task_name": "Mixed Task", "created": 2, "updated": 0, "total": 2})
         j = Job.objects.get(cvat_job_id=601)
-        # Hybrid A2: acceptance trên CVAT khi batch chưa confirm-qc2 bị chặn ở QC1_PASSED (0 AuditSample)
-        self.assertEqual(j.status, JobStatus.QC1_PASSED)
-        self.assertEqual(j.audit_samples.count(), 0)
+        # Luồng thẳng Anno → QC1 → QC2 → PM: acceptance/completed trên CVAT vào thẳng PENDING_QC2 kèm 1 AuditSample
+        self.assertEqual(j.status, JobStatus.PENDING_QC2)
+        self.assertEqual(j.audit_samples.count(), 1)
         j_rej = Job.objects.get(cvat_job_id=604)
         self.assertEqual((j_rej.status, j_rej.first_qc1_result, j_rej.total_rework_rounds), (JobStatus.REWORK, "reject", 1))
         self.assertFalse(Job.objects.filter(cvat_job_id__in=[602, 603]).exists())
@@ -985,7 +985,7 @@ class CvatSyncWorkflowSafetyTests(TestCase):
         self.assertEqual(job.status, JobStatus.QC1_PASSED)
 
     def test_hybrid_a2_gate_respects_batch_qc2_confirmed_at(self):
-        # Batch chưa confirm-qc2 → post-QC1 từ CVAT chặn ở QC1_PASSED và KHÔNG tạo AuditSample
+        # Luồng thẳng Anno → QC1 → QC2 → PM: post-QC1 từ CVAT vào thẳng PENDING_QC2 và tạo AuditSample ngay cả trước confirm-qc2
         existing_unconfirmed = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=405)
         client_unconfirmed = _FakeSyncClient(
             [
@@ -996,10 +996,10 @@ class CvatSyncWorkflowSafetyTests(TestCase):
         sync.sync_organization(self.f.project, self.f.pm, client=client_unconfirmed)
         existing_unconfirmed.refresh_from_db()
         new_unconfirmed = Job.objects.get(cvat_job_id=406)
-        self.assertEqual(existing_unconfirmed.status, JobStatus.QC1_PASSED)
-        self.assertEqual(new_unconfirmed.status, JobStatus.QC1_PASSED)
-        self.assertEqual(existing_unconfirmed.audit_samples.count(), 0)
-        self.assertEqual(new_unconfirmed.audit_samples.count(), 0)
+        self.assertEqual(existing_unconfirmed.status, JobStatus.PENDING_QC2)
+        self.assertEqual(new_unconfirmed.status, JobStatus.PENDING_QC2)
+        self.assertEqual(existing_unconfirmed.audit_samples.count(), 1)
+        self.assertEqual(new_unconfirmed.audit_samples.count(), 1)
 
         # Batch ĐÃ confirm-qc2 → post-QC1 từ CVAT được phép vào PENDING_QC2 và tạo AuditSample
         self.f.batch.qc2_confirmed_by = self.f.pm
@@ -1441,7 +1441,7 @@ class JobsHeldByAndSyncOrgsRbacTests(TestCase):
         client = _FakeSyncClient([{"id": 777, "stage": "validation", "state": "completed", "assignee": {"id": 33}}])
         sync.sync_organization(self.f.project, self.f.pm, client=client)
         job.refresh_from_db()
-        self.assertEqual(job.status, JobStatus.QC1_PASSED)
+        self.assertEqual(job.status, JobStatus.PENDING_QC2)
         self.assertEqual(job.qc1_reviewer, self.f.qc1)
         log = ActivityLog.objects.get(job=job, action="job.status")
         self.assertEqual(log.actor, self.f.qc1)
@@ -1832,20 +1832,20 @@ class Phase1CvatHardeningRegressionTests(TestCase):
         client = _FakeSyncClient([{"id": 960, "stage": "validation", "state": "completed"}])
         sync.sync_organization(self.f.project, self.f.pm, client=client, cooldown_seconds=0)
         job.refresh_from_db()
-        self.assertEqual(job.status, JobStatus.QC1_PASSED)
+        self.assertEqual(job.status, JobStatus.PENDING_QC2)
         notifs = UserNotification.objects.filter(
             project=self.f.project,
-            recipient=self.f.pm,
-            category=UserNotification.Category.REVIEW_NEEDED,
-            batch=self.f.batch,
+            recipient=self.f.qc2,
+            category=UserNotification.Category.ASSIGNED,
+            job=job,
         )
         self.assertEqual(notifs.count(), 1)
         first_notif = notifs.first()
         self.assertIsNotNone(first_notif)
         assert first_notif is not None
-        self.assertTrue(first_notif.is_pinned_pending)
+        self.assertFalse(first_notif.is_read)
 
-        # Re-syncing does not create duplicate pinned notifications
+        # Re-syncing does not create duplicate notifications
         sync.sync_organization(self.f.project, self.f.pm, client=client, cooldown_seconds=0)
         self.assertEqual(notifs.count(), 1)
 

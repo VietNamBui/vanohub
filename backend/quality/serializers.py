@@ -6,14 +6,29 @@ from rest_framework import serializers
 from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
 from jobs.models import Job, ReworkScope
+from projects.models import SamplingMethod, StratifyBy
 
 from .models import Audit, AuditSample, ErrorCategory, ErrorVerdict, JobIssue, ReviewError, Severity
 
 
 class ErrorCategorySerializer(serializers.ModelSerializer):
+    weight = serializers.IntegerField(min_value=1, max_value=32767, required=False, default=1)
+    auto_return = serializers.BooleanField(required=False, default=False)
+
     class Meta(ModelMetaBase):
         model = ErrorCategory
-        fields = ["id", "code", "primary_category", "name", "description", "severity", "applies_to", "is_active"]
+        fields = [
+            "id",
+            "code",
+            "primary_category",
+            "name",
+            "description",
+            "severity",
+            "applies_to",
+            "is_active",
+            "weight",
+            "auto_return",
+        ]
 
     def validate_code(self, code: str) -> str:
         cleaned = code.strip()
@@ -155,11 +170,13 @@ class JobIssueRuleSerializer(serializers.Serializer):
 
 
 class SampleJobSerializer(serializers.ModelSerializer):
+    code = serializers.SerializerMethodField()
     annotator = UserBriefSerializer(read_only=True)
     qc1_reviewer = UserBriefSerializer(read_only=True)
     batch_name = serializers.CharField(source="batch.name", read_only=True)
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
     deadline = RFC3339DateTimeField(read_only=True)
+    assigned_at = RFC3339DateTimeField(read_only=True)
     cvat_url = serializers.CharField(read_only=True)
     is_overdue = serializers.BooleanField(read_only=True)
     due_state = serializers.CharField(read_only=True)
@@ -170,6 +187,7 @@ class SampleJobSerializer(serializers.ModelSerializer):
         model = Job
         fields = [
             "id",
+            "code",
             "name",
             "status",
             "dataset_name",
@@ -177,6 +195,7 @@ class SampleJobSerializer(serializers.ModelSerializer):
             "annotator",
             "qc1_reviewer",
             "deadline",
+            "assigned_at",
             "is_overdue",
             "due_state",
             "hours_remaining",
@@ -186,8 +205,13 @@ class SampleJobSerializer(serializers.ModelSerializer):
             "frame_count",
             "cvat_start_frame",
             "cvat_job_id",
+            "cvat_stage",
+            "cvat_state",
             "cvat_url",
         ]
+
+    def get_code(self, job: Job) -> str:
+        return f"J-{job.cvat_job_id or job.pk}"
 
 
 class AuditSampleSerializer(serializers.ModelSerializer):
@@ -214,6 +238,7 @@ class AuditSampleSerializer(serializers.ModelSerializer):
             "dataset_name",
             "cvat_url",
             "frames",
+            "frame_marks",
             "rework_round",
             "checked_object_count",
             "auditor",
@@ -232,10 +257,17 @@ class AuditSampleSerializer(serializers.ModelSerializer):
 
 
 class AuditSerializer(serializers.ModelSerializer):
-    """Đợt QC2 của một task (tự tạo / tự chốt)."""
+    """Đợt QC2 của một task hoặc nhóm job."""
 
     batch_name = serializers.CharField(source="batch.name", read_only=True)
     dataset_name = serializers.CharField(source="batch.dataset.name", read_only=True)
+    scope = serializers.CharField(read_only=True)
+    method = serializers.CharField(read_only=True)
+    stratify_by = serializers.CharField(read_only=True)
+    auditor = UserBriefSerializer(read_only=True)
+    target = serializers.SerializerMethodField()
+    conclusion = serializers.SerializerMethodField()
+    deadline = RFC3339DateTimeField(source="batch.deadline", read_only=True)
     created_at = RFC3339DateTimeField(read_only=True)
     completed_at = RFC3339DateTimeField(read_only=True)
     sample_count = serializers.IntegerField(read_only=True)
@@ -252,6 +284,13 @@ class AuditSerializer(serializers.ModelSerializer):
             "dataset_name",
             "status",
             "sampling_rate",
+            "scope",
+            "method",
+            "stratify_by",
+            "auditor",
+            "target",
+            "conclusion",
+            "deadline",
             "created_at",
             "completed_at",
             "sample_count",
@@ -259,6 +298,71 @@ class AuditSerializer(serializers.ModelSerializer):
             "rejected",
             "pending",
         ]
+
+    def get_target(self, audit: Audit) -> str:
+        if audit.scope == Audit.Scope.TASK:
+            return audit.batch.name
+        codes = [f"J-{s.job.cvat_job_id or s.job_id}" for s in audit.samples.all()]
+        if not codes:
+            return audit.batch.name
+        return ", ".join(codes[:3]) + (f" +{len(codes) - 3}" if len(codes) > 3 else "")
+
+    def get_conclusion(self, audit: Audit) -> dict[str, Any]:
+        from .qc2 import conclusion
+
+        return conclusion(audit, audit.project.audit_fail_error_rate)
+
+
+class AuditDetailSerializer(AuditSerializer):
+    samples = serializers.SerializerMethodField()
+
+    class Meta(AuditSerializer.Meta):
+        fields = AuditSerializer.Meta.fields + ["samples"]
+
+    def get_samples(self, audit: Audit) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for s in audit.samples.select_related("job", "auditor").prefetch_related("errors__category"):
+            reason = s.comment or "; ".join(
+                f"{e.category.name}" + (f" tại {e.location}" if e.location else "") for e in s.errors.all()
+            )
+            rows.append(
+                {
+                    "id": s.id,
+                    "job": s.job_id,
+                    "code": f"J-{s.job.cvat_job_id or s.job_id}",
+                    "task": s.job.batch_id,
+                    "frames": s.frames,
+                    "result": s.result,
+                    "reason": reason,
+                    "auditor": UserBriefSerializer(s.auditor).data if s.auditor else None,
+                }
+            )
+        return rows
+
+
+class CreateAuditSerializer(serializers.Serializer):
+    scope = serializers.ChoiceField(choices=Audit.Scope.choices)
+    tasks = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
+        required=False,
+        default=list,
+    )
+    jobs = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
+        required=False,
+        default=list,
+    )
+    rate = serializers.IntegerField(min_value=10, max_value=100)
+    auditor = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
+    method = serializers.ChoiceField(choices=SamplingMethod.choices, required=False, allow_blank=True, default="")
+    stratify_by = serializers.ChoiceField(choices=StratifyBy.choices, required=False, allow_blank=True, default="")
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if attrs["scope"] == Audit.Scope.TASK and not attrs["tasks"]:
+            raise serializers.ValidationError("Chọn ít nhất một task.")
+        if attrs["scope"] == Audit.Scope.JOB and not attrs["jobs"]:
+            raise serializers.ValidationError("Chọn ít nhất một job.")
+        return attrs
 
 
 _INVALID_CATEGORY_MSG = "Loại lỗi không hợp lệ hoặc không thuộc dự án này."
@@ -328,10 +432,39 @@ class _RejectErrorsMixin(serializers.Serializer):
 
 
 class RejectSerializer(_RejectErrorsMixin):
+    to = serializers.ChoiceField(choices=["anno", "qc1"], required=False, default="anno")
+
+    def validate_to(self, value: str) -> str:
+        if value != "anno":
+            raise serializers.ValidationError(
+                "QC1 không có quyền sửa nhãn; mọi lượt trả sửa từ QC2 phải gửi về Annotator ('anno')."
+            )
+        return value
+
     def get_fields(self) -> dict[str, Any]:
         fields = super().get_fields()
         fields["errors"] = ErrorInputSerializer(many=True, allow_empty=False)
         return fields
+
+
+class FrameMarkSerializer(serializers.Serializer):
+    frame = serializers.IntegerField(min_value=0, max_value=PG_INT32_MAX)
+    state = serializers.ChoiceField(choices=["ok", "error", "none"])
+    category = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX, required=False, allow_null=True)
+    note = serializers.CharField(required=False, allow_blank=True, default="", max_length=500)
+
+
+class Qc1ReturnSerializer(serializers.Serializer):
+    category = _ProjectErrorCategoryField(queryset=ErrorCategory.objects.none())
+    location = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    description = serializers.CharField(max_length=1000)
+
+    def validate_category(self, category: ErrorCategory) -> ErrorCategory:
+        if category.project_id != self.context["project"].id:
+            raise serializers.ValidationError("Danh mục lỗi không thuộc organization này.")
+        if category.applies_to == ErrorCategory.AppliesTo.QC2:
+            raise serializers.ValidationError("Danh mục lỗi này chỉ dùng cho QC2.")
+        return category
 
 
 class AssignAuditorSerializer(serializers.Serializer):

@@ -171,6 +171,8 @@ EMAIL_BACKEND = os.getenv(
     if DEBUG
     else 'django.core.mail.backends.smtp.EmailBackend',
 )
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'VanoHub <no-reply@vanohub.local>')
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
 
 AUTH_USER_MODEL = "accounts.User"
 
@@ -214,6 +216,7 @@ REST_FRAMEWORK = {
         'user': os.getenv('DJANGO_THROTTLE_USER', '2000/minute'),
         'auth_login': os.getenv('DJANGO_THROTTLE_AUTH_LOGIN', '15/minute'),
         'password_change': os.getenv('DJANGO_THROTTLE_PASSWORD_CHANGE', '10/minute'),
+        'user_search': os.getenv('DJANGO_THROTTLE_USER_SEARCH', '60/minute'),
     },
     # Hợp đồng API chuẩn ISO 8601 / RFC 3339, lưu trữ UTC (TIME_ZONE='UTC', USE_TZ=True).
     'EXCEPTION_HANDLER': 'config.exceptions.vanohub_exception_handler',
@@ -243,8 +246,10 @@ SPECTACULAR_SETTINGS = {
         ],
         'AuditStatusEnum': [
             ('in_progress', 'Đang audit'),
-            ('completed', 'Đã hoàn thành'),
+            ('completed', 'Đã chốt'),
         ],
+        'SamplingMethodEnum': 'projects.models.SamplingMethod.choices',
+        'StratifyByEnum': 'projects.models.StratifyBy.choices',
         'JobIssueStatusEnum': [
             ('open', 'Open'),
             ('addressed', 'Addressed'),
@@ -281,6 +286,7 @@ CVAT_MAX_REQUEST_DURATION = float(os.getenv('CVAT_MAX_REQUEST_DURATION', '120'))
 CVAT_SYNC_COOLDOWN_SECONDS = int(os.getenv('CVAT_SYNC_COOLDOWN_SECONDS', '10'))
 CVAT_OUTBOX_ON_COMMIT_LIMIT = int(os.getenv('CVAT_OUTBOX_ON_COMMIT_LIMIT', '20'))
 CVAT_OUTBOX_ON_COMMIT_TIMEOUT = int(os.getenv('CVAT_OUTBOX_ON_COMMIT_TIMEOUT', '5'))
+CVAT_AUTO_SYNC_ON_READ = _env_bool('CVAT_AUTO_SYNC_ON_READ', False)
 
 
 # CORS: cho phép frontend Vite (khác cổng) gọi API.

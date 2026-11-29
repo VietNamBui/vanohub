@@ -710,7 +710,7 @@ class JobIssueWorkflowTests(TestCase):
         j3.refresh_from_db()
         self.assertEqual(j1.status, JobStatus.PENDING_QC1)
         self.assertEqual(j2.status, JobStatus.PENDING_QC1)
-        self.assertEqual(j3.status, JobStatus.QC1_PASSED)
+        self.assertEqual(j3.status, JobStatus.PENDING_QC2)
         self.assertEqual(j3.first_qc1_result, "pass")
 
         # Test import_task_jobs on post-QC2 batch creates AuditSample only once unblocked

@@ -1,7 +1,8 @@
+from datetime import timedelta
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -18,12 +19,12 @@ from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
-from jobs.models import (
-    Job,
-    JobStatus,
-)
+from cvat_integration.workflow import push_job_stage_quietly
+from jobs.models import Job, JobStatus
+from jobs.serializers import JobSerializer
 from jobs.services import ensure_editable, ensure_not_escalated
-from projects.models import ActivityLog, UserNotification
+from jobs.submissions import record_qc_baseline
+from projects.models import ActivityLog, Batch, UserNotification
 from projects.notifications import (
     notify_assigned,
     notify_escalated,
@@ -31,16 +32,16 @@ from projects.notifications import (
     notify_rework,
 )
 
-from ..issues import (
-    acceptance_blocking_issues,
-    materialize_reject_errors,
-)
-from ..models import Audit, AuditSample, ReviewStage
-from ..qc2 import four_eyes_conflicts
+from ..issues import acceptance_blocking_issues, materialize_reject_errors
+from ..models import Audit, AuditSample, ErrorCategory, ReviewError, ReviewStage
+from ..qc2 import ensure_qc2_sample, four_eyes_conflicts, maybe_close
 from ..serializers import (
     AssignAuditorSerializer,
+    AuditDetailSerializer,
     AuditSampleSerializer,
     AuditSerializer,
+    CreateAuditSerializer,
+    FrameMarkSerializer,
     PassSerializer,
     RejectSerializer,
 )
@@ -52,20 +53,28 @@ class AuditViewSet(
     mixins.RetrieveModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Các đợt QC2 theo task — CHỈ ĐỌC.
+    """Các đợt QC2 theo task hoặc nhóm job.
 
-    Đợt QC2 tự tạo khi job đầu tiên của task vào Chờ QC2 (quality/qc2.py) và tự chốt khi task bàn giao.
-    PM (Cap.MANAGE_AUDITS / Cap.VIEW_DASHBOARD) thấy mọi đợt; QC2 chuyên trách chỉ thấy đợt có lượt của mình.
+    - PM (`Cap.MANAGE_AUDITS`) tạo đợt mới, mở lại, tăng % lấy mẫu và xem mọi đợt.
+    - QC2 chuyên trách (`Cap.PERFORM_AUDIT`) chỉ thấy đợt có lượt của mình.
     """
 
     serializer_class = AuditSerializer
     pagination_class = OptionalPagination
-    required_capabilities = {"*": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT, Cap.VIEW_DASHBOARD]}
+    required_capabilities = {
+        "list": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT, Cap.VIEW_DASHBOARD],
+        "retrieve": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT, Cap.VIEW_DASHBOARD],
+        "*": Cap.MANAGE_AUDITS,
+    }
+
+    def get_serializer_class(self) -> Any:
+        return AuditDetailSerializer if self.action == "retrieve" else AuditSerializer
 
     def get_queryset(self) -> Any:
         queryset = (
             Audit.objects.filter(project=self.project)
-            .select_related("batch__dataset")
+            .select_related("batch__dataset", "created_by", "auditor", "project")
+            .prefetch_related("samples__job")
             .annotate(
                 sample_count=Count("samples"),
                 passed=Count("samples", filter=Q(samples__result=AuditSample.Result.PASS)),
@@ -74,13 +83,257 @@ class AuditViewSet(
             )
         )
         if not (self.has_cap(Cap.MANAGE_AUDITS) or self.has_cap(Cap.VIEW_DASHBOARD)):
-            queryset = queryset.filter(samples__auditor=self.request.user).distinct()
+            queryset = queryset.filter(Q(samples__auditor=self.request.user) | Q(auditor=self.request.user)).distinct()
         p = self.request.query_params
         if p.get("status"):
             queryset = queryset.filter(status=p["status"])
-        if p.get("batch"):
-            queryset = queryset.filter(batch_id=parse_int_param(p["batch"], "batch"))
-        return queryset
+        batch_param = p.get("batch") or p.get("task")
+        if batch_param:
+            queryset = queryset.filter(batch_id=parse_int_param(batch_param, "batch"))
+        if p.get("project"):
+            queryset = queryset.filter(batch__dataset_id=parse_int_param(p["project"], "project"))
+        if p.get("team"):
+            queryset = queryset.filter(batch__team_id=parse_int_param(p["team"], "team"))
+        if p.get("days"):
+            days = parse_int_param(p["days"], "days", min_value=1, max_value=3650)
+            queryset = queryset.filter(created_at__gte=timezone.now() - timedelta(days=days))
+        return queryset.order_by("-created_at", "-id")
+
+    @extend_schema(request=CreateAuditSerializer, responses={201: AuditSerializer(many=True)})
+    def create(self, request: Any, project_id: Any) -> Response:
+        v = validated_dict(CreateAuditSerializer(data=request.data))
+        auditor = User.objects.filter(pk=v["auditor"], is_active=True).first()
+        if not auditor or Role.QC2 not in auditor.get_project_roles(self.project):
+            raise ValidationError({"auditor": "QC2 phụ trách phải có vị trí QC2 trong dự án."})
+
+        chosen_method = v["method"] or self.project.sampling_method
+        chosen_stratify = v["stratify_by"] or self.project.stratify_by
+        created: list[Audit] = []
+        pushed_job_ids: list[int] = []
+
+        with transaction.atomic():
+            if v["scope"] == Audit.Scope.TASK:
+                batches = list(
+                    Batch.objects.select_for_update(of=("self",))
+                    .select_related("dataset")
+                    .filter(project=self.project, pk__in=v["tasks"])
+                    .order_by("id")
+                )
+                if not batches:
+                    raise ValidationError({"tasks": "Không tìm thấy task hợp lệ trong dự án."})
+                batch_ids = [b.pk for b in batches]
+                open_audits = {
+                    a.batch_id: a
+                    for a in Audit.objects.select_for_update(of=("self",))
+                    .filter(batch_id__in=batch_ids, scope=Audit.Scope.TASK, status=Audit.Status.IN_PROGRESS)
+                    .order_by("id")
+                }
+                pending_job_ids = set(
+                    AuditSample.objects.filter(
+                        audit__batch_id__in=batch_ids,
+                        result=AuditSample.Result.PENDING,
+                    ).values_list("job_id", flat=True)
+                )
+                jobs_by_batch: dict[int, list[Job]] = {bid: [] for bid in batch_ids}
+                for job in (
+                    Job.objects.select_for_update(of=("self",))
+                    .select_related("batch", "dataset", "project")
+                    .filter(
+                        project=self.project,
+                        batch_id__in=batch_ids,
+                        status__in=[JobStatus.PENDING_QC2, JobStatus.QC1_PASSED],
+                        is_locked=False,
+                    )
+                    .exclude(pk__in=pending_job_ids)
+                    .order_by("id")
+                ):
+                    jobs_by_batch[job.batch_id].append(job)
+
+                now = timezone.now()
+                for batch in batches:
+                    audit = open_audits.get(batch.pk)
+                    if audit is not None:
+                        audit.sampling_rate = v["rate"]
+                        audit.method = chosen_method
+                        audit.stratify_by = chosen_stratify
+                        audit.auditor = auditor
+                        audit.save(update_fields=["sampling_rate", "method", "stratify_by", "auditor"])
+                    else:
+                        audit = Audit.objects.create(
+                            project=self.project,
+                            batch=batch,
+                            scope=Audit.Scope.TASK,
+                            method=chosen_method,
+                            stratify_by=chosen_stratify,
+                            sampling_rate=v["rate"],
+                            seed=0,
+                            eligible_count=0,
+                            auditor=auditor,
+                            created_by=request.user,
+                        )
+                    for job in jobs_by_batch.get(batch.pk, []):
+                        if auditor.pk in four_eyes_conflicts(job) or acceptance_blocking_issues(job):
+                            continue
+                        if job.status == JobStatus.QC1_PASSED:
+                            job.status = JobStatus.PENDING_QC2
+                            job.status_changed_at = now
+                            job.save(update_fields=["status", "status_changed_at", "updated_at"])
+                        ensure_qc2_sample(
+                            job,
+                            auditor=auditor,
+                            actor=request.user,
+                            audit=audit,
+                        )
+                        pushed_job_ids.append(job.pk)
+                    created.append(audit)
+            else:
+                requested_job_ids = list(dict.fromkeys(v["jobs"]))
+                batch_ids = list(
+                    Job.objects.filter(project=self.project, pk__in=requested_job_ids)
+                    .values_list("batch_id", flat=True)
+                    .distinct()
+                )
+                list(
+                    Batch.objects.select_for_update(of=("self",))
+                    .filter(project=self.project, pk__in=batch_ids)
+                    .order_by("id")
+                )
+                pending_samples = {
+                    s.job_id: s
+                    for s in AuditSample.objects.select_for_update(of=("self",))
+                    .filter(
+                        job__project=self.project,
+                        job_id__in=requested_job_ids,
+                        result=AuditSample.Result.PENDING,
+                    )
+                    .order_by("id")
+                }
+                jobs = list(
+                    Job.objects.select_for_update(of=("self",))
+                    .select_related("batch", "dataset", "project")
+                    .filter(
+                        project=self.project,
+                        pk__in=requested_job_ids,
+                        status__in=[JobStatus.PENDING_QC2, JobStatus.QC1_PASSED],
+                        is_locked=False,
+                    )
+                    .order_by("id")
+                )
+                if not jobs or len(jobs) != len(requested_job_ids):
+                    raise ValidationError({"jobs": "Chỉ tạo audit cho job đang Chờ QC2 và không bị khoá."})
+
+                now = timezone.now()
+                for job in jobs:
+                    if auditor.pk in four_eyes_conflicts(job):
+                        raise ValidationError(f"Luật bốn mắt: QC2 đã annotate / QC1 job J-{job.cvat_job_id or job.pk}.")
+                    blockers = acceptance_blocking_issues(job)
+                    if blockers:
+                        ids_str = ", ".join(f"#{b.cvat_issue_id}" for b in blockers[:5])
+                        raise ValidationError(
+                            f"Job J-{job.cvat_job_id or job.pk} còn {len(blockers)} issue chưa xử lý ({ids_str})."
+                        )
+                    if job.status == JobStatus.QC1_PASSED:
+                        job.status = JobStatus.PENDING_QC2
+                        job.status_changed_at = now
+                        job.save(update_fields=["status", "status_changed_at", "updated_at"])
+                    audit = Audit.objects.create(
+                        project=self.project,
+                        batch=job.batch,
+                        scope=Audit.Scope.JOB,
+                        method=chosen_method,
+                        stratify_by=chosen_stratify,
+                        sampling_rate=v["rate"],
+                        seed=0,
+                        eligible_count=1,
+                        auditor=auditor,
+                        created_by=request.user,
+                    )
+                    existing_pending = pending_samples.get(job.pk)
+                    if existing_pending is not None:
+                        existing_pending.delete()
+                    ensure_qc2_sample(
+                        job,
+                        auditor=auditor,
+                        actor=request.user,
+                        audit=audit,
+                    )
+                    pushed_job_ids.append(job.pk)
+                    created.append(audit)
+
+            if pushed_job_ids:
+                schedule_assignee_push(pushed_job_ids)
+            for audit in created:
+                ActivityLog.record(
+                    project=self.project,
+                    actor=request.user,
+                    action="project.settings",
+                    target=audit,
+                    after={
+                        "event": "audit.create",
+                        "scope": audit.scope,
+                        "rate": audit.sampling_rate,
+                        "method": audit.method,
+                        "stratify_by": audit.stratify_by,
+                        "auditor": auditor.username,
+                    },
+                )
+        rows = self.get_queryset().filter(pk__in=[a.pk for a in created])
+        return Response(AuditSerializer(rows, many=True, context=self.get_serializer_context()).data, status=201)
+
+    @extend_schema(request=None, responses={200: AuditSerializer})
+    @action(detail=True, methods=["post"])
+    def reopen(self, request: Any, project_id: Any, pk: Any = None) -> Response:
+        """Mở lại đợt audit đã chốt để QC2 kiểm thêm."""
+        try:
+            audit_id = parse_int_param(pk, "pk")
+        except ValidationError as exc:
+            raise NotFound("Không tìm thấy đợt audit.") from exc
+        with transaction.atomic():
+            audit = Audit.objects.select_for_update(of=("self",)).filter(pk=audit_id, project=self.project).first()
+            if audit is None:
+                raise NotFound("Không tìm thấy đợt audit.")
+            audit.status = Audit.Status.IN_PROGRESS
+            audit.completed_at = None
+            audit.save(update_fields=["status", "completed_at"])
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="project.settings",
+                target=audit,
+                after={"event": "audit.reopen", "status": Audit.Status.IN_PROGRESS},
+            )
+        return Response(
+            AuditSerializer(self.get_queryset().get(pk=audit.pk), context=self.get_serializer_context()).data
+        )
+
+    @extend_schema(request=None, responses={200: AuditSerializer})
+    @action(detail=True, methods=["post"], url_path="raise-rate")
+    def raise_rate(self, request: Any, project_id: Any, pk: Any = None) -> Response:
+        """Tăng % mẫu (+10, tối đa 100) và mở lại đợt audit."""
+        try:
+            audit_id = parse_int_param(pk, "pk")
+        except ValidationError as exc:
+            raise NotFound("Không tìm thấy đợt audit.") from exc
+        with transaction.atomic():
+            audit = Audit.objects.select_for_update(of=("self",)).filter(pk=audit_id, project=self.project).first()
+            if audit is None:
+                raise NotFound("Không tìm thấy đợt audit.")
+            before = audit.sampling_rate
+            audit.sampling_rate = min(100, before + 10)
+            audit.status = Audit.Status.IN_PROGRESS
+            audit.completed_at = None
+            audit.save(update_fields=["sampling_rate", "status", "completed_at"])
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="project.settings",
+                target=audit,
+                before={"sampling_rate": before},
+                after={"event": "audit.raise_rate", "sampling_rate": audit.sampling_rate},
+            )
+        return Response(
+            AuditSerializer(self.get_queryset().get(pk=audit.pk), context=self.get_serializer_context()).data
+        )
 
 
 class AuditSampleViewSet(
@@ -89,7 +342,7 @@ class AuditSampleViewSet(
     mixins.RetrieveModelMixin,
     viewsets.GenericViewSet,
 ):
-    """Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM phân auditor."""
+    """Thực hiện QC2 theo frame: Pass / Reject / Mark / Start từng lượt audit và PM phân auditor."""
 
     serializer_class = AuditSampleSerializer
     pagination_class = OptionalPagination
@@ -197,6 +450,7 @@ class AuditSampleViewSet(
                 )
             ).update(is_pinned_pending=False)
 
+    @extend_schema(request=PassSerializer, responses={200: AuditSampleSerializer})
     @action(detail=True, methods=["post"], url_path="pass")
     def pass_(self, request: Any, project_id: Any, pk: Any = None) -> Response:
         with transaction.atomic():
@@ -209,11 +463,16 @@ class AuditSampleViewSet(
                     f"Không thể duyệt đạt QC2 vì còn {len(blockers)} issue/yêu cầu làm rõ chưa xử lý ({ids_str})."
                 )
             data = validated_dict(PassSerializer(data=request.data))
+            now = timezone.now()
             self._finish(sample, AuditSample.Result.PASS, data["comment"])
             job.status = JobStatus.APPROVED
-            job.save(update_fields=["status", "updated_at"])
+            job.status_changed_at = now
+            job.save(update_fields=["status", "status_changed_at", "updated_at"])
+            record_qc_baseline(job, job.object_count, now)
+            maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
+            push_job_stage_quietly(job.pk, stage="acceptance", state="completed")
             ActivityLog.record(
                 project=self.project,
                 actor=request.user,
@@ -226,9 +485,10 @@ class AuditSampleViewSet(
             )
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
 
+    @extend_schema(request=RejectSerializer, responses={200: AuditSampleSerializer})
     @action(detail=True, methods=["post"])
     def reject(self, request: Any, project_id: Any, pk: Any = None) -> Response:
-        """Reject → ghi lỗi cấu trúc, job về Rework, tăng vòng rework, vượt ngưỡng thì Escalated."""
+        """Reject → ghi lỗi cấu trúc, job về Rework (Annotator sửa), tăng vòng rework, vượt ngưỡng thì Escalated."""
         with transaction.atomic():
             sample, job = self._lock_sample_and_job(pk)
             self._check_can_review(sample)
@@ -236,6 +496,7 @@ class AuditSampleViewSet(
             errors = data["errors"]
             rework_scope = data["rework_scope"]
             comment = data["comment"]
+            now = timezone.now()
             self._finish(sample, AuditSample.Result.REJECT, comment)
 
             err_count = materialize_reject_errors(
@@ -254,6 +515,7 @@ class AuditSampleViewSet(
                 job.annotator = None
                 cleared_inactive = True
             job.status = JobStatus.REWORK
+            job.status_changed_at = now
             job.rework_round += 1
             job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
             job.rework_scope = rework_scope
@@ -265,6 +527,7 @@ class AuditSampleViewSet(
                 newly_escalated = True
             update_fields = [
                 "status",
+                "status_changed_at",
                 "rework_round",
                 "total_rework_rounds",
                 "rework_scope",
@@ -276,8 +539,11 @@ class AuditSampleViewSet(
             if cleared_inactive:
                 update_fields.append("annotator")
             job.save(update_fields=update_fields)
+            record_qc_baseline(job, job.object_count, now)
+            maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
+            push_job_stage_quietly(job.pk, stage="annotation", state="rejected")
             after_payload: dict[str, Any] = {
                 "status": JobStatus.REWORK,
                 "rework_round": job.rework_round,
@@ -313,6 +579,64 @@ class AuditSampleViewSet(
                 notify_escalated(self.project, job, actor=request.user)
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
 
+    @extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
+    @action(detail=True, methods=["post"])
+    def start(self, request: Any, project_id: Any, pk: Any = None) -> Response:
+        """QC2 bấm mở CVAT: chuyển state sang 'in progress' trên stage validation (hoặc acceptance cũ)."""
+        with transaction.atomic():
+            sample, job = self._lock_sample_and_job(pk)
+            if not self.has_cap(Cap.MANAGE_AUDITS) and sample.auditor_id != request.user.id:
+                raise NotFound("Không tìm thấy mẫu QC2.")
+            if (
+                sample.result == AuditSample.Result.PENDING
+                and sample.audit.status == Audit.Status.IN_PROGRESS
+                and job.status == JobStatus.PENDING_QC2
+                and not job.is_locked
+            ):
+                if request.user.id in four_eyes_conflicts(job):
+                    raise PermissionDenied("Luật bốn mắt: bạn đã annotate hoặc QC1 job này.")
+                target_stage = job.cvat_stage if job.cvat_stage in ("validation", "acceptance") else "validation"
+                job.cvat_stage = target_stage
+                job.cvat_state = "in progress"
+                job.save(update_fields=["cvat_stage", "cvat_state", "updated_at"])
+                push_job_stage_quietly(job.pk, stage=target_stage, state="in progress")
+        return Response({"cvat_state": job.cvat_state, "status": job.status})
+
+    @extend_schema(request=FrameMarkSerializer, responses={200: AuditSampleSerializer})
+    @action(detail=True, methods=["post"])
+    def mark(self, request: Any, project_id: Any, pk: Any = None) -> Response:
+        """QC2 đánh dấu một frame mẫu đã xem / có lỗi (chưa kết luận job)."""
+        with transaction.atomic():
+            sample, _ = self._lock_sample_and_job(pk)
+            self._check_can_review(sample)
+            v = validated_dict(FrameMarkSerializer(data=request.data))
+            if v["frame"] not in sample.frames:
+                raise ValidationError("Frame này không nằm trong mẫu.")
+            marks = dict(sample.frame_marks or {})
+            key = str(v["frame"])
+            if v["state"] == "none":
+                marks.pop(key, None)
+            else:
+                category = None
+                if v["state"] == "error":
+                    category = ErrorCategory.objects.filter(
+                        project=self.project,
+                        pk=v.get("category"),
+                        is_active=True,
+                    ).first()
+                    if category is None or category.applies_to == ErrorCategory.AppliesTo.QC1:
+                        raise ValidationError("Chọn danh mục lỗi hợp lệ dùng cho QC2.")
+                marks[key] = {
+                    "state": v["state"],
+                    "category": category.pk if category else None,
+                    "category_name": category.name if category else None,
+                    "note": v["note"],
+                }
+            sample.frame_marks = marks
+            sample.save(update_fields=["frame_marks"])
+        return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
+
+    @extend_schema(request=AssignAuditorSerializer, responses={200: AuditSampleSerializer})
     @action(detail=True, methods=["post"])
     def assign(self, request: Any, project_id: Any, pk: Any = None) -> Response:
         """PM phân (lại) auditor cho một lượt QC2 đang chờ."""
@@ -348,16 +672,12 @@ class AuditSampleViewSet(
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
 
 
-SAMPLING_FIELDS = ("sampling_rate",)
+SAMPLING_FIELDS = ("sampling_rate", "sampling_method", "stratify_by")
 
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AuditStrategyView(ProjectScopedViewMixin, APIView):
-    """GET /api/projects/{id}/audit-strategy/ — quy tắc QC2 đang áp dụng (chỉ PM).
-
-    QC2 kiểm MỌI job qua QC1, mỗi job ngẫu nhiên sampling_rate % số frame (làm tròn lên, ít nhất 1).
-    PM sửa tỉ lệ qua /settings/. Kèm lịch sử thay đổi và thống kê lượt QC2.
-    """
+    """GET /api/projects/{id}/audit-strategy/ — quy tắc QC2 đang áp dụng (chỉ PM)."""
 
     required_capabilities = {"*": Cap.MANAGE_AUDITS}
 
@@ -378,6 +698,8 @@ class AuditStrategyView(ProjectScopedViewMixin, APIView):
         samples = AuditSample.objects.filter(audit__project=project)
         return Response({
             "sampling_rate": project.sampling_rate,
+            "sampling_method": project.sampling_method,
+            "stratify_by": project.stratify_by,
             "can_edit": self.has_cap(Cap.MANAGE_SETTINGS),
             "history": history[:20],
             "stats": {
@@ -385,4 +707,146 @@ class AuditStrategyView(ProjectScopedViewMixin, APIView):
                 "passed": samples.filter(result=AuditSample.Result.PASS).count(),
                 "rejected": samples.filter(result=AuditSample.Result.REJECT).count(),
             },
+        })
+
+
+def frame_progress(samples: list[AuditSample]) -> dict[str, int]:
+    """{"total", "viewed", "ok", "error"} theo frame của các lượt QC2."""
+    total = viewed = error = 0
+    for s in samples:
+        marks = s.frame_marks or {}
+        total += len(s.frames)
+        if s.result == AuditSample.Result.PENDING:
+            viewed += sum(1 for f in s.frames if str(f) in marks)
+            error += sum(1 for f in s.frames if (marks.get(str(f)) or {}).get("state") == "error")
+        else:
+            viewed += len(s.frames)
+            error += sum(1 for m in marks.values() if isinstance(m, dict) and m.get("state") == "error") or (
+                1 if s.result == AuditSample.Result.REJECT else 0
+            )
+    return {"total": total, "viewed": viewed, "error": error, "ok": viewed - error}
+
+
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class Qc2DashboardView(ProjectScopedViewMixin, APIView):
+    """GET /api/projects/{id}/qc2/dashboard/ — Dashboard QC2 theo lượt audit của người dùng."""
+
+    required_capabilities = {"*": Cap.PERFORM_AUDIT}
+
+    def get(self, request: Any, project_id: Any) -> Response:
+        project, user = self.project, request.user
+        tz = app_timezone()
+        today = timezone.localtime(timezone.now(), tz).date()
+        first_day = today - timedelta(days=13)
+        target = project.kpi_qc2_target
+
+        mine = AuditSample.objects.filter(audit__project=project, auditor=user)
+        reviewed = list(
+            mine.filter(reviewed_at__isnull=False, reviewed_at__gte=timezone.now() - timedelta(days=15)).values_list(
+                "reviewed_at", flat=True
+            )
+        )
+        daily = [
+            {
+                "date": (first_day + timedelta(days=i)).isoformat(),
+                "value": sum(
+                    1 for at in reviewed if at is not None and timezone.localtime(at, tz).date() == first_day + timedelta(days=i)
+                ),
+            }
+            for i in range(14)
+        ]
+        done_today = daily[-1]["value"]
+
+        open_audits = list(
+            Audit.objects.filter(project=project, status=Audit.Status.IN_PROGRESS, samples__auditor=user)
+            .distinct()
+            .select_related("batch")
+            .order_by("-created_at", "-id")
+            .annotate(
+                mine_total=Count("samples", filter=Q(samples__auditor=user)),
+                mine_done=Count(
+                    "samples",
+                    filter=Q(samples__auditor=user) & ~Q(samples__result=AuditSample.Result.PENDING),
+                ),
+            )
+        )
+        current: dict[str, Any] | None = None
+        if open_audits:
+            audit = open_audits[0]
+            samples = list(audit.samples.filter(auditor=user))
+            current = {
+                "id": audit.pk,
+                "task": audit.batch.name,
+                "rate": audit.sampling_rate,
+                "deadline": format_rfc3339_utc(audit.batch.deadline),
+                **frame_progress(samples),
+            }
+
+        errors = ReviewError.objects.filter(
+            job__project=project,
+            stage=ReviewStage.QC2,
+            reported_by=user,
+            is_voided=False,
+            created_at__gte=timezone.now() - timedelta(days=7),
+        )
+        pending = list(
+            mine.filter(result=AuditSample.Result.PENDING, audit__status=Audit.Status.IN_PROGRESS)
+            .select_related(
+                "job__batch",
+                "job__dataset",
+                "job__annotator",
+                "job__qc1_reviewer",
+                "job__project",
+            )
+            .prefetch_related(
+                Prefetch(
+                    "job__audit_samples",
+                    queryset=AuditSample.objects.filter(
+                        audit__status=Audit.Status.IN_PROGRESS,
+                        result=AuditSample.Result.PENDING,
+                    )
+                    .select_related("auditor")
+                    .order_by("-id"),
+                    to_attr="open_samples",
+                )
+            )
+            .order_by("job__deadline", "id")[:5]
+        )
+        jobs = list(
+            JobSerializer([s.job for s in pending], many=True, context={"request": request, "project": project}).data
+        )
+        for row, s in zip(jobs, pending, strict=True):
+            row["sample_id"] = s.pk
+            row["audit_id"] = s.audit_id
+        return Response({
+            "kpi_today": {
+                "value": done_today,
+                "target": target,
+                "unit": "job",
+                "percent": round(done_today * 100 / target) if target else 0,
+            },
+            "daily": daily,
+            "target": target,
+            "current": current,
+            "pending_frames": (current["total"] - current["viewed"]) if current else 0,
+            "serious": {
+                "count": errors.filter(severity="critical").count(),
+                "recent": list(errors.order_by("-created_at").values_list("severity", flat=True)[:6]),
+                "total": errors.count(),
+            },
+            "open_audits": {
+                "total": len(open_audits),
+                "doing": sum(1 for a in open_audits if getattr(a, "mine_done", 0)),
+                "waiting": sum(1 for a in open_audits if not getattr(a, "mine_done", 0)),
+                "items": [
+                    {
+                        "id": a.pk,
+                        "task": a.batch.name,
+                        "done": int(getattr(a, "mine_done", 0) or 0),
+                        "total": int(getattr(a, "mine_total", 0) or 0),
+                    }
+                    for a in open_audits[:3]
+                ],
+            },
+            "jobs": jobs,
         })

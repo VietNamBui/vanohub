@@ -5,11 +5,12 @@ from __future__ import annotations
 import math
 import re
 from bisect import bisect_left, bisect_right
+from datetime import datetime
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from accounts.datetime_utils import PG_INT32_MAX
+from accounts.datetime_utils import PG_INT32_MAX, parse_rfc3339_datetime
 
 _FRAME_STEP_RE = re.compile(r"(?:^|[;&,\s])step\s*=\s*([1-9]\d*)(?:$|[;&,\s])")
 NonNegativeStrictInt = Annotated[int, Field(ge=0)]
@@ -133,9 +134,22 @@ class CvatJobPayload(BaseModel):
     stage: str = ""
     state: str = ""
     assignee: CvatAssigneePayload | None = None
+    assignee_updated_date: datetime | None = None
+    updated_date: str | None = None
     frame_count: int | None = Field(default=None, ge=0)
     start_frame: int | None = Field(default=None, ge=0)
     stop_frame: int | None = Field(default=None, ge=0)
+
+    @field_validator("assignee_updated_date", mode="before")
+    @classmethod
+    def normalize_assignee_updated_date(cls, value: object) -> datetime | None:
+        if value is None or value == "":
+            return None
+        if isinstance(value, datetime):
+            return value
+        if isinstance(value, str):
+            return parse_rfc3339_datetime(value)
+        raise ValueError("assignee_updated_date must be an RFC 3339 datetime string or null")
 
     @field_validator("type", mode="before")
     @classmethod

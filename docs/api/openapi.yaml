@@ -215,6 +215,38 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/cvat/organizations/:
+    post:
+      operationId: cvat_organizations_create
+      description: POST /api/cvat/organizations/ {"name", "data_type", "description"}
+        — tạo CVAT organization & VanoHub Project.
+      tags:
+      - cvat
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: {}
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/cvat/status/:
     get:
       operationId: cvat_status_retrieve
@@ -461,6 +493,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ActivityLog'
+          description: ''
+  /api/projects/{project_id}/alerts/:
+    get:
+      operationId: projects_alerts_retrieve
+      description: GET /api/projects/{id}/alerts/ — danh sách cảnh báo trên chuông
+        thông báo.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
           description: ''
   /api/projects/{project_id}/annotator/analytics/:
     get:
@@ -847,8 +903,8 @@ paths:
   /api/projects/{project_id}/audit-samples/:
     get:
       operationId: quality_projects_audit_samples_list
-      description: 'Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM
-        phân auditor.'
+      description: 'Thực hiện QC2 theo frame: Pass / Reject / Mark / Start từng lượt
+        audit và PM phân auditor.'
       parameters:
       - name: page
         required: false
@@ -882,8 +938,8 @@ paths:
   /api/projects/{project_id}/audit-samples/{id}/:
     get:
       operationId: quality_projects_audit_samples_retrieve
-      description: 'Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM
-        phân auditor.'
+      description: 'Thực hiện QC2 theo frame: Pass / Reject / Mark / Start từng lượt
+        audit và PM phân auditor.'
       parameters:
       - name: id
         in: path
@@ -928,13 +984,52 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/AssignAuditorRequest'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/AssignAuditorRequest'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/AssignAuditorRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditSample'
+          description: ''
+  /api/projects/{project_id}/audit-samples/{id}/mark/:
+    post:
+      operationId: quality_projects_audit_samples_mark_create
+      description: QC2 đánh dấu một frame mẫu đã xem / có lỗi (chưa kết luận job).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FrameMarkRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/FrameMarkRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/FrameMarkRequest'
         required: true
       security:
       - jwtAuth: []
@@ -949,8 +1044,8 @@ paths:
   /api/projects/{project_id}/audit-samples/{id}/pass/:
     post:
       operationId: quality_projects_audit_samples_pass_create
-      description: 'Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM
-        phân auditor.'
+      description: 'Thực hiện QC2 theo frame: Pass / Reject / Mark / Start từng lượt
+        audit và PM phân auditor.'
       parameters:
       - name: id
         in: path
@@ -968,14 +1063,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/PassRequest'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/PassRequest'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
-        required: true
+              $ref: '#/components/schemas/PassRequest'
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -989,8 +1083,8 @@ paths:
   /api/projects/{project_id}/audit-samples/{id}/reject/:
     post:
       operationId: quality_projects_audit_samples_reject_create
-      description: Reject → ghi lỗi cấu trúc, job về Rework, tăng vòng rework, vượt
-        ngưỡng thì Escalated.
+      description: Reject → ghi lỗi cấu trúc, job về Rework (Annotator sửa), tăng
+        vòng rework, vượt ngưỡng thì Escalated.
       parameters:
       - name: id
         in: path
@@ -1008,13 +1102,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/RejectRequest'
           application/x-www-form-urlencoded:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/RejectRequest'
           multipart/form-data:
             schema:
-              $ref: '#/components/schemas/AuditSampleRequest'
+              $ref: '#/components/schemas/RejectRequest'
         required: true
       security:
       - jwtAuth: []
@@ -1026,14 +1120,40 @@ paths:
               schema:
                 $ref: '#/components/schemas/AuditSample'
           description: ''
+  /api/projects/{project_id}/audit-samples/{id}/start/:
+    post:
+      operationId: quality_projects_audit_samples_start_create
+      description: 'QC2 bấm mở CVAT: chuyển state sang ''in progress'' trên stage
+        validation (hoặc acceptance cũ).'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/projects/{project_id}/audit-strategy/:
     get:
       operationId: quality_projects_audit_strategy_retrieve
-      description: |-
-        GET /api/projects/{id}/audit-strategy/ — quy tắc QC2 đang áp dụng (chỉ PM).
-
-        QC2 kiểm MỌI job qua QC1, mỗi job ngẫu nhiên sampling_rate % số frame (làm tròn lên, ít nhất 1).
-        PM sửa tỉ lệ qua /settings/. Kèm lịch sử thay đổi và thống kê lượt QC2.
+      description: GET /api/projects/{id}/audit-strategy/ — quy tắc QC2 đang áp dụng
+        (chỉ PM).
       parameters:
       - name: project_id
         in: path
@@ -1057,10 +1177,10 @@ paths:
     get:
       operationId: quality_projects_audits_list
       description: |-
-        Các đợt QC2 theo task — CHỈ ĐỌC.
+        Các đợt QC2 theo task hoặc nhóm job.
 
-        Đợt QC2 tự tạo khi job đầu tiên của task vào Chờ QC2 (quality/qc2.py) và tự chốt khi task bàn giao.
-        PM (Cap.MANAGE_AUDITS / Cap.VIEW_DASHBOARD) thấy mọi đợt; QC2 chuyên trách chỉ thấy đợt có lượt của mình.
+        - PM (`Cap.MANAGE_AUDITS`) tạo đợt mới, mở lại, tăng % lấy mẫu và xem mọi đợt.
+        - QC2 chuyên trách (`Cap.PERFORM_AUDIT`) chỉ thấy đợt có lượt của mình.
       parameters:
       - name: page
         required: false
@@ -1091,14 +1211,117 @@ paths:
               schema:
                 $ref: '#/components/schemas/PaginatedAuditList'
           description: ''
+    post:
+      operationId: quality_projects_audits_create
+      description: |-
+        Các đợt QC2 theo task hoặc nhóm job.
+
+        - PM (`Cap.MANAGE_AUDITS`) tạo đợt mới, mở lại, tăng % lấy mẫu và xem mọi đợt.
+        - QC2 chuyên trách (`Cap.PERFORM_AUDIT`) chỉ thấy đợt có lượt của mình.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAuditRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CreateAuditRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateAuditRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAuditList'
+          description: ''
   /api/projects/{project_id}/audits/{id}/:
     get:
       operationId: quality_projects_audits_retrieve
       description: |-
-        Các đợt QC2 theo task — CHỈ ĐỌC.
+        Các đợt QC2 theo task hoặc nhóm job.
 
-        Đợt QC2 tự tạo khi job đầu tiên của task vào Chờ QC2 (quality/qc2.py) và tự chốt khi task bàn giao.
-        PM (Cap.MANAGE_AUDITS / Cap.VIEW_DASHBOARD) thấy mọi đợt; QC2 chuyên trách chỉ thấy đợt có lượt của mình.
+        - PM (`Cap.MANAGE_AUDITS`) tạo đợt mới, mở lại, tăng % lấy mẫu và xem mọi đợt.
+        - QC2 chuyên trách (`Cap.PERFORM_AUDIT`) chỉ thấy đợt có lượt của mình.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditDetail'
+          description: ''
+  /api/projects/{project_id}/audits/{id}/raise-rate/:
+    post:
+      operationId: quality_projects_audits_raise_rate_create
+      description: Tăng % mẫu (+10, tối đa 100) và mở lại đợt audit.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Audit'
+          description: ''
+  /api/projects/{project_id}/audits/{id}/reopen/:
+    post:
+      operationId: quality_projects_audits_reopen_create
+      description: Mở lại đợt audit đã chốt để QC2 kiểm thêm.
       parameters:
       - name: id
         in: path
@@ -1461,6 +1684,53 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/SyncCvatRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/dashboard/:
+    get:
+      operationId: analytics_projects_dashboard_retrieve
+      description: GET /api/projects/{id}/dashboard/ — 3 ô số liệu, 'Task cần xử lý',
+        'Job chờ QC2'.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/dashboard/analysis/:
+    get:
+      operationId: analytics_projects_dashboard_analysis_retrieve
+      description: GET /api/projects/{id}/dashboard/analysis/?metric=output|errors|quality&days=3|7|30.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -1946,8 +2216,10 @@ paths:
   /api/projects/{project_id}/error-categories/:
     get:
       operationId: quality_projects_error_categories_list
-      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
-        is_active=false.
+      description: |-
+        Danh mục lỗi (Cấu hình › Danh mục lỗi).
+
+        Xoá: loại lỗi chưa có ReviewError tham chiếu → xoá hẳn; đã có lỗi ghi nhận → tắt bằng is_active=False để giữ lịch sử.
       parameters:
       - name: project_id
         in: path
@@ -1970,8 +2242,10 @@ paths:
           description: ''
     post:
       operationId: quality_projects_error_categories_create
-      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
-        is_active=false.
+      description: |-
+        Danh mục lỗi (Cấu hình › Danh mục lỗi).
+
+        Xoá: loại lỗi chưa có ReviewError tham chiếu → xoá hẳn; đã có lỗi ghi nhận → tắt bằng is_active=False để giữ lịch sử.
       parameters:
       - name: project_id
         in: path
@@ -2005,8 +2279,10 @@ paths:
   /api/projects/{project_id}/error-categories/{id}/:
     put:
       operationId: quality_projects_error_categories_update
-      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
-        is_active=false.
+      description: |-
+        Danh mục lỗi (Cấu hình › Danh mục lỗi).
+
+        Xoá: loại lỗi chưa có ReviewError tham chiếu → xoá hẳn; đã có lỗi ghi nhận → tắt bằng is_active=False để giữ lịch sử.
       parameters:
       - name: id
         in: path
@@ -2044,8 +2320,10 @@ paths:
           description: ''
     patch:
       operationId: quality_projects_error_categories_partial_update
-      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
-        is_active=false.
+      description: |-
+        Danh mục lỗi (Cấu hình › Danh mục lỗi).
+
+        Xoá: loại lỗi chưa có ReviewError tham chiếu → xoá hẳn; đã có lỗi ghi nhận → tắt bằng is_active=False để giữ lịch sử.
       parameters:
       - name: id
         in: path
@@ -2080,6 +2358,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorCategory'
           description: ''
+    delete:
+      operationId: quality_projects_error_categories_destroy
+      description: |-
+        Danh mục lỗi (Cấu hình › Danh mục lỗi).
+
+        Xoá: loại lỗi chưa có ReviewError tham chiếu → xoá hẳn; đã có lỗi ghi nhận → tắt bằng is_active=False để giữ lịch sử.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
   /api/projects/{project_id}/guidelines/:
     get:
       operationId: projects_guidelines_list
@@ -2477,6 +2780,33 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+  /api/projects/{project_id}/jobs/{id}/assign-qc2/:
+    post:
+      operationId: jobs_projects_jobs_assign_qc2_create
+      description: PM phân hoặc đổi người QC2 cho job đang Chờ QC2.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
   /api/projects/{project_id}/jobs/{id}/deadline/:
     post:
       operationId: jobs_projects_jobs_deadline_create
@@ -2586,6 +2916,52 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+  /api/projects/{project_id}/jobs/assignee-candidates/:
+    get:
+      operationId: jobs_projects_jobs_assignee_candidates_retrieve
+      description: Danh sách ứng viên nhận job (Anno / QC1 / QC2) kèm tải đang giữ
+        và sản lượng hôm nay.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/auto-assign/:
+    post:
+      operationId: jobs_projects_jobs_auto_assign_create
+      description: Phân bổ thông minh job chưa có người phụ trách theo WIP/capacity,
+        team và luật bốn mắt.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
   /api/projects/{project_id}/jobs/bulk-assign/:
     post:
       operationId: jobs_projects_jobs_bulk_assign_create
@@ -2653,6 +3029,52 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
+  /api/projects/{project_id}/jobs/deliver/:
+    post:
+      operationId: jobs_projects_jobs_deliver_create
+      description: Bàn giao các job đã duyệt (APPROVED → DELIVERED). Khi toàn bộ job
+        của task đã bàn giao, chốt Task & Delivery.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/qc2-queue/:
+    get:
+      operationId: jobs_projects_jobs_qc2_queue_retrieve
+      description: 'Hàng ''Chờ QC2'': job đã qua QC1 nhưng chưa có người QC2 được
+        giao.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
   /api/projects/{project_id}/member-performance/:
     get:
       operationId: analytics_projects_member_performance_retrieve
@@ -2681,8 +3103,8 @@ paths:
     get:
       operationId: projects_members_retrieve
       description: |-
-        GET  /api/projects/{id}/members/ — người trong organization, vai trò, team, số job đang giữ.
-        POST /api/projects/{id}/members/ — PM tạo tài khoản mới cho thành viên (hệ thống sinh mật khẩu tạm).
+        GET  /api/projects/{id}/members/ — người trong organization, vai trò, team, KPI & số job đang giữ.
+        POST /api/projects/{id}/members/ — thêm tài khoản có sẵn (`{"user": id, ...}`) hoặc tạo tài khoản mới.
       parameters:
       - name: project_id
         in: path
@@ -2712,8 +3134,8 @@ paths:
     post:
       operationId: projects_members_create
       description: |-
-        GET  /api/projects/{id}/members/ — người trong organization, vai trò, team, số job đang giữ.
-        POST /api/projects/{id}/members/ — PM tạo tài khoản mới cho thành viên (hệ thống sinh mật khẩu tạm).
+        GET  /api/projects/{id}/members/ — người trong organization, vai trò, team, KPI & số job đang giữ.
+        POST /api/projects/{id}/members/ — thêm tài khoản có sẵn (`{"user": id, ...}`) hoặc tạo tài khoản mới.
       parameters:
       - name: project_id
         in: path
@@ -2752,6 +3174,79 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/projects/{project_id}/members/{user_id}/:
+    patch:
+      operationId: projects_members_partial_update
+      description: |-
+        PATCH  /api/projects/{id}/members/{user_id}/ — đổi vị trí (roles) và team.
+        DELETE /api/projects/{id}/members/{user_id}/ — xoá khỏi organization, trả job chưa xong về Chưa giao.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: {}
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    delete:
+      operationId: projects_members_destroy
+      description: |-
+        PATCH  /api/projects/{id}/members/{user_id}/ — đổi vị trí (roles) và team.
+        DELETE /api/projects/{id}/members/{user_id}/ — xoá khỏi organization, trả job chưa xong về Chưa giao.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/projects/{project_id}/members/{user_id}/credential/:
     get:
       operationId: projects_members_credential_retrieve
@@ -2781,11 +3276,69 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/projects/{project_id}/members/{user_id}/detail/:
+    get:
+      operationId: analytics_projects_members_detail_retrieve
+      description: 'GET /api/projects/{id}/members/{user_id}/detail/ — ngăn chi tiết
+        nhân sự: KPI, sản lượng 14 ngày, job đang giữ.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/projects/{project_id}/members/{user_id}/offboard/:
     post:
       operationId: projects_members_offboard_create
       description: POST /api/projects/{id}/members/{user_id}/offboard/ — gỡ thành
         viên khỏi organization (P4A).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/members/{user_id}/remind-cvat/:
+    post:
+      operationId: projects_members_remind_cvat_create
+      description: POST /api/projects/{id}/members/{user_id}/remind-cvat/ — gửi email
+        nhắc thành viên liên kết CVAT.
       parameters:
       - name: project_id
         in: path
@@ -2903,6 +3456,139 @@ paths:
           type: integer
       tags:
       - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/my/dashboard/:
+    get:
+      operationId: jobs_projects_my_dashboard_retrieve
+      description: GET /api/projects/{id}/my/dashboard/ — Dashboard cá nhân Annotator.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/my/jobs/:
+    get:
+      operationId: jobs_projects_my_jobs_list
+      description: GET /api/projects/{id}/my/jobs/ — Job của tôi kèm số lượng mỗi
+        nhóm (doing / submitted / fix).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/my/jobs/{id}/:
+    get:
+      operationId: jobs_projects_my_jobs_retrieve
+      description: GET /api/projects/{id}/my/jobs/{pk}/ — chi tiết job của tôi kèm
+        thông tin trả về gần nhất.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/my/jobs/{id}/start/:
+    post:
+      operationId: jobs_projects_my_jobs_start_create
+      description: POST /api/projects/{id}/my/jobs/{pk}/start/ — Anno bấm 'Mở CVAT'.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/my/jobs/{id}/submit/:
+    post:
+      operationId: jobs_projects_my_jobs_submit_create
+      description: POST /api/projects/{id}/my/jobs/{pk}/submit/ — nộp / nộp lại job
+        sang QC1 (tôn trọng Submit Gate).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -3047,12 +3733,36 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
+  /api/projects/{project_id}/qc1/dashboard/:
+    get:
+      operationId: quality_projects_qc1_dashboard_retrieve
+      description: GET /api/projects/{id}/qc1/dashboard/ — chỉ số cá nhân của QC1
+        (lượt kiểm, đúng hạn, lỗi bỏ sót, hàng đợi).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/projects/{project_id}/qc1/jobs/:
     get:
       operationId: quality_projects_qc1_jobs_list
       description: |-
         Không gian làm việc Level 1 QC:
-        xem hàng chờ QC1 (chặn chặt theo team ở pool), nhận kiểm tra, Pass hoặc Reject trả về Rework.
+        xem hàng chờ QC1 (chặn chặt theo team ở pool), nhận kiểm tra, Pass hoặc Reject/Return trả về Rework.
       parameters:
       - name: page
         required: false
@@ -3088,7 +3798,7 @@ paths:
       operationId: quality_projects_qc1_jobs_retrieve
       description: |-
         Không gian làm việc Level 1 QC:
-        xem hàng chờ QC1 (chặn chặt theo team ở pool), nhận kiểm tra, Pass hoặc Reject trả về Rework.
+        xem hàng chờ QC1 (chặn chặt theo team ở pool), nhận kiểm tra, Pass hoặc Reject/Return trả về Rework.
       parameters:
       - name: id
         in: path
@@ -3115,8 +3825,7 @@ paths:
   /api/projects/{project_id}/qc1/jobs/{id}/pass/:
     post:
       operationId: quality_projects_qc1_jobs_pass_create
-      description: 'Duyệt đạt QC1 (Hybrid A2: QC1_PASSED trước confirm-qc2, PENDING_QC2
-        + auto sample sau confirm-qc2).'
+      description: Duyệt đạt QC1 (chuyển thẳng sang PENDING_QC2 + tạo mẫu frame QC2).
       parameters:
       - name: id
         in: path
@@ -3130,6 +3839,17 @@ paths:
           type: integer
       tags:
       - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PassRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PassRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PassRequest'
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -3138,7 +3858,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Job'
+                $ref: '#/components/schemas/JobDetail'
           description: ''
   /api/projects/{project_id}/qc1/jobs/{id}/reject/:
     post:
@@ -3158,6 +3878,18 @@ paths:
           type: integer
       tags:
       - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Qc1RejectRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Qc1RejectRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Qc1RejectRequest'
+        required: true
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -3166,7 +3898,46 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Job'
+                $ref: '#/components/schemas/JobDetail'
+          description: ''
+  /api/projects/{project_id}/qc1/jobs/{id}/return/:
+    post:
+      operationId: quality_projects_qc1_jobs_return_create
+      description: Trả về Rework rút gọn 1 lỗi (tương thích màn hình QC1 mới).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Qc1ReturnRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Qc1ReturnRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Qc1ReturnRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDetail'
           description: ''
   /api/projects/{project_id}/qc1/jobs/{id}/start/:
     post:
@@ -3186,6 +3957,17 @@ paths:
           type: integer
       tags:
       - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Qc1StartRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/Qc1StartRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Qc1StartRequest'
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -3194,7 +3976,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Job'
+                $ref: '#/components/schemas/JobDetail'
           description: ''
   /api/projects/{project_id}/qc2-summary/:
     get:
@@ -3209,6 +3991,102 @@ paths:
           type: integer
       tags:
       - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/qc2/dashboard/:
+    get:
+      operationId: quality_projects_qc2_dashboard_retrieve
+      description: GET /api/projects/{id}/qc2/dashboard/ — Dashboard QC2 theo lượt
+        audit của người dùng.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/quality/overview/:
+    get:
+      operationId: analytics_projects_quality_overview_retrieve
+      description: GET /api/projects/{id}/quality/overview/?project=&task=&team=&days=
+        — Chất lượng › Tổng quan.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/quality/people/:
+    get:
+      operationId: analytics_projects_quality_people_retrieve
+      description: GET /api/projects/{id}/quality/people/?project=&task=&team=&days=
+        — Chất lượng › Theo người.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/search/:
+    get:
+      operationId: projects_search_retrieve
+      description: GET /api/projects/{id}/search/?q= — tìm project, task, job (mã
+        J-123 hoặc số), nhân sự.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -3711,6 +4589,30 @@ paths:
               schema:
                 $ref: '#/components/schemas/Team'
           description: ''
+  /api/projects/{project_id}/user-search/:
+    get:
+      operationId: projects_user_search_retrieve
+      description: GET /api/projects/{id}/user-search/?q= — tìm tài khoản VanoHub
+        đang hoạt động.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
 components:
   schemas:
     ActivityLog:
@@ -3940,9 +4842,18 @@ components:
         * `qc1` - QC1
         * `qc2` - QC2
         * `both` - QC1 & QC2
+    AssignAuditorRequest:
+      type: object
+      properties:
+        auditor:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+      required:
+      - auditor
     Audit:
       type: object
-      description: Đợt QC2 của một task (tự tạo / tự chốt).
+      description: Đợt QC2 của một task hoặc nhóm job.
       properties:
         id:
           type: integer
@@ -3963,6 +4874,30 @@ components:
           type: integer
           maximum: 32767
           minimum: 0
+        scope:
+          type: string
+          readOnly: true
+        method:
+          type: string
+          readOnly: true
+        stratify_by:
+          type: string
+          readOnly: true
+        auditor:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        target:
+          type: string
+          readOnly: true
+        conclusion:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
         created_at:
           type: string
           format: date-time
@@ -3984,17 +4919,117 @@ components:
           type: integer
           readOnly: true
       required:
+      - auditor
       - batch
       - batch_name
       - completed_at
+      - conclusion
       - created_at
       - dataset_name
+      - deadline
       - id
+      - method
       - passed
       - pending
       - rejected
       - sample_count
       - sampling_rate
+      - scope
+      - stratify_by
+      - target
+    AuditDetail:
+      type: object
+      description: Đợt QC2 của một task hoặc nhóm job.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        batch:
+          type: integer
+        batch_name:
+          type: string
+          readOnly: true
+        dataset_name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/AuditStatusEnum'
+          default: in_progress
+        sampling_rate:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        scope:
+          type: string
+          readOnly: true
+        method:
+          type: string
+          readOnly: true
+        stratify_by:
+          type: string
+          readOnly: true
+        auditor:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        target:
+          type: string
+          readOnly: true
+        conclusion:
+          type: object
+          additionalProperties: {}
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        sample_count:
+          type: integer
+          readOnly: true
+        passed:
+          type: integer
+          readOnly: true
+        rejected:
+          type: integer
+          readOnly: true
+        pending:
+          type: integer
+          readOnly: true
+        samples:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+      required:
+      - auditor
+      - batch
+      - batch_name
+      - completed_at
+      - conclusion
+      - created_at
+      - dataset_name
+      - deadline
+      - id
+      - method
+      - passed
+      - pending
+      - rejected
+      - sample_count
+      - samples
+      - sampling_rate
+      - scope
+      - stratify_by
+      - target
     AuditSample:
       type: object
       properties:
@@ -4023,6 +5058,7 @@ components:
           type: string
           readOnly: true
         frames: {}
+        frame_marks: {}
         rework_round:
           type: integer
           maximum: 32767
@@ -4075,31 +5111,6 @@ components:
       - job_name
       - reviewed_at
       - reviewed_by
-    AuditSampleRequest:
-      type: object
-      properties:
-        audit:
-          type: integer
-        frames: {}
-        rework_round:
-          type: integer
-          maximum: 32767
-          minimum: 0
-        checked_object_count:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-          nullable: true
-          description: Số cuboid trên các frame được kiểm (chờ định nghĩa khi tách
-            theo frame)
-        result:
-          allOf:
-          - $ref: '#/components/schemas/ResultEnum'
-          default: pending
-        comment:
-          type: string
-      required:
-      - audit
     AuditStatusEnum:
       enum:
       - in_progress
@@ -4144,6 +5155,10 @@ components:
         dataset_name:
           type: string
           readOnly: true
+        dataset_deadline:
+          type: string
+          format: date-time
+          readOnly: true
         status:
           allOf:
           - $ref: '#/components/schemas/DataStatusEnum'
@@ -4158,6 +5173,15 @@ components:
         team_name:
           type: string
           readOnly: true
+        assigned_at:
+          type: string
+          format: date-time
+          nullable: true
+        priority:
+          $ref: '#/components/schemas/PriorityEnum'
+        auto_lock_overdue:
+          type: boolean
+          description: Tự khoá job quá hạn để giao lại
         cvat_task_id:
           type: integer
           readOnly: true
@@ -4214,6 +5238,14 @@ components:
           type: integer
           readOnly: true
           default: 0
+        overdue_count:
+          type: integer
+          readOnly: true
+          default: 0
+        in_progress_count:
+          type: integer
+          readOnly: true
+          default: 0
         pending_qc2_samples:
           type: integer
           readOnly: true
@@ -4230,16 +5262,19 @@ components:
       - created_at
       - cvat_task_id
       - dataset
+      - dataset_deadline
       - dataset_name
       - done_count
       - escalated_count
       - id
+      - in_progress_count
       - job_count
       - last_sync_error
       - last_sync_status
       - last_synced_at
       - locked_jobs
       - name
+      - overdue_count
       - pending_qc2_count
       - pending_qc2_samples
       - qc1_passed_count
@@ -4261,6 +5296,15 @@ components:
         team:
           type: integer
           nullable: true
+        assigned_at:
+          type: string
+          format: date-time
+          nullable: true
+        priority:
+          $ref: '#/components/schemas/PriorityEnum'
+        auto_lock_overdue:
+          type: boolean
+          description: Tự khoá job quá hạn để giao lại
     BlankEnum:
       enum:
       - ''
@@ -4280,6 +5324,45 @@ components:
       required:
       - current_password
       - new_password
+    CreateAuditRequest:
+      type: object
+      properties:
+        scope:
+          $ref: '#/components/schemas/ScopeEnum'
+        tasks:
+          type: array
+          items:
+            type: integer
+            maximum: 2147483647
+            minimum: 1
+        jobs:
+          type: array
+          items:
+            type: integer
+            maximum: 2147483647
+            minimum: 1
+        rate:
+          type: integer
+          maximum: 100
+          minimum: 10
+        auditor:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+        method:
+          default: ''
+          oneOf:
+          - $ref: '#/components/schemas/SamplingMethodEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        stratify_by:
+          default: ''
+          oneOf:
+          - $ref: '#/components/schemas/StratifyByEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+      required:
+      - auditor
+      - rate
+      - scope
     CreateMemberRequest:
       type: object
       properties:
@@ -4353,6 +5436,11 @@ components:
           type: boolean
         notify_qc_pass:
           type: boolean
+        notify_prefs: {}
+        last_seen_at:
+          type: string
+          format: date-time
+          nullable: true
         is_pm:
           type: boolean
           readOnly: true
@@ -4423,6 +5511,11 @@ components:
           type: string
           format: date-time
           nullable: true
+        sampling_rate_override:
+          type: integer
+          maximum: 100
+          minimum: 10
+          nullable: true
         is_overdue:
           type: boolean
           readOnly: true
@@ -4453,10 +5546,20 @@ components:
           type: integer
           readOnly: true
           default: 0
+        delivered_count:
+          type: integer
+          readOnly: true
+          default: 0
         delivered_batch_count:
           type: integer
           readOnly: true
           default: 0
+        progress:
+          type: integer
+          readOnly: true
+        is_delivered:
+          type: boolean
+          readOnly: true
         ready_batch_count:
           type: integer
           readOnly: true
@@ -4470,14 +5573,17 @@ components:
       - created_at
       - cvat_project_id
       - delivered_batch_count
+      - delivered_count
       - delivery_status
       - done_count
       - due_state
       - id
+      - is_delivered
       - is_overdue
       - job_count
       - last_synced_at
       - name
+      - progress
       - ready_batch_count
       - ready_for_delivery
       - status
@@ -4492,6 +5598,11 @@ components:
         deadline:
           type: string
           format: date-time
+          nullable: true
+        sampling_rate_override:
+          type: integer
+          maximum: 100
+          minimum: 10
           nullable: true
     Delivery:
       type: object
@@ -4630,6 +5741,14 @@ components:
           $ref: '#/components/schemas/AppliesToEnum'
         is_active:
           type: boolean
+        weight:
+          type: integer
+          maximum: 32767
+          minimum: 1
+          default: 1
+        auto_return:
+          type: boolean
+          default: false
       required:
       - id
       - name
@@ -4655,8 +5774,54 @@ components:
           $ref: '#/components/schemas/AppliesToEnum'
         is_active:
           type: boolean
+        weight:
+          type: integer
+          maximum: 32767
+          minimum: 1
+          default: 1
+        auto_return:
+          type: boolean
+          default: false
       required:
       - name
+    ErrorInputRequest:
+      type: object
+      properties:
+        category:
+          type: integer
+        job_issue:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        severity:
+          $ref: '#/components/schemas/SeverityEnum'
+        verdict:
+          allOf:
+          - $ref: '#/components/schemas/VerdictEnum'
+          default: fail
+        frame_number:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        cvat_object_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        is_missing_object:
+          type: boolean
+          default: false
+        location:
+          type: string
+          default: ''
+          maxLength: 120
+        description:
+          type: string
+          default: ''
+      required:
+      - category
     EscalationPolicyEnum:
       enum:
       - block
@@ -4674,6 +5839,27 @@ components:
         * `` - Chưa kiểm
         * `pass` - Đạt lần đầu
         * `reject` - Trượt lần đầu
+    FrameMarkRequest:
+      type: object
+      properties:
+        frame:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        state:
+          $ref: '#/components/schemas/StateEnum'
+        category:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        note:
+          type: string
+          default: ''
+          maxLength: 500
+      required:
+      - frame
+      - state
     GrantableRoleEnum:
       enum:
       - qc2
@@ -4734,6 +5920,9 @@ components:
         id:
           type: integer
           readOnly: true
+        code:
+          type: string
+          readOnly: true
         name:
           type: string
           readOnly: true
@@ -4773,6 +5962,12 @@ components:
           nullable: true
           description: 'QC2 gắn với mẫu audit, không gắn cứng vào job: chỉ job được
             lấy mẫu trong audit đang mở mới có auditor.'
+          readOnly: true
+        participants:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
           readOnly: true
         deadline:
           type: string
@@ -4836,6 +6031,9 @@ components:
           type: integer
           readOnly: true
           description: Số object/cuboid (đồng bộ từ CVAT)
+        cvat_start_frame:
+          type: integer
+          readOnly: true
         last_counted_objects:
           type: integer
           readOnly: true
@@ -4859,6 +6057,26 @@ components:
           format: date-time
           readOnly: true
         submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+        assigned_at:
+          type: string
+          format: date-time
+          readOnly: true
+        status_changed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        annotation_completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        qc1_completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        delivered_at:
           type: string
           format: date-time
           readOnly: true
@@ -4893,18 +6111,23 @@ components:
           format: date-time
           readOnly: true
       required:
+      - annotation_completed_at
       - annotator
+      - assigned_at
       - batch
       - batch_name
+      - code
       - count_sync_pending
       - cvat_job_id
       - cvat_stage
+      - cvat_start_frame
       - cvat_state
       - cvat_task_id
       - cvat_url
       - dataset
       - dataset_name
       - deadline
+      - delivered_at
       - due_state
       - escalation_policy
       - first_qc1_result
@@ -4922,7 +6145,9 @@ components:
       - object_count
       - open_error_count
       - overdue_hours
+      - participants
       - progress_percent
+      - qc1_completed_at
       - qc1_reviewer
       - qc2
       - rework_round
@@ -4933,6 +6158,7 @@ components:
       - stage
       - started_at
       - status
+      - status_changed_at
       - status_label
       - submitted_at
       - target_object_count
@@ -4943,6 +6169,9 @@ components:
       properties:
         id:
           type: integer
+          readOnly: true
+        code:
+          type: string
           readOnly: true
         name:
           type: string
@@ -4983,6 +6212,12 @@ components:
           nullable: true
           description: 'QC2 gắn với mẫu audit, không gắn cứng vào job: chỉ job được
             lấy mẫu trong audit đang mở mới có auditor.'
+          readOnly: true
+        participants:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
           readOnly: true
         deadline:
           type: string
@@ -5046,6 +6281,9 @@ components:
           type: integer
           readOnly: true
           description: Số object/cuboid (đồng bộ từ CVAT)
+        cvat_start_frame:
+          type: integer
+          readOnly: true
         last_counted_objects:
           type: integer
           readOnly: true
@@ -5069,6 +6307,26 @@ components:
           format: date-time
           readOnly: true
         submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+        assigned_at:
+          type: string
+          format: date-time
+          readOnly: true
+        status_changed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        annotation_completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        qc1_completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        delivered_at:
           type: string
           format: date-time
           readOnly: true
@@ -5107,6 +6365,18 @@ components:
           items:
             $ref: '#/components/schemas/ActivityLog'
           readOnly: true
+        history:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        steps:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
         rework_durations:
           type: array
           items:
@@ -5116,22 +6386,28 @@ components:
             nộp lại kế tiếp).'
           readOnly: true
       required:
+      - annotation_completed_at
       - annotator
+      - assigned_at
       - batch
       - batch_name
+      - code
       - count_sync_pending
       - cvat_job_id
       - cvat_stage
+      - cvat_start_frame
       - cvat_state
       - cvat_task_id
       - cvat_url
       - dataset
       - dataset_name
       - deadline
+      - delivered_at
       - due_state
       - escalation_policy
       - first_qc1_result
       - frame_count
+      - history
       - hours_remaining
       - id
       - is_escalated
@@ -5145,7 +6421,9 @@ components:
       - object_count
       - open_error_count
       - overdue_hours
+      - participants
       - progress_percent
+      - qc1_completed_at
       - qc1_reviewer
       - qc2
       - rework_durations
@@ -5157,7 +6435,9 @@ components:
       - stage
       - started_at
       - status
+      - status_changed_at
       - status_label
+      - steps
       - submitted_at
       - target_object_count
       - timeline
@@ -5591,6 +6871,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Team'
+    PassRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          default: ''
     PatchedBatchRequest:
       type: object
       description: '"Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM
@@ -5603,6 +6889,15 @@ components:
         team:
           type: integer
           nullable: true
+        assigned_at:
+          type: string
+          format: date-time
+          nullable: true
+        priority:
+          $ref: '#/components/schemas/PriorityEnum'
+        auto_lock_overdue:
+          type: boolean
+          description: Tự khoá job quá hạn để giao lại
     PatchedDatasetRequest:
       type: object
       description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
@@ -5613,6 +6908,11 @@ components:
         deadline:
           type: string
           format: date-time
+          nullable: true
+        sampling_rate_override:
+          type: integer
+          maximum: 100
+          minimum: 10
           nullable: true
     PatchedDeliveryRequest:
       type: object
@@ -5654,6 +6954,14 @@ components:
           $ref: '#/components/schemas/AppliesToEnum'
         is_active:
           type: boolean
+        weight:
+          type: integer
+          maximum: 32767
+          minimum: 1
+          default: 1
+        auto_return:
+          type: boolean
+          default: false
     PatchedProfileUpdateRequest:
       type: object
       description: Cập nhật hồ sơ & tuỳ chọn thông báo cá nhân (vai trò, múi giờ Việt
@@ -5687,9 +6995,20 @@ components:
           type: boolean
         notify_qc_pass:
           type: boolean
+        notify_prefs: {}
     PatchedProjectSettingsRequest:
       type: object
       properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        data_type:
+          type: string
+          description: Loại dữ liệu, vd. Cuboid 3D
+          maxLength: 60
+        description:
+          type: string
         max_rework_rounds:
           type: integer
           maximum: 32767
@@ -5706,6 +7025,15 @@ components:
           type: integer
           maximum: 50
           minimum: 1
+        qc1_wip_limit:
+          type: integer
+          maximum: 49
+          minimum: 1
+          nullable: true
+        auto_assign_on_sync:
+          type: boolean
+        auto_assign_on_submit:
+          type: boolean
         sampling_method:
           $ref: '#/components/schemas/SamplingMethodEnum'
         sampling_rate:
@@ -5742,6 +7070,38 @@ components:
           maximum: 2147483647
           minimum: 1
           nullable: true
+        kpi_fpy_target:
+          type: integer
+          maximum: 100
+          minimum: 0
+        kpi_qc1_return_max:
+          type: integer
+          maximum: 100
+          minimum: 0
+        kpi_qc2_pass_min:
+          type: integer
+          maximum: 100
+          minimum: 0
+        kpi_qc1_miss_max:
+          type: integer
+          maximum: 100
+          minimum: 0
+        auto_lock_after_hours:
+          type: integer
+          maximum: 8760
+          minimum: 1
+        audit_fail_error_rate:
+          type: integer
+          maximum: 100
+          minimum: 0
+        rework_warn_per_week:
+          type: integer
+          maximum: 1000
+          minimum: 1
+        overload_job_threshold:
+          type: integer
+          maximum: 1000
+          minimum: 1
     PatchedProjectWriteRequest:
       type: object
       description: Project Manager tạo / sửa organization và gán danh sách PM phụ
@@ -5804,6 +7164,16 @@ components:
         * `E4` - E4 · Gán nhầm / thừa
         * `E5` - E5 · Sai thuộc tính
         * `E6` - E6 · Lỗi liên kết track
+    PriorityEnum:
+      enum:
+      - low
+      - normal
+      - high
+      type: string
+      description: |-
+        * `low` - Thấp
+        * `normal` - Thường
+        * `high` - Cao
     ProjectDetail:
       type: object
       properties:
@@ -5815,6 +7185,10 @@ components:
           maxLength: 200
         description:
           type: string
+        data_type:
+          type: string
+          description: Loại dữ liệu, vd. Cuboid 3D
+          maxLength: 60
         deadline:
           type: string
           format: date-time
@@ -5845,6 +7219,9 @@ components:
           type: array
           items:
             type: string
+          readOnly: true
+        member_count:
+          type: integer
           readOnly: true
         project_managers:
           type: array
@@ -5924,6 +7301,7 @@ components:
       - id
       - is_overdue
       - job_count
+      - member_count
       - member_counts
       - member_total
       - my_capabilities
@@ -5944,6 +7322,10 @@ components:
           maxLength: 200
         description:
           type: string
+        data_type:
+          type: string
+          description: Loại dữ liệu, vd. Cuboid 3D
+          maxLength: 60
         deadline:
           type: string
           format: date-time
@@ -5974,6 +7356,9 @@ components:
           type: array
           items:
             type: string
+          readOnly: true
+        member_count:
+          type: integer
           readOnly: true
         project_managers:
           type: array
@@ -6011,6 +7396,7 @@ components:
       - id
       - is_overdue
       - job_count
+      - member_count
       - my_roles
       - name
       - overdue_count
@@ -6019,6 +7405,15 @@ components:
     ProjectSettings:
       type: object
       properties:
+        name:
+          type: string
+          maxLength: 200
+        data_type:
+          type: string
+          description: Loại dữ liệu, vd. Cuboid 3D
+          maxLength: 60
+        description:
+          type: string
         cvat_org_id:
           type: integer
           readOnly: true
@@ -6046,6 +7441,18 @@ components:
           type: integer
           maximum: 50
           minimum: 1
+        qc1_wip_limit:
+          type: integer
+          maximum: 49
+          minimum: 1
+          nullable: true
+        effective_qc1_wip_limit:
+          type: integer
+          readOnly: true
+        auto_assign_on_sync:
+          type: boolean
+        auto_assign_on_submit:
+          type: boolean
         sampling_method:
           $ref: '#/components/schemas/SamplingMethodEnum'
         sampling_rate:
@@ -6082,10 +7489,51 @@ components:
           maximum: 2147483647
           minimum: 1
           nullable: true
+        kpi_fpy_target:
+          type: integer
+          maximum: 100
+          minimum: 0
+        kpi_qc1_return_max:
+          type: integer
+          maximum: 100
+          minimum: 0
+        kpi_qc2_pass_min:
+          type: integer
+          maximum: 100
+          minimum: 0
+        kpi_qc1_miss_max:
+          type: integer
+          maximum: 100
+          minimum: 0
+        auto_lock_after_hours:
+          type: integer
+          maximum: 8760
+          minimum: 1
+        audit_fail_error_rate:
+          type: integer
+          maximum: 100
+          minimum: 0
+        rework_warn_per_week:
+          type: integer
+          maximum: 1000
+          minimum: 1
+        overload_job_threshold:
+          type: integer
+          maximum: 1000
+          minimum: 1
+        notifications:
+          type: object
+          additionalProperties:
+            type: object
+            additionalProperties: {}
+          readOnly: true
       required:
       - cvat_org_id
       - cvat_org_slug
       - cvat_synced_at
+      - effective_qc1_wip_limit
+      - name
+      - notifications
     ProjectWrite:
       type: object
       description: Project Manager tạo / sửa organization và gán danh sách PM phụ
@@ -6162,6 +7610,102 @@ components:
           writeOnly: true
       required:
       - name
+    Qc1ErrorInputRequest:
+      type: object
+      properties:
+        category:
+          type: integer
+        job_issue:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        severity:
+          $ref: '#/components/schemas/SeverityEnum'
+        verdict:
+          allOf:
+          - $ref: '#/components/schemas/VerdictEnum'
+          default: fail
+        frame_number:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        cvat_object_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        is_missing_object:
+          type: boolean
+          default: false
+        location:
+          type: string
+          default: ''
+          maxLength: 120
+        description:
+          type: string
+          default: ''
+      required:
+      - category
+    Qc1RejectRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          default: ''
+        rework_scope:
+          allOf:
+          - $ref: '#/components/schemas/ReworkScopeEnum'
+          default: partial
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/Qc1ErrorInputRequest'
+      required:
+      - errors
+    Qc1ReturnRequest:
+      type: object
+      properties:
+        category:
+          type: integer
+        location:
+          type: string
+          default: ''
+          maxLength: 120
+        description:
+          type: string
+          minLength: 1
+          maxLength: 1000
+      required:
+      - category
+      - description
+    Qc1StartRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          default: ''
+    RejectRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          default: ''
+        rework_scope:
+          allOf:
+          - $ref: '#/components/schemas/ReworkScopeEnum'
+          default: partial
+        to:
+          allOf:
+          - $ref: '#/components/schemas/ToEnum'
+          default: anno
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ErrorInputRequest'
+      required:
+      - errors
     RequestTypeEnum:
       enum:
       - error_dispute
@@ -6255,48 +7799,6 @@ components:
       - rework_round
       - severity
       - stage
-    ReviewErrorRequest:
-      type: object
-      properties:
-        stage:
-          $ref: '#/components/schemas/StageEnum'
-        rework_round:
-          type: integer
-          maximum: 32767
-          minimum: 0
-          description: Vòng rework tại thời điểm ghi lỗi
-        category:
-          type: integer
-        severity:
-          $ref: '#/components/schemas/SeverityEnum'
-        verdict:
-          $ref: '#/components/schemas/VerdictEnum'
-        frame_number:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-          nullable: true
-          description: Số thứ tự frame (0-based) trên CVAT
-        cvat_object_id:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-          nullable: true
-          description: ID đối tượng trên CVAT (trống nếu chưa gắn ID hoặc thiếu object)
-        is_missing_object:
-          type: boolean
-          description: True nếu là lỗi thiếu đối tượng (False Negative)
-        location:
-          type: string
-          description: Frame / object ID
-          maxLength: 120
-        description:
-          type: string
-      required:
-      - category
-      - rework_round
-      - severity
-      - stage
     ReworkScopeEnum:
       enum:
       - partial
@@ -6341,6 +7843,9 @@ components:
         id:
           type: integer
           readOnly: true
+        code:
+          type: string
+          readOnly: true
         name:
           type: string
           maxLength: 200
@@ -6361,6 +7866,10 @@ components:
           - $ref: '#/components/schemas/UserBrief'
           readOnly: true
         deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        assigned_at:
           type: string
           format: date-time
           readOnly: true
@@ -6399,12 +7908,20 @@ components:
           maximum: 2147483647
           minimum: 0
           nullable: true
+        cvat_stage:
+          type: string
+          maxLength: 30
+        cvat_state:
+          type: string
+          maxLength: 30
         cvat_url:
           type: string
           readOnly: true
       required:
       - annotator
+      - assigned_at
       - batch_name
+      - code
       - cvat_url
       - dataset_name
       - deadline
@@ -6415,39 +7932,6 @@ components:
       - max_rework_rounds
       - name
       - qc1_reviewer
-    SampleJobRequest:
-      type: object
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 200
-        status:
-          $ref: '#/components/schemas/JobStatusEnum'
-        rework_round:
-          type: integer
-          maximum: 32767
-          minimum: 0
-        object_count:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-          description: Số object/cuboid (đồng bộ từ CVAT)
-        frame_count:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-        cvat_start_frame:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-        cvat_job_id:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
-          nullable: true
-      required:
-      - name
     SamplingMethodEnum:
       enum:
       - random
@@ -6456,6 +7940,14 @@ components:
       description: |-
         * `random` - Random sampling
         * `stratified` - Stratified sampling
+    ScopeEnum:
+      enum:
+      - task
+      - job
+      type: string
+      description: |-
+        * `task` - Task
+        * `job` - Job
     SeverityEnum:
       enum:
       - minor
@@ -6482,6 +7974,16 @@ components:
       description: |-
         * `qc1` - QC1
         * `qc2` - QC2
+    StateEnum:
+      enum:
+      - ok
+      - error
+      - none
+      type: string
+      description: |-
+        * `ok` - ok
+        * `error` - error
+        * `none` - none
     StratifyByEnum:
       enum:
       - annotator
@@ -6573,6 +8075,14 @@ components:
           maxLength: 200
       required:
       - name
+    ToEnum:
+      enum:
+      - anno
+      - qc1
+      type: string
+      description: |-
+        * `anno` - anno
+        * `qc1` - qc1
     UserBrief:
       type: object
       description: Dạng rút gọn của User để nhúng vào Job, Team, Audit...

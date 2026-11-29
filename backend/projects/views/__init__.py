@@ -12,9 +12,12 @@ from .members import (
     MemberCredentialView,
     MemberOffboardView,
     MemberResetPasswordView,
+    ProjectMemberDetailView,
     ProjectMemberRoleDetailView,
     ProjectMemberRolesView,
     ProjectMembersView,
+    RemindCvatLinkView,
+    UserSearchView,
 )
 from .organizations import (
     PermissionMatrixView,
@@ -24,6 +27,7 @@ from .organizations import (
     ProjectSettingsView,
     ProjectViewSet,
 )
+from .shell import ProjectAlertsView, ProjectSearchView
 
 __all__ = [
     "GRANTABLE_ROLES",
@@ -39,13 +43,18 @@ __all__ = [
     "MemberOffboardView",
     "MemberResetPasswordView",
     "PermissionMatrixView",
+    "ProjectAlertsView",
     "ProjectCvatOutboxRetryView",
     "ProjectCvatOutboxView",
     "ProjectCvatSyncView",
+    "ProjectMemberDetailView",
     "ProjectMemberRoleDetailView",
     "ProjectMemberRolesView",
     "ProjectMembersView",
     "ProjectNotificationsView",
+    "ProjectSearchView",
     "ProjectSettingsView",
     "ProjectViewSet",
+    "RemindCvatLinkView",
+    "UserSearchView",
 ]

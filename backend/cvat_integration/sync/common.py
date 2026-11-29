@@ -54,7 +54,7 @@ POST_QC1_CVAT_STATES: set[tuple[str, str]] = {
 
 GATED_CVAT_STATES: set[tuple[str, str]] = PRE_QC1_CVAT_STATES | POST_QC1_CVAT_STATES
 
-# (stage, state) của CVAT → trạng thái mặc định VanoHub (post-QC1 được Hybrid A2 xét theo batch.qc2_confirmed_at).
+# (stage, state) của CVAT → trạng thái mặc định VanoHub (luồng tuyến tính Anno → QC1 → QC2 → PM).
 CVAT_STATUS_MAP: dict[tuple[str, str], str] = {
     ("annotation", "new"): JobStatus.PENDING_ANNOTATION,
     ("annotation", "in progress"): JobStatus.ANNOTATING,
@@ -63,10 +63,10 @@ CVAT_STATUS_MAP: dict[tuple[str, str], str] = {
     ("validation", "new"): JobStatus.PENDING_QC1,
     ("validation", "in progress"): JobStatus.QC1_REVIEWING,
     ("validation", "rejected"): JobStatus.REWORK,
-    ("validation", "completed"): JobStatus.QC1_PASSED,
-    ("acceptance", "new"): JobStatus.QC1_PASSED,
-    ("acceptance", "in progress"): JobStatus.QC1_PASSED,
-    ("acceptance", "completed"): JobStatus.QC1_PASSED,
+    ("validation", "completed"): JobStatus.PENDING_QC2,
+    ("acceptance", "new"): JobStatus.PENDING_QC2,
+    ("acceptance", "in progress"): JobStatus.PENDING_QC2,
+    ("acceptance", "completed"): JobStatus.PENDING_QC2,
 }
 
 PM_ORG_ROLES: set[str] = {"owner", "maintainer"}
@@ -131,9 +131,9 @@ def _linked_users() -> dict[int, User]:
 
 
 def _map_cvat_status(stage: str, state: str, *, batch: Batch) -> str | None:
-    """Ánh xạ (stage, state) CVAT sang JobStatus theo Hybrid A2 gate."""
+    """Ánh xạ (stage, state) CVAT sang JobStatus theo luồng tuyến tính Anno → QC1 → QC2 → PM."""
     if (stage, state) in POST_QC1_CVAT_STATES:
-        return JobStatus.PENDING_QC2 if batch.qc2_confirmed_at is not None else JobStatus.QC1_PASSED
+        return JobStatus.PENDING_QC2
     return CVAT_STATUS_MAP.get((stage, state))
 
 

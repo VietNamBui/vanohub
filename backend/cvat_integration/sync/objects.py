@@ -15,9 +15,11 @@ from jobs.models import (
     DailyOutputRecord,
     Job,
     JobStatus,
+    ObjectCountLog,
     ReworkScope,
     record_daily_output,
 )
+from jobs.submissions import log_object_count
 from projects.models import Batch, DataStatus, Project
 from quality.issues import CvatIssueSnapshot, fetch_cvat_issue_snapshot
 from quality.models import AuditSample
@@ -236,11 +238,27 @@ def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool 
     if job.count_sync_pending:
         job.count_sync_pending = False
         changed = True
-    if not credit_output or not job.annotator_id:
+    annotator_creditable = was_sync_pending or job.status in (
+        *ACTIVE_ANNOTATOR_STATUSES,
+        JobStatus.PENDING_QC1,
+    )
+    if not credit_output or not job.annotator_id or not annotator_creditable:
+        log_object_count(job, new_count, timezone.now(), kind=ObjectCountLog.Kind.BASELINE, annotator_id=None)
         if new_count > job.last_counted_objects:
             job.last_counted_objects = new_count
             changed = True
         return changed
+    log_kind = (
+        ObjectCountLog.Kind.SUBMIT
+        if job.status == JobStatus.PENDING_QC1 or was_sync_pending
+        else ObjectCountLog.Kind.WORK
+    )
+    log_at = (
+        job.submitted_at
+        if log_kind == ObjectCountLog.Kind.SUBMIT and job.submitted_at is not None
+        else (job.cvat_updated_at or timezone.now())
+    )
+    log_object_count(job, new_count, log_at, kind=log_kind)
     is_rework = job.total_rework_rounds > 0 or job.rework_round > 0
     if was_sync_pending:
         if is_rework:

@@ -72,6 +72,8 @@ class Job(models.Model):
         audit_samples: Any
         annotator_requests: Any
         daily_outputs: Any
+        submissions: Any
+        object_logs: Any
         _issue_sync_warning: bool
         _object_count_sync_warning: bool
 
@@ -139,6 +141,14 @@ class Job(models.Model):
     )
     # Assignee hiện tại bên CVAT (ID user CVAT) — để biết đã đồng bộ người giữ job sang CVAT chưa.
     cvat_assignee_id = models.PositiveIntegerField(null=True, blank=True)
+
+    # --- Mốc thời gian phục vụ Dashboard / Lịch sử / Sản lượng ---
+    assigned_at = models.DateTimeField(null=True, blank=True)
+    status_changed_at = models.DateTimeField(null=True, blank=True)
+    annotation_completed_at = models.DateTimeField(null=True, blank=True)
+    cvat_updated_at = models.DateTimeField(null=True, blank=True)
+    qc1_completed_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -389,3 +399,80 @@ def record_daily_output(
         object_count=object_count,
         source=source,
     )
+
+
+class AnnotationSubmission(models.Model):
+    """Mỗi lần Anno nộp job (lần đầu và từng lần nộp lại sau rework)."""
+
+    class Source(models.TextChoices):
+        CVAT = "cvat", "Đồng bộ từ CVAT"
+        VANOHUB = "vanohub", "Nộp trên VanoHub"
+        BACKFILL = "backfill", "Bổ sung từ dữ liệu cũ"
+
+    if TYPE_CHECKING:
+        id: int
+        job_id: int
+        annotator_id: int | None
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="submissions")
+    annotator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="annotation_submissions",
+    )
+    round = models.PositiveSmallIntegerField(default=0, help_text="0 = nộp lần đầu; n = nộp lại sau lần trả về thứ n")
+    submitted_at = models.DateTimeField(help_text="Giờ nộp thật")
+    detected_at = models.DateTimeField(auto_now_add=True, help_text="Lúc VanoHub ghi nhận")
+    object_count = models.PositiveIntegerField(default=0, help_text="Số object của job lúc nộp")
+    source = models.CharField(max_length=10, choices=Source.choices, default=Source.CVAT)
+
+    class Meta:
+        ordering = ["job", "round"]
+        constraints = [
+            models.UniqueConstraint(fields=["job", "round"], name="unique_submission_per_round"),
+        ]
+        indexes = [
+            models.Index(fields=["round", "submitted_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.job} · lần {self.round + 1}"
+
+
+class ObjectCountLog(models.Model):
+    """Số object của job theo thời điểm lưu trên CVAT / nộp / mốc baseline khi QC trả về."""
+
+    class Kind(models.TextChoices):
+        WORK = "work", "Đang làm (Anno lưu trên CVAT)"
+        SUBMIT = "submit", "Nộp"
+        BASELINE = "baseline", "Mốc không tính sản lượng (QC trả về / khởi tạo)"
+        BACKFILL = "backfill", "Bổ sung từ dữ liệu cũ"
+
+    if TYPE_CHECKING:
+        id: int
+        job_id: int
+        annotator_id: int | None
+
+    job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="object_logs")
+    annotator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="object_logs",
+    )
+    counted_at = models.DateTimeField(help_text="Thời điểm có số object này")
+    object_count = models.PositiveIntegerField()
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.WORK)
+
+    class Meta:
+        ordering = ["job", "counted_at", "id"]
+        indexes = [
+            models.Index(fields=["counted_at"]),
+            models.Index(fields=["job", "counted_at"]),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.job} · {self.object_count} object @ {self.counted_at:%d/%m %H:%M}"

@@ -51,6 +51,7 @@ GLOBAL_API_ROUTES: dict[str, bool] = {
     "api/cvat/status/": False,
     "api/cvat/link/": False,
     "api/cvat/sync-organizations/": False,
+    "api/cvat/organizations/": False,
     "api/projects/": False,
     "api/projects/<pk>/": False,
 }

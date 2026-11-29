@@ -11,6 +11,7 @@ from accounts.datetime_utils import PG_INT32_MAX, format_rfc3339_utc
 from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError
+from cvat_integration.workflow import push_job_stage_quietly
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import notify_assigned, notify_review_needed, project_users_with_roles
 from quality.issues import import_job_issues, submit_blocking_issues
@@ -18,12 +19,14 @@ from teams.models import TeamMember
 
 from .models import (
     OPEN_STATUSES,
+    AnnotationSubmission,
     DailyOutputRecord,
     Job,
     JobStatus,
     ReworkScope,
     record_daily_output,
 )
+from .submissions import record_submission
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +76,9 @@ def _qc1_review_targets(project, job) -> list[User]:
     return project_users_with_roles(project, Role.QC1)
 
 
-def ensure_editable(job):
+def ensure_editable(job, *, allow_locked: bool = False):
     """Quy tắc chung trước khi sửa hoặc chuyển trạng thái một Job."""
-    if job.is_locked:
+    if job.is_locked and not allow_locked:
         raise ValidationError(f"Job {job} đang bị khoá.")
     if job.batch.status != DataStatus.ACTIVE:
         raise ValidationError(f"Task của job {job} đã khoá hoặc đã bàn giao.")
@@ -147,9 +150,11 @@ def start_annotation(job_id, *, project, actor, note=""):
         )
 
     prev_status = job.status
+    now = timezone.now()
     job.status = JobStatus.ANNOTATING
-    job.started_at = timezone.now()
-    job.save(update_fields=["status", "started_at", "updated_at"])
+    job.started_at = now
+    job.status_changed_at = now
+    job.save(update_fields=["status", "started_at", "status_changed_at", "updated_at"])
     ActivityLog.record(
         project=project,
         actor=actor,
@@ -165,6 +170,7 @@ def start_annotation(job_id, *, project, actor, note=""):
         note=note,
     )
     schedule_assignee_push([job.pk])
+    push_job_stage_quietly(job.pk, stage="annotation", state="in progress")
     return job
 
 
@@ -350,11 +356,16 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
 
         prev_status = job.status
         prev_objects = job.object_count
+        now = timezone.now()
         job.status = JobStatus.PENDING_QC1
-        job.submitted_at = timezone.now()
+        job.submitted_at = now
+        job.annotation_completed_at = now
+        job.status_changed_at = now
         update_fields = [
             "status",
             "submitted_at",
+            "annotation_completed_at",
+            "status_changed_at",
             "last_counted_objects",
             "round_credited_objects",
             "count_sync_pending",
@@ -425,6 +436,7 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
         job.last_counted_objects = max(job.last_counted_objects, job.object_count)
         job.round_credited_objects += credited
         job.save(update_fields=update_fields)
+        record_submission(job, job.submitted_at, job.object_count, AnnotationSubmission.Source.VANOHUB)
 
         if credited > 0:
             record_daily_output(
@@ -486,13 +498,14 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
                 actor=actor,
             )
         schedule_assignee_push([job.pk])
+        push_job_stage_quietly(job.pk, stage="validation", state="new")
         job._issue_sync_warning = issue_sync_warning
         job._object_count_sync_warning = object_count_sync_warning
         return job
 
 
-def assign_job(job, data, actor, project, *, push_cvat=True):
-    ensure_editable(job)
+def assign_job(job, data, actor, project, *, push_cvat=True, allow_locked: bool = False):
+    ensure_editable(job, allow_locked=allow_locked)
     if job.status in ASSIGN_LOCKED_STATUSES:
         raise ValidationError(
             f"Không thể đổi annotator hoặc người QC1 khi job ở trạng thái {job.get_status_display()}."
@@ -558,15 +571,24 @@ def assign_job(job, data, actor, project, *, push_cvat=True):
     if "qc1_reviewer" in resolved_data and new_qc1_id and new_qc1_id in (annotator_ids | qc2_ids):
         raise ValidationError("Luật bốn mắt: người này đã annotate hoặc QC2 job này.")
 
-    before: dict[str, int | None] = {}
-    after: dict[str, int | None] = {}
+    before: dict[str, Any] = {}
+    after: dict[str, Any] = {}
+    save_fields: list[str] = []
     for field in ("annotator", "qc1_reviewer"):
         if field in resolved_data:
             before[field] = getattr(job, f"{field}_id")
             setattr(job, field, resolved_data[field])
             after[field] = resolved_data[field].pk if resolved_data[field] else None
-    if after:
-        job.save(update_fields=[*after.keys(), "updated_at"])
+            save_fields.append(field)
+    if "annotator" in after and after["annotator"] != before.get("annotator"):
+        job.assigned_at = timezone.now() if job.annotator_id else None
+        save_fields.append("assigned_at")
+    if allow_locked and job.is_locked:
+        job.is_locked = False
+        after["unlocked"] = True
+        save_fields.append("is_locked")
+    if save_fields:
+        job.save(update_fields=[*dict.fromkeys(save_fields), "updated_at"])
     ActivityLog.record(
         project=project,
         actor=actor,

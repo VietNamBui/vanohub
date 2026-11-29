@@ -1,14 +1,29 @@
+from datetime import timedelta
 from typing import Any, cast
 
+from django.utils import timezone
+from rest_framework.request import Request
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.tokens import Token
 
 from .models import User
 
+SEEN_WRITE_INTERVAL = timedelta(minutes=5)
+
 
 class VanoHubJWTAuthentication(JWTAuthentication):
-    """Xác thực Bearer access token kèm kiểm tra User.token_version để thu hồi tức thì."""
+    """Xác thực Bearer access token kèm kiểm tra User.token_version và cập nhật last_seen_at."""
+
+    def authenticate(self, request: Request) -> tuple[Any, Token] | None:
+        result = super().authenticate(request)
+        if result is not None:
+            user = cast(User, result[0])
+            now = timezone.now()
+            if user.last_seen_at is None or now - user.last_seen_at > SEEN_WRITE_INTERVAL:
+                User.objects.filter(pk=user.pk).update(last_seen_at=now)
+                user.last_seen_at = now
+        return result
 
     def get_user(self, validated_token: Token) -> Any:
         user = cast(User, super().get_user(validated_token))

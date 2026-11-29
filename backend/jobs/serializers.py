@@ -14,6 +14,7 @@ from .models import AnnotatorRequest, Job, JobStatus
 
 
 class JobSerializer(serializers.ModelSerializer):
+    code = serializers.SerializerMethodField()
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     stage = serializers.CharField(read_only=True)
     batch_name = serializers.CharField(source="batch.name", read_only=True)
@@ -21,6 +22,11 @@ class JobSerializer(serializers.ModelSerializer):
     annotator = UserBriefSerializer(read_only=True)
     qc1_reviewer = UserBriefSerializer(read_only=True)
     deadline = RFC3339DateTimeField(read_only=True)
+    assigned_at = RFC3339DateTimeField(read_only=True)
+    status_changed_at = RFC3339DateTimeField(read_only=True)
+    annotation_completed_at = RFC3339DateTimeField(read_only=True)
+    qc1_completed_at = RFC3339DateTimeField(read_only=True)
+    delivered_at = RFC3339DateTimeField(read_only=True)
     started_at = RFC3339DateTimeField(read_only=True)
     submitted_at = RFC3339DateTimeField(read_only=True)
     updated_at = RFC3339DateTimeField(read_only=True)
@@ -37,11 +43,13 @@ class JobSerializer(serializers.ModelSerializer):
     open_error_count = serializers.SerializerMethodField()
     cvat_url = serializers.CharField(read_only=True)
     qc2 = serializers.SerializerMethodField()
+    participants = serializers.SerializerMethodField()
 
     class Meta(ModelMetaBase):
         model = Job
         fields = [
             "id",
+            "code",
             "name",
             "status",
             "status_label",
@@ -53,6 +61,7 @@ class JobSerializer(serializers.ModelSerializer):
             "annotator",
             "qc1_reviewer",
             "qc2",
+            "participants",
             "deadline",
             "is_overdue",
             "due_state",
@@ -71,6 +80,7 @@ class JobSerializer(serializers.ModelSerializer):
             "is_locked",
             "frame_count",
             "object_count",
+            "cvat_start_frame",
             "last_counted_objects",
             "round_credited_objects",
             "target_object_count",
@@ -78,6 +88,11 @@ class JobSerializer(serializers.ModelSerializer):
             "open_error_count",
             "started_at",
             "submitted_at",
+            "assigned_at",
+            "status_changed_at",
+            "annotation_completed_at",
+            "qc1_completed_at",
+            "delivered_at",
             "cvat_job_id",
             "cvat_task_id",
             "cvat_stage",
@@ -88,6 +103,56 @@ class JobSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = fields
+
+    def get_code(self, job: Job) -> str:
+        return f"J-{job.cvat_job_id or job.pk}"
+
+    def get_participants(self, job: Job) -> list[dict[str, Any]]:
+        current: dict[tuple[int, str], bool] = {}
+        if job.annotator_id:
+            current[(job.annotator_id, "Anno")] = True
+        if job.qc1_reviewer_id:
+            current[(job.qc1_reviewer_id, "QC1")] = True
+        sample = _open_sample(job)
+        if sample and sample.auditor_id and sample.result == "pending":
+            current[(sample.auditor_id, "QC2")] = True
+
+        seen: dict[tuple[int, str], None] = dict.fromkeys(current)
+        events = getattr(job, "assign_events", None)
+        if events is None:
+            events = job.events.filter(action__in=["job.assign", "qc2.assign_auditor"]).order_by("created_at", "id")
+        for event in events:
+            for data in (event.before or {}, event.after or {}):
+                if not isinstance(data, dict):
+                    continue
+                for field, role_label in (
+                    ("annotator", "Anno"),
+                    ("qc1_reviewer", "QC1"),
+                    ("auditor_id", "QC2"),
+                    ("auditor", "QC2"),
+                ):
+                    val = data.get(field)
+                    if isinstance(val, int) and not isinstance(val, bool):
+                        seen.setdefault((val, role_label), None)
+        samples = getattr(job, "all_samples", None)
+        if samples is None:
+            samples = job.audit_samples.all()
+        for past in samples:
+            if past.auditor_id:
+                seen.setdefault((past.auditor_id, "QC2"), None)
+
+        ctx = self.context if isinstance(self.context, dict) else None
+        cache: dict[int, User] = ctx.setdefault("_participant_users", {}) if ctx is not None else {}
+        missing = {uid for uid, _ in seen if uid not in cache}
+        if missing:
+            cache.update({u.pk: u for u in User.objects.filter(pk__in=missing)})
+        order = {"Anno": 0, "QC1": 1, "QC2": 2}
+        rows = [
+            {"user": UserBriefSerializer(cache[uid]).data, "role": role_label, "current": (uid, role_label) in current}
+            for uid, role_label in seen
+            if uid in cache
+        ]
+        return sorted(rows, key=lambda r: (order[r["role"]], not r["current"]))
 
     def get_qc2(self, job) -> dict[str, Any] | None:
         """QC2 gắn với mẫu audit, không gắn cứng vào job: chỉ job được lấy mẫu trong audit đang mở mới có auditor."""
@@ -164,11 +229,23 @@ class JobWithErrorsSerializer(JobSerializer):
 
 class JobDetailSerializer(JobSerializer):
     timeline = serializers.SerializerMethodField()
+    history = serializers.SerializerMethodField()
+    steps = serializers.SerializerMethodField()
     rework_durations = serializers.SerializerMethodField()
 
     class Meta(JobSerializer.Meta):
-        fields = JobSerializer.Meta.fields + ["timeline", "rework_durations"]
+        fields = JobSerializer.Meta.fields + ["timeline", "history", "steps", "rework_durations"]
         read_only_fields = fields
+
+    def get_history(self, job: Job) -> list[dict[str, Any]]:
+        from .history import job_history
+
+        return job_history(job)
+
+    def get_steps(self, job: Job) -> list[dict[str, Any]]:
+        from .history import job_steps
+
+        return job_steps(job)
 
     def _timeline_events(self, job: Job) -> list[Any]:
         cached = getattr(job, "_cached_timeline_events", None)
@@ -249,6 +326,17 @@ class AssignSerializer(serializers.Serializer):
         return attrs
 
 
+class AssignQc2Serializer(serializers.Serializer):
+    auditor = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
+
+    def validate_auditor(self, value: int) -> User:
+        project = self.context["project"]
+        user = User.objects.filter(pk=value, is_active=True).first()
+        if not user or Role.QC2 not in user.get_project_roles(project):
+            raise serializers.ValidationError("Người nhận phải có vị trí QC2 trong organization.")
+        return user
+
+
 class DeadlineSerializer(serializers.Serializer):
     deadline = RFC3339DateTimeField(allow_null=True)
     note = serializers.CharField(allow_blank=True, required=False, default="", max_length=2000)
@@ -277,6 +365,43 @@ class BulkSerializer(serializers.Serializer):
         min_length=1,
         max_length=500,
     )
+
+
+class AutoAssignSerializer(serializers.Serializer):
+    stage = serializers.ChoiceField(choices=["annotation", "qc1"], default="annotation")
+    job_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
+        min_length=1,
+        max_length=500,
+        required=False,
+        allow_null=True,
+    )
+    batch = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX, required=False, allow_null=True)
+    dataset = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX, required=False, allow_null=True)
+    candidate_user_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
+        min_length=1,
+        max_length=500,
+        required=False,
+        allow_null=True,
+    )
+    respect_wip_limit = serializers.BooleanField(required=False, default=True)
+    dry_run = serializers.BooleanField(required=False, default=False)
+    note = serializers.CharField(allow_blank=True, required=False, default="", max_length=2000)
+
+    def validate(self, attrs):
+        from projects.models import Batch, Dataset
+
+        project = self.context["project"]
+        if (batch_id := attrs.get("batch")) is not None and not Batch.objects.filter(
+            pk=batch_id, project=project
+        ).exists():
+            raise serializers.ValidationError({"batch": "Task không thuộc organization này."})
+        if (dataset_id := attrs.get("dataset")) is not None and not Dataset.objects.filter(
+            pk=dataset_id, project=project
+        ).exists():
+            raise serializers.ValidationError({"dataset": "Project không thuộc organization này."})
+        return attrs
 
 
 class BulkMoveBatchSerializer(serializers.Serializer):
