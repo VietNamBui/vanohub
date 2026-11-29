@@ -9,6 +9,10 @@ __pycache__/
 media/
 staticfiles/
 .venv/
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
 
 # Node (frontend có .gitignore riêng, đây là dự phòng)
 node_modules/

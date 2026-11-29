@@ -36,32 +36,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Set up uv & Python 3.14
+        uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.14"
+          enable-cache: true
 
-      - name: Install Pipenv and dependencies
-        working-directory: backend
-        run: |
-          python -m pip install --upgrade pip pipenv
-          pipenv install --dev --system
+      - name: Install backend dev dependencies
+        run: uv sync --locked --group dev
 
       - name: Lint (Ruff)
-        run: ruff check backend
+        run: uv run ruff check backend
 
       - name: Static type checking (Pyright)
-        run: pyright
+        run: uv run pyright
 
       - name: Django system & migration checks
-        working-directory: backend
         run: |
-          python manage.py check
-          DJANGO_ALLOWED_HOSTS=ci.example.com DJANGO_SECURE_SSL_REDIRECT=True python manage.py check --deploy
-          python manage.py makemigrations --check --dry-run
+          uv run python backend/manage.py check
+          DJANGO_ALLOWED_HOSTS=ci.example.com DJANGO_SECURE_SSL_REDIRECT=True uv run python backend/manage.py check --deploy
+          uv run python backend/manage.py makemigrations --check --dry-run
 
-      - name: Django tests
-        working-directory: backend
-        run: python manage.py test
+      - name: OpenAPI contract validation & drift check
+        run: |
+          uv run python backend/manage.py spectacular --validate --fail-on-warn --file docs/api/openapi.yaml
+          git diff --exit-code docs/api/openapi.yaml
+
+      - name: Django tests & branch coverage
+        run: uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75
 
   frontend:
     runs-on: ubuntu-latest
@@ -110,3 +112,61 @@ jobs:
 
       - name: Semgrep scan
         run: semgrep scan --config .semgrep --error --severity ERROR --metrics=off --disable-version-check
+
+  e2e:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: vanohub_e2e
+          POSTGRES_USER: vanohub
+          POSTGRES_PASSWORD: vanohub_e2e_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DJANGO_SECRET_KEY: ci-e2e-not-for-production-secret-key
+      DJANGO_DEBUG: "True"
+      DJANGO_SECURE_SSL_REDIRECT: "False"
+      POSTGRES_DB: vanohub_e2e
+      POSTGRES_USER: vanohub
+      POSTGRES_PASSWORD: vanohub_e2e_password
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: "5432"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv & Python 3.14
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python & E2E dependencies
+        run: |
+          uv sync --locked --group dev --group e2e
+          uv run playwright install --with-deps chromium
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Typecheck E2E suite
+        run: uv run pyright -p e2e
+
+      - name: Run 4-role Playwright E2E tests
+        run: uv run pytest e2e -v

@@ -65,6 +65,104 @@ from ..metrics import (
 )
 
 
+def _annotator_rework_focus(project: Any, active_base: Any, now: datetime) -> dict[str, Any] | None:
+    """Select priority rework focus item and pending target count for annotator dashboard."""
+    rework_job = (
+        order_by_db06_priority(active_base.filter(status=JobStatus.REWORK).select_related("batch"), now=now).first()
+        or order_by_db06_priority(active_base.filter(rework_round__gt=0).select_related("batch"), now=now).first()
+    )
+    if rework_job is None:
+        return None
+    active_round = max(rework_job.total_rework_rounds, rework_job.rework_round) - 1
+    err_all = (
+        list(
+            rework_job.review_errors.filter(is_voided=False, rework_round=active_round)
+            .select_related("category", "reported_by")
+            .order_by("-created_at")
+        )
+        if active_round >= 0
+        else []
+    )
+    if rework_job.rework_scope == ReworkScope.FULL:
+        pending_frames = rework_job.object_count or rework_job.target_object_count
+    else:
+        ex_cnt, ms_cnt = _count_unique_error_targets(err_all)
+        pending_frames = ex_cnt + ms_cnt
+    return {
+        "job_id": rework_job.id,
+        "job_name": rework_job.name,
+        "batch_name": rework_job.batch.name,
+        "deadline": format_rfc3339_utc(rework_job.deadline),
+        "rework_round": rework_job.rework_round,
+        "max_rework_rounds": project.max_rework_rounds,
+        "rework_scope": rework_job.rework_scope,
+        "rework_scope_label": rework_job.get_rework_scope_display(),
+        "error_count": len(err_all),
+        "pending_object_frames": pending_frames,
+        "errors": ReviewErrorBriefSerializer(err_all[:5], many=True).data,
+    }
+
+
+def _annotator_daily_results(out: dict[str, Any], today: date, daily_target: int) -> list[dict[str, Any]]:
+    daily_results = []
+    for offset in range(6, -1, -1):
+        d = today - timedelta(days=offset)
+        fp = out["fp_total"].get(d, 0)
+        rw = out["rw_total"].get(d, 0)
+        sub_d = out["submitted_total"].get(d, 0)
+        sync_d = out["cvat_sync_total"].get(d, 0)
+        total_d = fp + rw
+        daily_results.append({
+            "date": d.isoformat(),
+            "label": d.strftime("%d/%m"),
+            "first_pass_objects": fp,
+            "rework_objects": rw,
+            "submitted_objects": sub_d,
+            "unsubmitted_cvat_objects": sync_d,
+            "total_objects": total_d,
+            "target_objects": daily_target,
+            "is_off_day": total_d == 0 and d.weekday() == 6,
+        })
+    return daily_results
+
+
+def _annotator_on_time_stats(
+    project: Any,
+    user: Any,
+    jobs: Any,
+    active_overdue_count: int,
+    now: datetime,
+) -> tuple[int, int]:
+    """Compute DH06 on-time submission count & total (preferring ActivityLog deadline snapshot)."""
+    sub_events = list(
+        ActivityLog.objects.filter(
+            project=project,
+            actor=user,
+            action="job.status",
+            after__status=JobStatus.PENDING_QC1,
+        )
+        .select_related("job")
+        .only("created_at", "after", "job__deadline")
+    )
+    dated_events: list[tuple[datetime, datetime]] = []
+    for ev in sub_events:
+        dl = _extract_log_deadline(ev)
+        if dl is not None:
+            dated_events.append((ev.created_at, dl))
+    if dated_events:
+        return sum(1 for created_at, dl in dated_events if created_at <= dl), len(dated_events) + active_overdue_count
+
+    active_overdue_q = Q(status__in=ACTIVE_ANNOTATOR_STATUSES, deadline__lt=now)
+    on_time_agg = jobs.filter(deadline__isnull=False).aggregate(
+        evaluated=Count("id", filter=Q(submitted_at__isnull=False) | active_overdue_q),
+        on_time=Count(
+            "id",
+            filter=Q(submitted_at__isnull=False, submitted_at__lte=F("deadline")) & ~active_overdue_q,
+        ),
+    )
+    return on_time_agg["on_time"], on_time_agg["evaluated"]
+
+
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
     """GET /api/projects/{id}/annotator/dashboard/?period=day|week|month — dashboard cá nhân của Annotator."""
@@ -164,10 +262,6 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
             ),
             max_rework_round_active=Coalesce(Max("rework_round", filter=Q(status=JobStatus.REWORK)), 0),
         )
-        active_jobs_count = active_agg["active_jobs_count"]
-        active_object_frames = active_agg["active_object_frames"]
-        max_rework_round_active = active_agg["max_rework_round_active"]
-
         active_qs = order_by_db06_priority(
             active_base.select_related("batch", "dataset", "annotator", "qc1_reviewer", "project")
             .annotate(
@@ -212,101 +306,13 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
             .count()
         )
 
-        # Việc cần sửa nổi bật tìm trên toàn bộ active_base (không bỏ sót sau vị trí thứ 10)
-        rework_job = (
-            order_by_db06_priority(active_base.filter(status=JobStatus.REWORK).select_related("batch"), now=now).first()
-            or order_by_db06_priority(
-                active_base.filter(rework_round__gt=0).select_related("batch"), now=now
-            ).first()
-        )
-        rework_focus = None
-        if rework_job is not None:
-            active_round = max(rework_job.total_rework_rounds, rework_job.rework_round) - 1
-            if active_round >= 0:
-                err_all = list(
-                    rework_job.review_errors.filter(is_voided=False, rework_round=active_round)
-                    .select_related("category", "reported_by")
-                    .order_by("-created_at")
-                )
-            else:
-                err_all = []
-            err_list = err_all[:5]
-            total_errs = len(err_all)
-            if rework_job.rework_scope == ReworkScope.FULL:
-                pending_frames = rework_job.object_count or rework_job.target_object_count
-            else:
-                ex_cnt, ms_cnt = _count_unique_error_targets(err_all)
-                pending_frames = ex_cnt + ms_cnt
-            rework_focus = {
-                "job_id": rework_job.id,
-                "job_name": rework_job.name,
-                "batch_name": rework_job.batch.name,
-                "deadline": format_rfc3339_utc(rework_job.deadline),
-                "rework_round": rework_job.rework_round,
-                "max_rework_rounds": project.max_rework_rounds,
-                "rework_scope": rework_job.rework_scope,
-                "rework_scope_label": rework_job.get_rework_scope_display(),
-                "error_count": total_errs,
-                "pending_object_frames": pending_frames,
-                "errors": ReviewErrorBriefSerializer(err_list, many=True).data,
-            }
-
         # Kết quả 7 ngày gần nhất theo giờ Việt Nam từ DailyOutputRecord (tách rõ SUBMIT vs CVAT_SYNC)
         start_day = today - timedelta(days=6)
         out = _daily_output_breakdown(project, user, start_day, today)
         daily_target = project.kpi_annotation_target or 0
-        daily_results = []
-        for offset in range(6, -1, -1):
-            d = today - timedelta(days=offset)
-            fp = out["fp_total"].get(d, 0)
-            rw = out["rw_total"].get(d, 0)
-            sub_d = out["submitted_total"].get(d, 0)
-            sync_d = out["cvat_sync_total"].get(d, 0)
-            total_d = fp + rw
-            daily_results.append({
-                "date": d.isoformat(),
-                "label": d.strftime("%d/%m"),
-                "first_pass_objects": fp,
-                "rework_objects": rw,
-                "submitted_objects": sub_d,
-                "unsubmitted_cvat_objects": sync_d,
-                "total_objects": total_d,
-                "target_objects": daily_target,
-                "is_off_day": total_d == 0 and d.weekday() == 6,
-            })
-
-        # DH06: tỷ lệ nộp đúng hạn theo lịch sử nộp (ưu tiên deadline snapshot lúc nộp) + job active quá hạn
-        sub_events = list(
-            ActivityLog.objects.filter(
-                project=project,
-                actor=user,
-                action="job.status",
-                after__status=JobStatus.PENDING_QC1,
-            )
-            .select_related("job")
-            .only("created_at", "after", "job__deadline")
+        on_time_count, submitted_total = _annotator_on_time_stats(
+            project, user, jobs, totals["overdue"] or 0, now
         )
-        dated_events: list[tuple[datetime, datetime]] = []
-        for ev in sub_events:
-            dl = _extract_log_deadline(ev)
-            if dl is not None:
-                dated_events.append((ev.created_at, dl))
-
-        active_overdue_count = totals["overdue"] or 0
-        if dated_events:
-            submitted_total = len(dated_events) + active_overdue_count
-            on_time_count = sum(1 for created_at, dl in dated_events if created_at <= dl)
-        else:
-            active_overdue_q = Q(status__in=ACTIVE_ANNOTATOR_STATUSES, deadline__lt=now)
-            on_time_agg = jobs.filter(deadline__isnull=False).aggregate(
-                evaluated=Count("id", filter=Q(submitted_at__isnull=False) | active_overdue_q),
-                on_time=Count(
-                    "id",
-                    filter=Q(submitted_at__isnull=False, submitted_at__lte=F("deadline")) & ~active_overdue_q,
-                ),
-            )
-            submitted_total = on_time_agg["evaluated"]
-            on_time_count = on_time_agg["on_time"]
 
         # Sản lượng hôm nay (không fallback sang tích luỹ toàn thời gian)
         today_first_pass = out["fp_total"].get(today, 0)
@@ -319,9 +325,6 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
         req_qs = AnnotatorRequest.objects.filter(project=project, created_by=user).select_related(
             "job__batch", "review_error__category", "job_issue", "created_by", "handler"
         )
-        pending_req_count = req_qs.filter(status=AnnotatorRequest.Status.PENDING_PM).count()
-        recent_req_items = AnnotatorRequestSerializer(req_qs[:5], many=True).data
-
         return Response({
             "counts": {
                 "total": totals["total"],
@@ -368,8 +371,8 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
                 "project_name": project.name,
                 "last_cvat_sync_at": format_rfc3339_utc(last_sync),
                 "wip_limit": project.annotator_wip_limit,
-                "active_jobs_count": active_jobs_count,
-                "active_object_frames": active_object_frames,
+                "active_jobs_count": active_agg["active_jobs_count"],
+                "active_object_frames": active_agg["active_object_frames"],
             },
             "kpi_summary": {
                 "actual_objects": actual_objects,
@@ -383,7 +386,7 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
                 "surplus": kpi_prog["surplus"],
                 "rework_jobs_count": totals["rework"],
                 "pending_rework_errors": pending_rework_errors,
-                "max_rework_round_active": max_rework_round_active,
+                "max_rework_round_active": active_agg["max_rework_round_active"],
                 "max_rework_rounds": project.max_rework_rounds,
                 "due_soon_count": totals["due_soon_only"],
                 "overdue_count": totals["overdue"],
@@ -395,13 +398,269 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
                 "submitted_total": submitted_total,
             },
             "next_jobs": JobSerializer(active_jobs, many=True).data,
-            "rework_focus": rework_focus,
-            "daily_results": daily_results,
+            "rework_focus": _annotator_rework_focus(project, active_base, now),
+            "daily_results": _annotator_daily_results(out, today, daily_target),
             "recent_requests": {
-                "pending_count": pending_req_count,
-                "items": recent_req_items,
+                "pending_count": req_qs.filter(status=AnnotatorRequest.Status.PENDING_PM).count(),
+                "items": AnnotatorRequestSerializer(req_qs[:5], many=True).data,
             },
         })
+
+
+def _resolve_analytics_window(range_key: str, today: date) -> tuple[str, int, date]:
+    if range_key not in ("7d", "30d", "week"):
+        range_key = "7d"
+    if range_key == "30d":
+        return range_key, 30, today - timedelta(days=29)
+    if range_key == "week":
+        start_date = today - timedelta(days=today.weekday())
+        return range_key, (today - start_date).days + 1, start_date
+    return range_key, 7, today - timedelta(days=6)
+
+
+def _collect_session_intervals(
+    project: Any,
+    user: Any,
+    start_dt: datetime,
+    start_date: date,
+    today: date,
+    now: datetime,
+) -> tuple[
+    dict[date, list[tuple[datetime, datetime]]],
+    dict[date, list[tuple[datetime, datetime]]],
+    dict[date, set[int]],
+    dict[date, set[int]],
+]:
+    """Collect clamped per-day session intervals for first-pass and rework submissions (NS01, NS03)."""
+    logs = list(
+        ActivityLog.objects.filter(
+            project=project,
+            actor=user,
+            action="job.status",
+            after__status=JobStatus.PENDING_QC1,
+            created_at__gte=start_dt,
+        )
+        .select_related("job")
+        .order_by("created_at")
+    )
+    job_ids = {log.job_id for log in logs if log.job_id}
+    start_times_by_job: dict[int, list[datetime]] = {}
+    if job_ids:
+        for start_log in (
+            ActivityLog.objects.filter(
+                project=project,
+                job_id__in=job_ids,
+                created_at__lte=now,
+            )
+            .filter(
+                Q(actor=user, action="job.status", after__status=JobStatus.ANNOTATING)
+                | Q(action="job.import", after__status=JobStatus.ANNOTATING, after__annotator=user.id)
+            )
+            .order_by("created_at", "id")
+            .only("job_id", "created_at")
+        ):
+            if start_log.job_id is not None:
+                start_times_by_job.setdefault(start_log.job_id, []).append(start_log.created_at)
+
+    day_fp_intervals: dict[date, list[tuple[datetime, datetime]]] = defaultdict(list)
+    day_rw_intervals: dict[date, list[tuple[datetime, datetime]]] = defaultdict(list)
+    measured_fp_jobs: dict[date, set[int]] = defaultdict(set)
+    measured_rw_jobs: dict[date, set[int]] = defaultdict(set)
+
+    for log in logs:
+        after = log.after or {}
+        is_rw = after.get("event") == "annotator.resubmit" or (after.get("rework_round") or 0) > 0
+
+        session_start = None
+        starts = start_times_by_job.get(log.job_id) if log.job_id else None
+        if starts:
+            idx = bisect_right(starts, log.created_at) - 1
+            if idx >= 0:
+                session_start = starts[idx]
+        if (
+            session_start is None
+            and not is_rw
+            and log.job
+            and log.job.started_at
+            and log.job.annotator_id == user.id
+        ):
+            session_start = log.job.started_at
+
+        if session_start and log.created_at > session_start:
+            clamped_end = max(
+                session_start + timedelta(minutes=15),
+                min(log.created_at, session_start + timedelta(hours=10)),
+            )
+            cur = session_start
+            while cur < clamped_end:
+                cur_day = local_date(cur)
+                next_midnight = _local_day_start(cur_day + timedelta(days=1))
+                seg_end = min(clamped_end, next_midnight)
+                if start_date <= cur_day <= today and seg_end > cur:
+                    interval = (cur, seg_end)
+                    if is_rw:
+                        day_rw_intervals[cur_day].append(interval)
+                        if log.job_id is not None:
+                            measured_rw_jobs[cur_day].add(log.job_id)
+                    else:
+                        day_fp_intervals[cur_day].append(interval)
+                        if log.job_id is not None:
+                            measured_fp_jobs[cur_day].add(log.job_id)
+                cur = seg_end
+
+    return day_fp_intervals, day_rw_intervals, measured_fp_jobs, measured_rw_jobs
+
+
+def _build_daily_productivity(
+    out: dict[str, Any],
+    day_fp_intervals: dict[date, list[tuple[datetime, datetime]]],
+    day_rw_intervals: dict[date, list[tuple[datetime, datetime]]],
+    measured_fp_jobs: dict[date, set[int]],
+    measured_rw_jobs: dict[date, set[int]],
+    start_date: date,
+    days: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    daily_productivity = []
+    total_objects = 0
+    total_submitted = 0
+    total_unsubmitted_cvat = 0
+    measured_objects = 0
+    total_hours = 0.0
+    active_days = 0
+    for i in range(days):
+        d = start_date + timedelta(days=i)
+        fp = out["fp_total"].get(d, 0)
+        rw = out["rw_total"].get(d, 0)
+        sub_d = out["submitted_total"].get(d, 0)
+        sync_d = out["cvat_sync_total"].get(d, 0)
+        day_total = fp + rw
+        is_off = day_total == 0 and d.weekday() == 6
+
+        fp_iv = day_fp_intervals.get(d, [])
+        rw_iv = day_rw_intervals.get(d, [])
+        fp_hrs = min(24.0, _merged_hours(fp_iv))
+        rw_hrs = min(24.0, _merged_hours(rw_iv))
+        # Hợp nhất cả 2 nhánh (không bịa 7.5h, không cộng đúp khi WIP >= 2 chạy song song)
+        hrs = min(24.0, _merged_hours(fp_iv + rw_iv))
+
+        fp_measured = sum(
+            cnt for jid, cnt in out["fp_by_job"].get(d, {}).items() if jid in measured_fp_jobs.get(d, set())
+        )
+        rw_measured = sum(
+            cnt for jid, cnt in out["rw_by_job"].get(d, {}).items() if jid in measured_rw_jobs.get(d, set())
+        )
+
+        if day_total > 0:
+            active_days += 1
+            total_objects += day_total
+            total_submitted += sub_d
+            total_unsubmitted_cvat += sync_d
+        if hrs > 0:
+            total_hours += hrs
+            if fp_hrs > 0:
+                measured_objects += fp_measured
+            if rw_hrs > 0:
+                measured_objects += rw_measured
+
+        day_measured = (fp_measured if fp_hrs > 0 else 0) + (rw_measured if rw_hrs > 0 else 0)
+        daily_productivity.append({
+            "date": d.isoformat(),
+            "label": d.strftime("%d/%m"),
+            "first_pass_objects": fp,
+            "rework_objects": rw,
+            "submitted_objects": sub_d,
+            "unsubmitted_cvat_objects": sync_d,
+            "measured_objects": day_measured,
+            "first_pass_per_hour": round(fp_measured / fp_hrs, 1) if fp_hrs > 0 else None,
+            "rework_per_hour": round(rw_measured / rw_hrs, 1) if rw_hrs > 0 else None,
+            "hours": round(hrs, 1),
+            "hours_status": "provisional" if hrs > 0 else "unavailable",
+            "is_off_day": is_off,
+        })
+    return daily_productivity, {
+        "total_objects": total_objects,
+        "total_submitted": total_submitted,
+        "total_unsubmitted_cvat": total_unsubmitted_cvat,
+        "measured_objects": measured_objects,
+        "total_hours": total_hours,
+        "active_days": active_days,
+    }
+
+
+def _build_weekly_forecast(
+    out: dict[str, Any], week_start: date, today: date, avg_daily: int
+) -> tuple[list[dict[str, Any]], int, int]:
+    remaining_workdays = sum(
+        1 for offset in range(7) if (week_start + timedelta(days=offset)) > today and offset < 6
+    )
+    weekly_series = []
+    for offset in range(7):
+        d = week_start + timedelta(days=offset)
+        if d <= today:
+            actual = out["fp_total"].get(d, 0) + out["rw_total"].get(d, 0)
+            weekly_series.append({
+                "date": d.isoformat(),
+                "day_label": d.strftime("%d"),
+                "actual_objects": actual,
+                "forecast_objects": 0,
+                "is_forecast": False,
+                "is_off_day": actual == 0 and d.weekday() == 6,
+            })
+        else:
+            is_sun = d.weekday() == 6
+            weekly_series.append({
+                "date": d.isoformat(),
+                "day_label": d.strftime("%d"),
+                "actual_objects": 0,
+                "forecast_objects": 0 if is_sun else avg_daily,
+                "is_forecast": True,
+                "is_off_day": is_sun,
+            })
+    return weekly_series, remaining_workdays, avg_daily * remaining_workdays
+
+
+def _compute_annotator_ranks(
+    project: Any,
+    user: Any,
+    start_date: date,
+    today: date,
+    prev_start_date: date,
+) -> tuple[int | None, int | None, int]:
+    annotator_ids = list(
+        RoleAssignment.objects.filter(project=project, role=Role.ANNOTATOR, user__is_active=True)
+        .values_list("user_id", flat=True)
+        .distinct()
+    )
+    if user.id not in annotator_ids:
+        annotator_ids.append(user.id)
+
+    def _rank_for_window(w_start: date, w_end_inclusive: date, *, none_if_empty: bool = False) -> int | None:
+        rows = list(
+            DailyOutputRecord.objects.filter(
+                project=project,
+                user_id__in=annotator_ids,
+                user__is_active=True,
+                work_date__gte=w_start,
+                work_date__lte=w_end_inclusive,
+            )
+            .values("user_id")
+            .annotate(total=Sum("object_count"))
+        )
+        if not rows:
+            return None if none_if_empty else 1
+        scores = {uid: 0 for uid in annotator_ids}
+        for row in rows:
+            scores[row["user_id"]] = int(row["total"] or 0)
+        if none_if_empty and all(v == 0 for v in scores.values()):
+            return None
+        my_score = scores.get(user.id, 0)
+        return 1 + sum(1 for v in scores.values() if v > my_score)
+
+    return (
+        _rank_for_window(start_date, today, none_if_empty=False),
+        _rank_for_window(prev_start_date, start_date - timedelta(days=1), none_if_empty=True),
+        len(annotator_ids),
+    )
 
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
@@ -416,19 +675,7 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
         now = timezone.now()
         today = local_date(now)
         iso_year, iso_week, _ = today.isocalendar()
-        range_key = request.query_params.get("range", "7d")
-        if range_key not in ("7d", "30d", "week"):
-            range_key = "7d"
-
-        if range_key == "30d":
-            days = 30
-            start_date = today - timedelta(days=29)
-        elif range_key == "week":
-            start_date = today - timedelta(days=today.weekday())
-            days = (today - start_date).days + 1
-        else:
-            days = 7
-            start_date = today - timedelta(days=6)
+        range_key, days, start_date = _resolve_analytics_window(request.query_params.get("range", "7d"), today)
 
         week_start = today - timedelta(days=today.weekday())
         query_start_date = min(start_date, week_start)
@@ -437,209 +684,25 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
 
         # 1. Sản lượng theo ngày từ DailyOutputRecord (tách rõ first_pass/rework & SUBMIT vs CVAT_SYNC)
         out = _daily_output_breakdown(project, user, query_start_date, today)
-
-        # 2. Giờ làm phiên thực tế theo từng loại (NS01, NS03): tách riêng giờ lần đầu & giờ rework, hợp nhất khi WIP>=2
-        logs = list(
-            ActivityLog.objects.filter(
-                project=project,
-                actor=user,
-                action="job.status",
-                after__status=JobStatus.PENDING_QC1,
-                created_at__gte=start_dt,
-            )
-            .select_related("job")
-            .order_by("created_at")
+        # 2. Giờ làm phiên thực tế theo từng loại (NS01, NS03)
+        day_fp_intervals, day_rw_intervals, measured_fp_jobs, measured_rw_jobs = _collect_session_intervals(
+            project, user, start_dt, start_date, today, now
         )
-        job_ids = {log.job_id for log in logs if log.job_id}
-        start_times_by_job: dict[int, list[datetime]] = {}
-        if job_ids:
-            for start_log in (
-                ActivityLog.objects.filter(
-                    project=project,
-                    job_id__in=job_ids,
-                    created_at__lte=now,
-                )
-                .filter(
-                    Q(actor=user, action="job.status", after__status=JobStatus.ANNOTATING)
-                    | Q(action="job.import", after__status=JobStatus.ANNOTATING, after__annotator=user.id)
-                )
-                .order_by("created_at", "id")
-                .only("job_id", "created_at")
-            ):
-                if start_log.job_id is not None:
-                    start_times_by_job.setdefault(start_log.job_id, []).append(start_log.created_at)
-
-        day_fp_intervals: dict[date, list[tuple[datetime, datetime]]] = defaultdict(list)
-        day_rw_intervals: dict[date, list[tuple[datetime, datetime]]] = defaultdict(list)
-        measured_fp_jobs: dict[date, set[int]] = defaultdict(set)
-        measured_rw_jobs: dict[date, set[int]] = defaultdict(set)
-
-        for log in logs:
-            after = log.after or {}
-            is_rw = after.get("event") == "annotator.resubmit" or (after.get("rework_round") or 0) > 0
-
-            session_start = None
-            starts = start_times_by_job.get(log.job_id) if log.job_id else None
-            if starts:
-                idx = bisect_right(starts, log.created_at) - 1
-                if idx >= 0:
-                    session_start = starts[idx]
-            if (
-                session_start is None
-                and not is_rw
-                and log.job
-                and log.job.started_at
-                and log.job.annotator_id == user.id
-            ):
-                session_start = log.job.started_at
-
-            if session_start and log.created_at > session_start:
-                clamped_end = max(
-                    session_start + timedelta(minutes=15),
-                    min(log.created_at, session_start + timedelta(hours=10)),
-                )
-                cur = session_start
-                while cur < clamped_end:
-                    cur_day = local_date(cur)
-                    next_midnight = _local_day_start(cur_day + timedelta(days=1))
-                    seg_end = min(clamped_end, next_midnight)
-                    if start_date <= cur_day <= today and seg_end > cur:
-                        interval = (cur, seg_end)
-                        if is_rw:
-                            day_rw_intervals[cur_day].append(interval)
-                            if log.job_id is not None:
-                                measured_rw_jobs[cur_day].add(log.job_id)
-                        else:
-                            day_fp_intervals[cur_day].append(interval)
-                            if log.job_id is not None:
-                                measured_fp_jobs[cur_day].add(log.job_id)
-                    cur = seg_end
-
-        daily_productivity = []
-        total_objects = 0
-        total_submitted = 0
-        total_unsubmitted_cvat = 0
-        measured_objects = 0
-        total_hours = 0.0
-        active_days = 0
-        for i in range(days):
-            d = start_date + timedelta(days=i)
-            fp = out["fp_total"].get(d, 0)
-            rw = out["rw_total"].get(d, 0)
-            sub_d = out["submitted_total"].get(d, 0)
-            sync_d = out["cvat_sync_total"].get(d, 0)
-            day_total = fp + rw
-            is_off = day_total == 0 and d.weekday() == 6
-
-            fp_iv = day_fp_intervals.get(d, [])
-            rw_iv = day_rw_intervals.get(d, [])
-            fp_hrs = min(24.0, _merged_hours(fp_iv))
-            rw_hrs = min(24.0, _merged_hours(rw_iv))
-            # Hợp nhất cả 2 nhánh (không bịa 7.5h, không cộng đúp khi WIP >= 2 chạy song song)
-            hrs = min(24.0, _merged_hours(fp_iv + rw_iv))
-
-            fp_measured = sum(
-                cnt for jid, cnt in out["fp_by_job"].get(d, {}).items() if jid in measured_fp_jobs.get(d, set())
-            )
-            rw_measured = sum(
-                cnt for jid, cnt in out["rw_by_job"].get(d, {}).items() if jid in measured_rw_jobs.get(d, set())
-            )
-
-            if day_total > 0:
-                active_days += 1
-                total_objects += day_total
-                total_submitted += sub_d
-                total_unsubmitted_cvat += sync_d
-            if hrs > 0:
-                total_hours += hrs
-                if fp_hrs > 0:
-                    measured_objects += fp_measured
-                if rw_hrs > 0:
-                    measured_objects += rw_measured
-
-            day_measured = (fp_measured if fp_hrs > 0 else 0) + (rw_measured if rw_hrs > 0 else 0)
-            daily_productivity.append({
-                "date": d.isoformat(),
-                "label": d.strftime("%d/%m"),
-                "first_pass_objects": fp,
-                "rework_objects": rw,
-                "submitted_objects": sub_d,
-                "unsubmitted_cvat_objects": sync_d,
-                "measured_objects": day_measured,
-                "first_pass_per_hour": round(fp_measured / fp_hrs, 1) if fp_hrs > 0 else None,
-                "rework_per_hour": round(rw_measured / rw_hrs, 1) if rw_hrs > 0 else None,
-                "hours": round(hrs, 1),
-                "hours_status": "provisional" if hrs > 0 else "unavailable",
-                "is_off_day": is_off,
-            })
-
-        objects_per_hour = round(measured_objects / total_hours) if total_hours > 0 else None
+        daily_productivity, stats = _build_daily_productivity(
+            out, day_fp_intervals, day_rw_intervals, measured_fp_jobs, measured_rw_jobs, start_date, days
+        )
+        total_hours = stats["total_hours"]
+        objects_per_hour = round(stats["measured_objects"] / total_hours) if total_hours > 0 else None
 
         # 3. Dự báo sản lượng tuần hiện tại (DB05 · KPI01)
-        avg_daily = round(total_objects / active_days) if active_days > 0 else 0
-        remaining_workdays = sum(
-            1 for offset in range(7) if (week_start + timedelta(days=offset)) > today and offset < 6
+        avg_daily = round(stats["total_objects"] / stats["active_days"]) if stats["active_days"] > 0 else 0
+        weekly_series, remaining_workdays, estimated_objects = _build_weekly_forecast(
+            out, week_start, today, avg_daily
         )
-        estimated_objects = avg_daily * remaining_workdays
-        daily_target = project.kpi_annotation_target or 0
-
-        weekly_series = []
-        for offset in range(7):
-            d = week_start + timedelta(days=offset)
-            if d <= today:
-                actual = out["fp_total"].get(d, 0) + out["rw_total"].get(d, 0)
-                weekly_series.append({
-                    "date": d.isoformat(),
-                    "day_label": d.strftime("%d"),
-                    "actual_objects": actual,
-                    "forecast_objects": 0,
-                    "is_forecast": False,
-                    "is_off_day": actual == 0 and d.weekday() == 6,
-                })
-            else:
-                is_sun = d.weekday() == 6
-                weekly_series.append({
-                    "date": d.isoformat(),
-                    "day_label": d.strftime("%d"),
-                    "actual_objects": 0,
-                    "forecast_objects": 0 if is_sun else avg_daily,
-                    "is_forecast": True,
-                    "is_off_day": is_sun,
-                })
-
-        # 4. Xếp hạng sản lượng cá nhân (KPI10) — tổng hợp trên DB từ DailyOutputRecord (chỉ user đang hoạt động)
-        annotator_ids = list(
-            RoleAssignment.objects.filter(project=project, role=Role.ANNOTATOR, user__is_active=True)
-            .values_list("user_id", flat=True)
-            .distinct()
+        # 4. Xếp hạng sản lượng cá nhân (KPI10)
+        current_rank, previous_rank, total_annotators = _compute_annotator_ranks(
+            project, user, start_date, today, prev_start_date
         )
-        if user.id not in annotator_ids:
-            annotator_ids.append(user.id)
-
-        def _rank_for_window(w_start: date, w_end_inclusive: date, *, none_if_empty: bool = False) -> int | None:
-            rows = list(
-                DailyOutputRecord.objects.filter(
-                    project=project,
-                    user_id__in=annotator_ids,
-                    user__is_active=True,
-                    work_date__gte=w_start,
-                    work_date__lte=w_end_inclusive,
-                )
-                .values("user_id")
-                .annotate(total=Sum("object_count"))
-            )
-            if not rows:
-                return None if none_if_empty else 1
-            scores = {uid: 0 for uid in annotator_ids}
-            for row in rows:
-                scores[row["user_id"]] = int(row["total"] or 0)
-            if none_if_empty and all(v == 0 for v in scores.values()):
-                return None
-            my_score = scores.get(user.id, 0)
-            return 1 + sum(1 for v in scores.values() if v > my_score)
-
-        current_rank = _rank_for_window(start_date, today, none_if_empty=False)
-        previous_rank = _rank_for_window(prev_start_date, start_date - timedelta(days=1), none_if_empty=True)
 
         return Response({
             "range": range_key,
@@ -647,10 +710,10 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
             "iso_year": iso_year,
             "avg_productivity": {
                 "objects_per_hour": objects_per_hour,
-                "measured_objects": measured_objects,
-                "total_objects": total_objects,
-                "submitted_objects": total_submitted,
-                "unsubmitted_cvat_objects": total_unsubmitted_cvat,
+                "measured_objects": stats["measured_objects"],
+                "total_objects": stats["total_objects"],
+                "submitted_objects": stats["total_submitted"],
+                "unsubmitted_cvat_objects": stats["total_unsubmitted_cvat"],
                 "total_hours": round(total_hours, 1),
                 "status": "provisional" if total_hours > 0 else "unavailable",
                 "formula": (
@@ -673,11 +736,11 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
                 "estimated_objects": estimated_objects,
                 "avg_daily_objects": avg_daily,
                 "remaining_workdays": remaining_workdays,
-                "daily_target": daily_target,
+                "daily_target": project.kpi_annotation_target or 0,
             },
             "ranking": {
                 "rank": current_rank,
-                "total_annotators": len(annotator_ids),
+                "total_annotators": total_annotators,
                 "previous_rank": previous_rank,
             },
             "daily_productivity": daily_productivity,

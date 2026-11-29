@@ -6,7 +6,7 @@ QUY ƯỚC:
 """
 
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from django.db.models import (
@@ -59,6 +59,182 @@ from ..metrics import (
 )
 
 
+def _pm_batch_delivery_summary(project: Any, now: datetime) -> dict[str, int]:
+    """Compute batch readiness, QC2-confirm eligibility, and on-time/overdue delivery counts."""
+    blocking_batch_ids = acceptance_blocking_batch_ids(project) if project.issue_gate_enabled else set()
+    batch_rows = list(
+        Batch.objects.filter(project=project)
+        .annotate(
+            has_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"))),
+            has_unapproved_job=Exists(Job.objects.filter(batch_id=OuterRef("pk")).exclude(status=JobStatus.APPROVED)),
+            has_qc1_passed_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"), status=JobStatus.QC1_PASSED)),
+            has_blocking_qc2_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"), status__in=BLOCKING_QC2_STATUSES)),
+            has_locked_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"), is_locked=True)),
+            has_pending_qc2_sample=Exists(
+                AuditSample.objects.filter(audit__batch_id=OuterRef("pk"), result=AuditSample.Result.PENDING)
+            ),
+        )
+        .values(
+            "id",
+            "status",
+            "deadline",
+            "dataset__status",
+            "has_job",
+            "has_unapproved_job",
+            "has_qc1_passed_job",
+            "has_blocking_qc2_job",
+            "has_locked_job",
+            "has_pending_qc2_sample",
+        )
+    )
+    total_batches = len(batch_rows)
+    delivered_batches = sum(1 for b in batch_rows if b["status"] == DataStatus.DELIVERED)
+    ready_batches = sum(
+        1
+        for b in batch_rows
+        if b["status"] == DataStatus.ACTIVE
+        and b["dataset__status"] == DataStatus.ACTIVE
+        and b["has_job"]
+        and not b["has_unapproved_job"]
+        and not b["has_pending_qc2_sample"]
+        and not b["has_locked_job"]
+        and b["id"] not in blocking_batch_ids
+    )
+    batches_ready_for_qc2_confirm = sum(
+        1
+        for b in batch_rows
+        if b["status"] == DataStatus.ACTIVE
+        and b["dataset__status"] == DataStatus.ACTIVE
+        and b["has_qc1_passed_job"]
+        and not b["has_blocking_qc2_job"]
+        and not b["has_locked_job"]
+        and b["id"] not in blocking_batch_ids
+    )
+    deliveries = list(
+        Delivery.objects.filter(project=project).values_list("batch_id", "delivered_at", "batch__deadline")
+    )
+    delivered_batch_ids = {batch_id for batch_id, _, _ in deliveries}
+    due_delivered = [(delivered_at, dl) for _, delivered_at, dl in deliveries if dl is not None]
+    on_time_deliveries = sum(1 for delivered_at, dl in due_delivered if delivered_at is not None and delivered_at <= dl)
+    late_deliveries = len(due_delivered) - on_time_deliveries
+    overdue_undelivered = sum(
+        1
+        for b in batch_rows
+        if b["status"] != DataStatus.DELIVERED
+        and b["id"] not in delivered_batch_ids
+        and b["deadline"] is not None
+        and b["deadline"] < now
+    )
+    return {
+        "total_batches": total_batches,
+        "delivered_batches": delivered_batches,
+        "ready_batches": ready_batches,
+        "batches_ready_for_qc2_confirm": batches_ready_for_qc2_confirm,
+        "on_time_deliveries": on_time_deliveries,
+        "late_deliveries": late_deliveries,
+        "overdue_undelivered": overdue_undelivered,
+        "due_deliveries": len(due_delivered) + overdue_undelivered,
+    }
+
+
+def _pm_pending_decisions(project: Any, batches_ready_for_qc2_confirm: int, escalated_jobs: int) -> dict[str, int]:
+    """Compute PM inbox pending decision counters deduplicating linked unclear JobIssues and requests."""
+    pending_qc2_samples = AuditSample.objects.filter(
+        audit__project=project,
+        audit__status=Audit.Status.IN_PROGRESS,
+        result=AuditSample.Result.PENDING,
+    ).count()
+    pending_requests = AnnotatorRequest.objects.filter(
+        project=project, status=AnnotatorRequest.Status.PENDING_PM
+    ).count()
+    unclear_issues_qs = JobIssue.objects.filter(
+        project=project,
+        authority_status=JobIssue.AuthorityStatus.VALID,
+        source_missing=False,
+        status=JobIssue.Status.UNCLEAR,
+    )
+    pending_issue_rulings = unclear_issues_qs.count()
+    overlapping_issue_requests = (
+        AnnotatorRequest.objects.filter(
+            project=project,
+            status=AnnotatorRequest.Status.PENDING_PM,
+            job_issue__in=unclear_issues_qs,
+        )
+        .values("job_issue_id")
+        .distinct()
+        .count()
+    )
+    return {
+        "batches_ready_for_qc2_confirm": batches_ready_for_qc2_confirm,
+        "batches_ready_for_qc2": batches_ready_for_qc2_confirm,
+        "pending_qc2_samples": pending_qc2_samples,
+        "pending_requests": pending_requests,
+        "pending_issue_rulings": pending_issue_rulings,
+        "escalated_jobs": escalated_jobs,
+        "escalated": escalated_jobs,
+        "total": (
+            batches_ready_for_qc2_confirm
+            + pending_qc2_samples
+            + pending_requests
+            + pending_issue_rulings
+            - overlapping_issue_requests
+            + escalated_jobs
+        ),
+    }
+
+
+def _pm_active_member_count(project: Any, jobs: Any) -> int:
+    active_user_ids = (
+        set(
+            jobs.filter(status__in=ACTIVE_ANNOTATOR_STATUSES, annotator__isnull=False).values_list(
+                "annotator_id", flat=True
+            )
+        )
+        | set(
+            jobs.filter(status__in=ACTIVE_QC1_STATUSES, qc1_reviewer__isnull=False).values_list(
+                "qc1_reviewer_id", flat=True
+            )
+        )
+        | set(
+            AuditSample.objects.filter(
+                audit__project=project,
+                audit__status=Audit.Status.IN_PROGRESS,
+                result=AuditSample.Result.PENDING,
+                auditor__isnull=False,
+            ).values_list("auditor_id", flat=True)
+        )
+    )
+    return len(active_user_ids)
+
+
+def _pm_alerts(jobs: Any, now: datetime) -> list[dict[str, Any]]:
+    alerts: list[dict[str, Any]] = []
+    for job in jobs.filter(is_escalated=True).select_related("batch")[:10]:
+        alerts.append({
+            "level": "error",
+            "type": "escalated",
+            "job": job.id,
+            "message": f"{job.name} vượt số vòng rework ({job.rework_round})",
+        })
+    for job in jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("deadline")[:10]:
+        alerts.append({
+            "level": "warning",
+            "type": "overdue",
+            "job": job.id,
+            "message": f"{job.name} quá hạn từ {format_local_datetime(job.deadline)}",
+        })
+    for job in jobs.filter(
+        deadline__gte=now, deadline__lte=now + timedelta(hours=24), status__in=OPEN_STATUSES
+    ).order_by("deadline")[:10]:
+        alerts.append({
+            "level": "info",
+            "type": "due_soon",
+            "job": job.id,
+            "message": f"{job.name} đến hạn lúc {format_local_datetime(job.deadline)}",
+        })
+    return alerts
+
+
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class ProjectOverviewView(ProjectScopedViewMixin, APIView):
     """GET /api/projects/{id}/overview/?period=day|week|month"""
@@ -88,125 +264,21 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
 
         by_status = dict(jobs.values_list("status").annotate(n=Count("id")))
         by_stage = {stage: sum(by_status.get(s, 0) for s in statuses) for stage, statuses in STAGE_STATUSES.items()}
-
         stage_progress = {
             "annotation_passed": _pct(totals["anno_passed"] or 0, total_jobs),
             "qc1_passed": _pct(totals["qc1_passed"] or 0, total_jobs),
             "qc2_approved": _pct(done_jobs, total_jobs),
         }
 
-        blocking_batch_ids = acceptance_blocking_batch_ids(project) if project.issue_gate_enabled else set()
-        batch_rows = list(
-            Batch.objects.filter(project=project)
-            .annotate(
-                has_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"))),
-                has_unapproved_job=Exists(Job.objects.filter(batch_id=OuterRef("pk")).exclude(status=JobStatus.APPROVED)),
-                has_qc1_passed_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"), status=JobStatus.QC1_PASSED)),
-                has_blocking_qc2_job=Exists(
-                    Job.objects.filter(batch_id=OuterRef("pk"), status__in=BLOCKING_QC2_STATUSES)
-                ),
-                has_locked_job=Exists(Job.objects.filter(batch_id=OuterRef("pk"), is_locked=True)),
-                has_pending_qc2_sample=Exists(
-                    AuditSample.objects.filter(audit__batch_id=OuterRef("pk"), result=AuditSample.Result.PENDING)
-                ),
-            )
-            .values(
-                "id",
-                "status",
-                "deadline",
-                "dataset__status",
-                "has_job",
-                "has_unapproved_job",
-                "has_qc1_passed_job",
-                "has_blocking_qc2_job",
-                "has_locked_job",
-                "has_pending_qc2_sample",
-            )
-        )
-        total_batches = len(batch_rows)
-        delivered_batches = sum(1 for b in batch_rows if b["status"] == DataStatus.DELIVERED)
-        ready_batches = sum(
-            1
-            for b in batch_rows
-            if b["status"] == DataStatus.ACTIVE
-            and b["dataset__status"] == DataStatus.ACTIVE
-            and b["has_job"]
-            and not b["has_unapproved_job"]
-            and not b["has_pending_qc2_sample"]
-            and not b["has_locked_job"]
-            and b["id"] not in blocking_batch_ids
-        )
-        batches_ready_for_qc2_confirm = sum(
-            1
-            for b in batch_rows
-            if b["status"] == DataStatus.ACTIVE
-            and b["dataset__status"] == DataStatus.ACTIVE
-            and b["has_qc1_passed_job"]
-            and not b["has_blocking_qc2_job"]
-            and not b["has_locked_job"]
-            and b["id"] not in blocking_batch_ids
-        )
-        deliveries = list(
-            Delivery.objects.filter(project=project).values_list("batch_id", "delivered_at", "batch__deadline")
-        )
-        delivered_batch_ids = {batch_id for batch_id, _, _ in deliveries}
-        due_delivered = [(delivered_at, dl) for _, delivered_at, dl in deliveries if dl is not None]
-        on_time_deliveries = sum(
-            1 for delivered_at, dl in due_delivered if delivered_at is not None and delivered_at <= dl
-        )
-        late_deliveries = len(due_delivered) - on_time_deliveries
-        overdue_undelivered = sum(
-            1
-            for b in batch_rows
-            if b["status"] != DataStatus.DELIVERED
-            and b["id"] not in delivered_batch_ids
-            and b["deadline"] is not None
-            and b["deadline"] < now
-        )
-        due_deliveries = len(due_delivered) + overdue_undelivered
-        pending_qc2_samples = AuditSample.objects.filter(
-            audit__project=project,
-            audit__status=Audit.Status.IN_PROGRESS,
-            result=AuditSample.Result.PENDING,
-        ).count()
-        pending_requests = AnnotatorRequest.objects.filter(
-            project=project, status=AnnotatorRequest.Status.PENDING_PM
-        ).count()
-        unclear_issues_qs = JobIssue.objects.filter(
-            project=project,
-            authority_status=JobIssue.AuthorityStatus.VALID,
-            source_missing=False,
-            status=JobIssue.Status.UNCLEAR,
-        )
-        pending_issue_rulings = unclear_issues_qs.count()
-        overlapping_issue_requests = (
-            AnnotatorRequest.objects.filter(
-                project=project,
-                status=AnnotatorRequest.Status.PENDING_PM,
-                job_issue__in=unclear_issues_qs,
-            )
-            .values("job_issue_id")
-            .distinct()
-            .count()
-        )
+        batch_summary = _pm_batch_delivery_summary(project, now)
+        total_batches = batch_summary["total_batches"]
+        delivered_batches = batch_summary["delivered_batches"]
+        ready_batches = batch_summary["ready_batches"]
+        overdue_undelivered = batch_summary["overdue_undelivered"]
         escalated_jobs = totals["escalated"] or 0
-        pending_decisions = {
-            "batches_ready_for_qc2_confirm": batches_ready_for_qc2_confirm,
-            "batches_ready_for_qc2": batches_ready_for_qc2_confirm,
-            "pending_qc2_samples": pending_qc2_samples,
-            "pending_requests": pending_requests,
-            "pending_issue_rulings": pending_issue_rulings,
-            "escalated_jobs": escalated_jobs,
-            "escalated": escalated_jobs,
-            "total": (
-                batches_ready_for_qc2_confirm
-                + pending_qc2_samples
-                + pending_requests
-                + pending_issue_rulings
-                - overlapping_issue_requests
-                + escalated_jobs
-            ),
-        }
+        pending_decisions = _pm_pending_decisions(
+            project, batch_summary["batches_ready_for_qc2_confirm"], escalated_jobs
+        )
 
         fpy = _fpy_stats(jobs)
         active_errors = ReviewError.objects.filter(job__project=project, is_voided=False)
@@ -237,53 +309,6 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
             created_at__gte=since,
             created_at__lte=until,
         ).count()
-
-        active_user_ids = (
-            set(
-                jobs.filter(status__in=ACTIVE_ANNOTATOR_STATUSES, annotator__isnull=False).values_list(
-                    "annotator_id", flat=True
-                )
-            )
-            | set(
-                jobs.filter(status__in=ACTIVE_QC1_STATUSES, qc1_reviewer__isnull=False).values_list(
-                    "qc1_reviewer_id", flat=True
-                )
-            )
-            | set(
-                AuditSample.objects.filter(
-                    audit__project=project,
-                    audit__status=Audit.Status.IN_PROGRESS,
-                    result=AuditSample.Result.PENDING,
-                    auditor__isnull=False,
-                ).values_list("auditor_id", flat=True)
-            )
-        )
-        active_members = len(active_user_ids)
-
-        alerts = []
-        for job in jobs.filter(is_escalated=True).select_related("batch")[:10]:
-            alerts.append({
-                "level": "error",
-                "type": "escalated",
-                "job": job.id,
-                "message": f"{job.name} vượt số vòng rework ({job.rework_round})",
-            })
-        for job in jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("deadline")[:10]:
-            alerts.append({
-                "level": "warning",
-                "type": "overdue",
-                "job": job.id,
-                "message": f"{job.name} quá hạn từ {format_local_datetime(job.deadline)}",
-            })
-        for job in jobs.filter(
-            deadline__gte=now, deadline__lte=now + timedelta(hours=24), status__in=OPEN_STATUSES
-        ).order_by("deadline")[:10]:
-            alerts.append({
-                "level": "info",
-                "type": "due_soon",
-                "job": job.id,
-                "message": f"{job.name} đến hạn lúc {format_local_datetime(job.deadline)}",
-            })
 
         return Response({
             "counts": {
@@ -323,11 +348,11 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                     formula="Batch đã bàn giao ÷ tổng batch (TD09)",
                 ),
                 "delivery_on_time_rate": _metric(
-                    _pct(on_time_deliveries, due_deliveries),
+                    _pct(batch_summary["on_time_deliveries"], batch_summary["due_deliveries"]),
                     formula="Batch bàn giao đúng hạn ÷ (batch đã giao có deadline + batch quá hạn chưa giao) × 100% (DH07)",
-                    on_time_deliveries=on_time_deliveries,
-                    due_deliveries=due_deliveries,
-                    late_deliveries=late_deliveries,
+                    on_time_deliveries=batch_summary["on_time_deliveries"],
+                    due_deliveries=batch_summary["due_deliveries"],
+                    late_deliveries=batch_summary["late_deliveries"],
                     overdue_undelivered=overdue_undelivered,
                 ),
                 "rework_rate": _metric(
@@ -358,7 +383,7 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                 ),
                 "submitted_in_period": _metric(submitted, formula="Số lần job chuyển sang Chờ QC1 trong kỳ"),
                 "active_members": _metric(
-                    active_members,
+                    _pm_active_member_count(project, jobs),
                     formula="Số người duy nhất đang giữ việc mở trên Anno, QC1 và QC2 (TD11)",
                 ),
             },
@@ -366,7 +391,7 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                 "quality_cl": _format_decimal(project.quality_cl_threshold),
                 "defect_error_rate": _format_decimal(project.defect_rate_threshold),
             },
-            "alerts": alerts,
+            "alerts": _pm_alerts(jobs, now),
         })
 
 

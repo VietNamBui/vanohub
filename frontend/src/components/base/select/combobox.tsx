@@ -21,7 +21,7 @@ interface ComboBoxProps extends Omit<AriaComboBoxProps<SelectItemType>, "childre
     /** Additional classes merged onto the ⌘K hint container, useful for adjusting its fade and spacing. */
     shortcutClassName?: string;
     /** Leading icon component displayed before the input. */
-    icon?: FC | ReactNode;
+    icon?: FC<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }> | ReactNode;
     /** The dropdown contents: either `Select.Item` elements, or a render function called with each entry of `items`. */
     children: AriaListBoxProps<SelectItemType>["children"];
 }
@@ -36,7 +36,7 @@ interface ComboBoxValueProps extends AriaGroupProps {
     /** Additional classes merged onto the ⌘K hint container. */
     shortcutClassName?: string;
     /** Leading icon rendered before the input. Falls back to a search icon when omitted. */
-    icon?: FC | ReactNode;
+    icon?: FC<{ className?: string; "aria-hidden"?: boolean | "true" | "false" }> | ReactNode;
     /** Whether clicking the input opens the dropdown, including when the input already has focus. */
     opensOnClick?: boolean;
     /** Fires when focus moves into the field. Used to re-measure the field so the popover matches its width. */

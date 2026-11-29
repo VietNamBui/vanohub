@@ -225,6 +225,221 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
         return stats
 
 
+def _qc1_queue_stats(
+    project: Any,
+    jobs: Any,
+    user: Any,
+    scope: str,
+    now: datetime,
+    cutoff: datetime,
+) -> dict[str, int]:
+    pool_q = Q(
+        qc1_reviewer__isnull=True,
+        status=JobStatus.PENDING_QC1,
+        is_locked=False,
+        batch__status=DataStatus.ACTIVE,
+        dataset__status=DataStatus.ACTIVE,
+    )
+    if project.escalation_policy == EscalationPolicy.BLOCK:
+        pool_q &= Q(is_escalated=False)
+
+    qc1_open = Q(status__in=ACTIVE_QC1_STATUSES)
+    if scope == "mine":
+        mine_agg = jobs.aggregate(
+            assigned=Count("id", filter=qc1_open),
+            my_pending=Count("id", filter=Q(status=JobStatus.PENDING_QC1)),
+            reviewing=Count("id", filter=Q(status=JobStatus.QC1_REVIEWING)),
+            qc1_passed=Count("id", filter=Q(status=JobStatus.QC1_PASSED)),
+            overdue=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__lt=now)),
+            due_soon=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__gte=now, deadline__lte=cutoff)),
+        )
+        pool_pending = _exclude_qc1_four_eyes_conflicts(
+            project,
+            Job.objects.filter(project=project).filter(_qc1_pool_filter(project, user)),
+            user,
+        ).count()
+        return {
+            "assigned": mine_agg["assigned"],
+            "pending": mine_agg["my_pending"] + pool_pending,
+            "pool_pending": pool_pending,
+            "reviewing": mine_agg["reviewing"],
+            "qc1_passed": mine_agg["qc1_passed"],
+            "overdue": mine_agg["overdue"],
+            "due_soon": mine_agg["due_soon"],
+        }
+
+    return jobs.aggregate(
+        assigned=Count("id", filter=qc1_open & Q(qc1_reviewer__isnull=False)),
+        pending=Count("id", filter=Q(status=JobStatus.PENDING_QC1, qc1_reviewer__isnull=False) | pool_q),
+        pool_pending=Count("id", filter=pool_q),
+        reviewing=Count("id", filter=Q(status=JobStatus.QC1_REVIEWING)),
+        qc1_passed=Count("id", filter=Q(status=JobStatus.QC1_PASSED)),
+        overdue=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__lt=now)),
+        due_soon=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__gte=now, deadline__lte=cutoff)),
+    )
+
+
+def _qc1_escape_summary(
+    project: Any,
+    user: Any,
+    scope: str,
+    since: datetime,
+    until: datetime,
+) -> tuple[int, int, float | int | None, int, list[dict[str, Any]]]:
+    """Compute QC1 escape error metrics and top-20 escape error payloads attributed at sample creation."""
+    qc1_pass_history: dict[int, tuple[list[datetime], list[int | None]]] = {}
+    for jid, action, passed_at, actor_id, job_qc1_id in (
+        ActivityLog.objects.filter(project=project, job_id__isnull=False)
+        .filter(
+            Q(action="qc1.pass", actor_id__isnull=False)
+            | Q(action="job.status", after__status__in=[JobStatus.QC1_PASSED, JobStatus.PENDING_QC2])
+        )
+        .order_by("created_at", "id")
+        .values_list("job_id", "action", "created_at", "actor_id", "job__qc1_reviewer_id")
+    ):
+        if jid is None:
+            continue
+        resp_id: int | None = actor_id if action == "qc1.pass" else job_qc1_id
+        times, actors = qc1_pass_history.setdefault(jid, ([], []))
+        times.append(passed_at)
+        actors.append(resp_id)
+
+    def _matches_scope(job_obj: Job, ref_time: datetime) -> bool:
+        hist = qc1_pass_history.get(job_obj.pk)
+        if hist:
+            times, actors = hist
+            idx = bisect_right(times, ref_time) - 1
+            if idx < 0:
+                return False
+            resp_uid = actors[idx]
+            return True if scope == "project" else resp_uid == user.id
+        # Fallback cho job nhập trực tiếp từ CVAT ở trạng thái QC1_PASSED hoặc fixture đặt sẵn
+        if (
+            job_obj.status in REACHED_QC2
+            or job_obj.first_qc1_result == FirstQc1Result.PASS
+            or job_obj.qc1_reviewer_id is not None
+        ):
+            return True if scope == "project" else job_obj.qc1_reviewer_id == user.id
+        return scope == "project"
+
+    decided_samples = list(
+        AuditSample.objects.filter(
+            audit__project=project,
+            result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
+        )
+        .filter(
+            Q(reviewed_at__gte=since, reviewed_at__lte=until)
+            | Q(reviewed_at__isnull=True, created_at__gte=since, created_at__lte=until)
+        )
+        .select_related("job")
+    )
+    audited_job_ids = {sample.job_id for sample in decided_samples if _matches_scope(sample.job, sample.created_at)}
+
+    qc2_errors_all = list(
+        ReviewError.objects.filter(
+            job__project=project,
+            stage=ReviewStage.QC2,
+            is_voided=False,
+            verdict=ErrorVerdict.FAIL,
+        )
+        .filter(
+            (
+                Q(
+                    audit_sample__isnull=False,
+                    audit_sample__result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
+                )
+                & (
+                    Q(audit_sample__reviewed_at__gte=since, audit_sample__reviewed_at__lte=until)
+                    | Q(
+                        audit_sample__reviewed_at__isnull=True,
+                        audit_sample__created_at__gte=since,
+                        audit_sample__created_at__lte=until,
+                    )
+                )
+            )
+            | Q(audit_sample__isnull=True, created_at__gte=since, created_at__lte=until)
+        )
+        .select_related("job", "job__batch", "audit_sample", "category", "reported_by")
+        .order_by("-created_at", "-id")
+    )
+    matched_escape_errors = [
+        err
+        for err in qc2_errors_all
+        if _matches_scope(err.job, err.audit_sample.created_at if err.audit_sample is not None else err.created_at)
+    ]
+
+    escaped_job_ids = {err.job_id for err in matched_escape_errors}
+    audited_job_ids |= escaped_job_ids
+    audited_jobs_count = len(audited_job_ids)
+    escaped_jobs_count = len(escaped_job_ids)
+    qc1_escape_job_rate = _pct(escaped_jobs_count, audited_jobs_count)
+    escape_errors = [
+        {
+            "id": err.id,
+            "job_id": err.job_id,
+            "job_name": err.job.name,
+            "batch_name": err.job.batch.name,
+            "category": err.category.name,
+            "severity": err.severity,
+            "verdict": err.verdict,
+            "frame_number": err.frame_number,
+            "cvat_object_id": err.cvat_object_id,
+            "is_missing_object": err.is_missing_object,
+            "location": err.location,
+            "description": err.description,
+            "reported_by": UserBriefSerializer(err.reported_by).data if err.reported_by else None,
+            "created_at": format_rfc3339_utc(err.created_at),
+        }
+        for err in matched_escape_errors[:20]
+    ]
+    return audited_jobs_count, escaped_jobs_count, qc1_escape_job_rate, len(matched_escape_errors), escape_errors
+
+
+def _qc1_on_time_stats(logs: Any, since: datetime, until: datetime) -> tuple[int, int, float | int | None]:
+    qc1_dated: list[tuple[datetime, datetime]] = []
+    for log in (
+        logs.filter(created_at__gte=since, created_at__lte=until)
+        .select_related("job")
+        .only("created_at", "after", "job__deadline")
+    ):
+        dl = _extract_log_deadline(log)
+        if dl is not None:
+            qc1_dated.append((log.created_at, dl))
+    on_time_total = len(qc1_dated)
+    on_time_count = sum(1 for created_at, dl in qc1_dated if created_at <= dl)
+    return on_time_count, on_time_total, _pct(on_time_count, on_time_total)
+
+
+def _qc1_trend(logs: Any, qc1_errors: Any, today: Any, trend_days: int, tz: Any) -> list[dict[str, Any]]:
+    start = today - timedelta(days=trend_days - 1)
+    start_dt = _local_day_start(start)
+    daily = {
+        r["day"]: r
+        for r in logs.filter(created_at__gte=start_dt)
+        .annotate(day=TruncDate("created_at", tzinfo=tz))
+        .values("day")
+        .annotate(reviewed=Count("id"), rejected=Count("id", filter=Q(action="qc1.reject")))
+    }
+    daily_errors = dict(
+        qc1_errors.filter(created_at__gte=start_dt)
+        .annotate(day=TruncDate("created_at", tzinfo=tz))
+        .values("day")
+        .annotate(n=Count("id"))
+        .values_list("day", "n")
+    )
+    trend = []
+    for i in range(trend_days):
+        day = start + timedelta(days=i)
+        row = daily.get(day, {})
+        trend.append({
+            "date": day.isoformat(),
+            "reviewed": row.get("reviewed", 0),
+            "rejected": row.get("rejected", 0),
+            "errors": daily_errors.get(day, 0),
+        })
+    return trend
+
+
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class Qc1SummaryView(ProjectScopedViewMixin, APIView):
     """GET /api/projects/{id}/qc1-summary/?period=day|week|month — dashboard Level 1 QC."""
@@ -246,168 +461,18 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
         jobs = Job.objects.filter(project=project)
         logs = ActivityLog.objects.filter(project=project, action__in=["qc1.pass", "qc1.reject"])
         qc1_errors = ReviewError.objects.filter(job__project=project, stage=ReviewStage.QC1, is_voided=False)
-
-        pool_q = Q(
-            qc1_reviewer__isnull=True,
-            status=JobStatus.PENDING_QC1,
-            is_locked=False,
-            batch__status=DataStatus.ACTIVE,
-            dataset__status=DataStatus.ACTIVE,
-        )
-        if project.escalation_policy == EscalationPolicy.BLOCK:
-            pool_q &= Q(is_escalated=False)
-
-        qc1_open = Q(status__in=ACTIVE_QC1_STATUSES)
         if scope == "mine":
             jobs = jobs.filter(qc1_reviewer=user)
             logs = logs.filter(actor=user)
             qc1_errors = qc1_errors.filter(reported_by=user)
 
-            mine_agg = jobs.aggregate(
-                assigned=Count("id", filter=qc1_open),
-                my_pending=Count("id", filter=Q(status=JobStatus.PENDING_QC1)),
-                reviewing=Count("id", filter=Q(status=JobStatus.QC1_REVIEWING)),
-                qc1_passed=Count("id", filter=Q(status=JobStatus.QC1_PASSED)),
-                overdue=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__lt=now)),
-                due_soon=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__gte=now, deadline__lte=cutoff)),
-            )
-            pool_pending = _exclude_qc1_four_eyes_conflicts(
-                project,
-                Job.objects.filter(project=project).filter(_qc1_pool_filter(project, user)),
-                user,
-            ).count()
-            queue_stats = {
-                "assigned": mine_agg["assigned"],
-                "pending": mine_agg["my_pending"] + pool_pending,
-                "pool_pending": pool_pending,
-                "reviewing": mine_agg["reviewing"],
-                "qc1_passed": mine_agg["qc1_passed"],
-                "overdue": mine_agg["overdue"],
-                "due_soon": mine_agg["due_soon"],
-            }
-        else:
-            queue_stats = jobs.aggregate(
-                assigned=Count("id", filter=qc1_open & Q(qc1_reviewer__isnull=False)),
-                pending=Count("id", filter=Q(status=JobStatus.PENDING_QC1, qc1_reviewer__isnull=False) | pool_q),
-                pool_pending=Count("id", filter=pool_q),
-                reviewing=Count("id", filter=Q(status=JobStatus.QC1_REVIEWING)),
-                qc1_passed=Count("id", filter=Q(status=JobStatus.QC1_PASSED)),
-                overdue=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__lt=now)),
-                due_soon=Count("id", filter=qc1_open & Q(deadline__isnull=False, deadline__gte=now, deadline__lte=cutoff)),
-            )
-
+        queue_stats = _qc1_queue_stats(project, jobs, user, scope, now, cutoff)
         # CL06 & CL07: neo thời điểm trên AuditSample.created_at (KHÔNG dùng Audit.created_at),
         # bao gồm cả job qua QC1 qua qc1.pass lẫn job đồng bộ CVAT sang QC1_PASSED / PENDING_QC2,
         # loại bỏ lỗi is_voided=True và verdict=EDGE, đồng bộ giữa qc2_escape_errors và escaped_jobs.
-        qc1_pass_history: dict[int, tuple[list[datetime], list[int | None]]] = {}
-        for jid, action, passed_at, actor_id, job_qc1_id in (
-            ActivityLog.objects.filter(project=project, job_id__isnull=False)
-            .filter(
-                Q(action="qc1.pass", actor_id__isnull=False)
-                | Q(action="job.status", after__status__in=[JobStatus.QC1_PASSED, JobStatus.PENDING_QC2])
-            )
-            .order_by("created_at", "id")
-            .values_list("job_id", "action", "created_at", "actor_id", "job__qc1_reviewer_id")
-        ):
-            if jid is None:
-                continue
-            resp_id: int | None = actor_id if action == "qc1.pass" else job_qc1_id
-            times, actors = qc1_pass_history.setdefault(jid, ([], []))
-            times.append(passed_at)
-            actors.append(resp_id)
-
-        def _matches_scope(job_obj: Job, ref_time: datetime) -> bool:
-            hist = qc1_pass_history.get(job_obj.pk)
-            if hist:
-                times, actors = hist
-                idx = bisect_right(times, ref_time) - 1
-                if idx < 0:
-                    return False
-                resp_uid = actors[idx]
-                return True if scope == "project" else resp_uid == user.id
-            # Fallback cho job nhập trực tiếp từ CVAT ở trạng thái QC1_PASSED hoặc fixture đặt sẵn
-            if (
-                job_obj.status in REACHED_QC2
-                or job_obj.first_qc1_result == FirstQc1Result.PASS
-                or job_obj.qc1_reviewer_id is not None
-            ):
-                return True if scope == "project" else job_obj.qc1_reviewer_id == user.id
-            return scope == "project"
-
-        decided_samples = list(
-            AuditSample.objects.filter(
-                audit__project=project,
-                result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
-            )
-            .filter(
-                Q(reviewed_at__gte=since, reviewed_at__lte=until)
-                | Q(reviewed_at__isnull=True, created_at__gte=since, created_at__lte=until)
-            )
-            .select_related("job")
+        audited_jobs_count, escaped_jobs_count, qc1_escape_job_rate, qc2_escape_error_count, escape_errors = (
+            _qc1_escape_summary(project, user, scope, since, until)
         )
-        audited_job_ids: set[int] = set()
-        for sample in decided_samples:
-            if _matches_scope(sample.job, sample.created_at):
-                audited_job_ids.add(sample.job_id)
-
-        qc2_errors_all = list(
-            ReviewError.objects.filter(
-                job__project=project,
-                stage=ReviewStage.QC2,
-                is_voided=False,
-                verdict=ErrorVerdict.FAIL,
-            )
-            .filter(
-                (
-                    Q(
-                        audit_sample__isnull=False,
-                        audit_sample__result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
-                    )
-                    & (
-                        Q(audit_sample__reviewed_at__gte=since, audit_sample__reviewed_at__lte=until)
-                        | Q(
-                            audit_sample__reviewed_at__isnull=True,
-                            audit_sample__created_at__gte=since,
-                            audit_sample__created_at__lte=until,
-                        )
-                    )
-                )
-                | Q(audit_sample__isnull=True, created_at__gte=since, created_at__lte=until)
-            )
-            .select_related("job", "job__batch", "audit_sample", "category", "reported_by")
-            .order_by("-created_at", "-id")
-        )
-        matched_escape_errors: list[ReviewError] = []
-        for err in qc2_errors_all:
-            ref_time = err.audit_sample.created_at if err.audit_sample is not None else err.created_at
-            if _matches_scope(err.job, ref_time):
-                matched_escape_errors.append(err)
-
-        escaped_job_ids = {err.job_id for err in matched_escape_errors}
-        audited_job_ids |= escaped_job_ids
-        audited_jobs_count = len(audited_job_ids)
-        escaped_jobs_count = len(escaped_job_ids)
-        qc1_escape_job_rate = _pct(escaped_jobs_count, audited_jobs_count)
-        qc2_escape_error_count = len(matched_escape_errors)
-        escape_errors = [
-            {
-                "id": err.id,
-                "job_id": err.job_id,
-                "job_name": err.job.name,
-                "batch_name": err.job.batch.name,
-                "category": err.category.name,
-                "severity": err.severity,
-                "verdict": err.verdict,
-                "frame_number": err.frame_number,
-                "cvat_object_id": err.cvat_object_id,
-                "is_missing_object": err.is_missing_object,
-                "location": err.location,
-                "description": err.description,
-                "reported_by": UserBriefSerializer(err.reported_by).data if err.reported_by else None,
-                "created_at": format_rfc3339_utc(err.created_at),
-            }
-            for err in matched_escape_errors[:20]
-        ]
 
         decision_stats = logs.aggregate(
             passed=Count("id", filter=Q(action="qc1.pass")),
@@ -424,18 +489,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
         }
 
         # DH06 cho QC1: tỷ lệ hoàn tất kiểm QC1 đúng hạn trong kỳ
-        qc1_dated: list[tuple[datetime, datetime]] = []
-        for log in (
-            logs.filter(created_at__gte=since, created_at__lte=until)
-            .select_related("job")
-            .only("created_at", "after", "job__deadline")
-        ):
-            dl = _extract_log_deadline(log)
-            if dl is not None:
-                qc1_dated.append((log.created_at, dl))
-        on_time_total = len(qc1_dated)
-        on_time_count = sum(1 for created_at, dl in qc1_dated if created_at <= dl)
-        on_time_pct = _pct(on_time_count, on_time_total)
+        on_time_count, on_time_total, on_time_pct = _qc1_on_time_stats(logs, since, until)
 
         current_win = self._window(logs, qc1_errors, since, until, inclusive_end=True)
         prev_win = self._window(logs, qc1_errors, prev_start, since, inclusive_end=False)
@@ -450,38 +504,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
             },
         }
 
-        start = today - timedelta(days=trend_days - 1)
-        start_dt = _local_day_start(start)
-        daily = {
-            r["day"]: r
-            for r in logs.filter(created_at__gte=start_dt)
-            .annotate(day=TruncDate("created_at", tzinfo=tz))
-            .values("day")
-            .annotate(
-                reviewed=Count("id"),
-                rejected=Count("id", filter=Q(action="qc1.reject")),
-            )
-        }
-        daily_errors = dict(
-            qc1_errors.filter(created_at__gte=start_dt)
-            .annotate(day=TruncDate("created_at", tzinfo=tz))
-            .values("day")
-            .annotate(n=Count("id"))
-            .values_list("day", "n")
-        )
-        trend = []
-        for i in range(trend_days):
-            day = start + timedelta(days=i)
-            row = daily.get(day, {})
-            trend.append({
-                "date": day.isoformat(),
-                "reviewed": row.get("reviewed", 0),
-                "rejected": row.get("rejected", 0),
-                "errors": daily_errors.get(day, 0),
-            })
-
         by_category = list(qc1_errors.values("category__name").annotate(n=Count("id")).order_by("-n")[:10])
-        by_severity = _severity_breakdown(qc1_errors)
         fpy = _fpy_stats(jobs)
 
         effective_qc1_target = project.kpi_qc1_target
@@ -512,7 +535,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
             ),
             "kpi": kpi,
             "kpi_summary": _kpi_progress(decision_stats["reviewed_today"] or 0, effective_qc1_target),
-            "trend": trend,
+            "trend": _qc1_trend(logs, qc1_errors, today, trend_days, tz),
             "qc2_escape_errors": qc2_escape_error_count,
             "qc1_escape_job_rate": qc1_escape_job_rate,
             "escaped_jobs": escaped_jobs_count,
@@ -520,7 +543,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
             "audited_jobs_count": audited_jobs_count,
             "escape_errors": escape_errors,
             "errors_by_category": [{"category": r["category__name"], "count": r["n"]} for r in by_category],
-            "errors_by_severity": by_severity,
+            "errors_by_severity": _severity_breakdown(qc1_errors),
             "kpi_target": effective_qc1_target,
         })
 

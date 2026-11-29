@@ -169,10 +169,7 @@ interface LinkProps extends CommonProps, Omit<AriaLinkProps, "children" | "class
 /** Union type of button and link props */
 export type Props = ButtonProps | LinkProps;
 
-export const Button: {
-    (props: LinkProps): ReactElement<LinkProps>;
-    (props: ButtonProps): ReactElement<ButtonProps>;
-} = ({
+export const Button = ({
     size = "sm",
     color = "primary",
     children,
@@ -184,7 +181,7 @@ export const Button: {
     isLoading: loading,
     showTextWhileLoading,
     ...props
-}) => {
+}: Props): ReactElement => {
     const href = "href" in props ? props.href : undefined;
 
     const isIcon = (IconLeading || IconTrailing) && !children;
@@ -251,9 +248,10 @@ export const Button: {
         children: commonChildren,
     };
 
-    if ("href" in commonProps) {
-        return <AriaLink {...commonProps} href={disabled ? undefined : href} />;
+    if ("href" in props && props.href !== undefined) {
+        return <AriaLink {...(commonProps as AriaLinkProps)} href={disabled ? undefined : href} />;
     }
 
-    return <AriaButton {...commonProps} type={commonProps.type || "button"} isPending={loading} />;
+    const buttonType = "type" in props ? props.type : undefined;
+    return <AriaButton {...(commonProps as AriaButtonProps)} type={buttonType || "button"} isPending={loading} />;
 };

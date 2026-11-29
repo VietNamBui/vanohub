@@ -101,7 +101,7 @@ export const InputNumberBase = ({
 
             {/* Input field */}
             <AriaInput
-                {...(inputProps as AriaInputProps)}
+                {...(inputProps as unknown as AriaInputProps)}
                 ref={ref}
                 placeholder={placeholder}
                 className={cx(

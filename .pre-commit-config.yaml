@@ -1,0 +1,14 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-staged
+        name: ruff (staged Python)
+        entry: ruff check --
+        language: system
+        types: [python]
+        exclude: (^|/)migrations/
+      - id: eslint-staged
+        name: eslint (staged frontend)
+        entry: bash -c 'cd frontend && exec ./node_modules/.bin/eslint -- "${@#frontend/}"' _
+        language: system
+        files: ^frontend/src/.*\.(ts|tsx|js|jsx|mjs|cjs)$

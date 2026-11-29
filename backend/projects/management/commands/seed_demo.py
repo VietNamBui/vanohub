@@ -1,8 +1,8 @@
 """DỮ LIỆU GIẢ cho môi trường development — KHÔNG phải dữ liệu thật từ CVAT.
 
-    pipenv run python manage.py seed_demo                 # tạo dữ liệu demo
-    pipenv run python manage.py seed_demo --pm admin      # thêm user "admin" làm PM của dữ liệu demo
-    pipenv run python manage.py seed_demo --reset         # xoá dữ liệu demo rồi tạo lại
+    uv run python backend/manage.py seed_demo                 # tạo dữ liệu demo
+    uv run python backend/manage.py seed_demo --pm admin      # thêm user "admin" làm PM của dữ liệu demo
+    uv run python backend/manage.py seed_demo --reset         # xoá dữ liệu demo rồi tạo lại
 
 Mọi tài khoản demo dùng mật khẩu: Demo@12345
 """

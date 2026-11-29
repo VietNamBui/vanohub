@@ -21,10 +21,10 @@ When capabilities, roles, or routes changed, verify exact alignment between:
 
 ## 2. Backend Gates (Requires PostgreSQL 17 Running)
 
-Ensure PostgreSQL 17 is up (`docker compose up -d db`), then run from the repository root using the `backend` Pipenv environment:
+Ensure PostgreSQL 17 is up (`docker compose up -d db`), then run from the repository root (`uv run`; or `cd backend && pipenv run ...` if `.venv` is still Pipenv-managed):
 
 ```bash
-cd backend && pipenv run ruff check ../backend && pipenv run pyright .. && pipenv run python manage.py check && pipenv run python manage.py makemigrations --check --dry-run && pipenv run python manage.py test
+uv run ruff check backend && uv run pyright && uv run python backend/manage.py check && uv run python backend/manage.py makemigrations --check --dry-run && uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75
 ```
 
 All 5 steps must exit `0` with zero pending migrations and zero test failures.
@@ -34,13 +34,19 @@ All 5 steps must exit `0` with zero pending migrations and zero test failures.
 Run from `frontend/`:
 
 ```bash
-cd frontend && npx tsc -b --noEmit && npm run lint && npm run build
+cd frontend && npm test && npx tsc -b --noEmit && npm run lint && npm run build
 ```
 
-## 4. Live Multi-Role Browser Verification (UI / Workflow Changes)
+## 4. Playwright 4-Role E2E & Live Browser Verification
 
-Because `frontend/src` has no automated component or E2E test suite yet, verify UI or workflow edits against running local dev servers (`:8000` and `:5173`) using the `browser` subagent (`/browser`):
+Run the automated 4-role Playwright suite from repo root (`uv sync --group dev --group e2e` + `uv run playwright install --with-deps chromium` once):
 
-1. Seed demo accounts if needed: `cd backend && pipenv run python manage.py seed_demo`.
+```bash
+uv run pytest e2e -v
+```
+
+For views outside the `e2e/` suite, verify against running local dev servers (`:8000` and `:5173`) using the `browser` subagent (`/browser`):
+
+1. Seed demo accounts if needed: `uv run python backend/manage.py seed_demo`.
 2. Exercise affected screens under the relevant roles (`PM`, `QC2`, `QC1`, `Annotator`).
 3. Confirm zero uncaught console errors, expected capability gating, and proper `404` / error toast handling.

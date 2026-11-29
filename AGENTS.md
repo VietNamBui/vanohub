@@ -53,12 +53,11 @@ docker compose up -d db
 cp backend/.env.example backend/.env
 cp frontend/.env.example frontend/.env
 
-# 3. Backend dependencies, migrations, optional demo seed, server (:8000)
-cd backend
-pipenv install --dev
-pipenv run python manage.py migrate
-pipenv run python manage.py seed_demo
-pipenv run python manage.py runserver
+# 3. Backend dependencies (`uv` in repo root), migrations, optional demo seed, server (:8000)
+uv sync --group dev
+uv run python backend/manage.py migrate
+uv run python backend/manage.py seed_demo
+uv run python backend/manage.py runserver
 
 # 4. Frontend dependencies and dev server (:5173)
 cd frontend
@@ -71,11 +70,13 @@ npm run dev
 Mirror [.github/workflows/ci.yml](./.github/workflows/ci.yml) before concluding any task (or invoke `/verify-vanohub`):
 
 - **Backend (PostgreSQL 17 running):**
-  - `backend/`: `pipenv run ruff check . && pipenv run pyright -p ../pyproject.toml` (CI runs `ruff check backend && pyright` from repo root)
-  - `backend/`: `pipenv run python manage.py check && pipenv run python manage.py makemigrations --check --dry-run && pipenv run python manage.py test`
+  - `uv run ruff check backend && uv run pyright`
+  - `uv run python backend/manage.py check && uv run python backend/manage.py makemigrations --check --dry-run`
+  - `uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75`
 - **Frontend (`frontend/`):**
   - `npm test && npx tsc -b --noEmit && npm run lint && npm run build`
-- **Live UI (Vitest `npm test` covers unit tests for shared helpers/types only — no component/E2E suite):** When modifying routes, `RequireCap` guards, forms, drawers, or workflow transitions, verify affected views live in a browser across relevant roles (`PM`, `QC2`, `QC1`, `Annotator`).
+- **Playwright E2E (`e2e/`):**
+  - `uv sync --group dev --group e2e && uv run pytest e2e -v` (covers 4-role capability guards, `404` isolation, `confirm-qc2`, and QC2 pass; run `/browser` for additional ad-hoc UI checks).
 
 ## Git & Safety Rules
 
