@@ -683,7 +683,7 @@ class JobHardeningAndSecurityTests(TestCase):
 
         j1 = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1)
         j2 = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1)
-        with patch("jobs.views.schedule_assignee_push") as mock_push:
+        with patch("jobs.views.management.schedule_assignee_push") as mock_push:
             res = self.pm.post(
                 self.f.url("jobs/bulk-assign/"),
                 {"ids": [j1.id, j2.id], "annotator": self.f.ann2.id},
@@ -859,7 +859,7 @@ class JobHardeningAndSecurityTests(TestCase):
     def test_assign_job_locks_user_and_rechecks_role_while_claim_reads_wip_and_team_inside_atomic(self):
         from rest_framework.exceptions import ValidationError as DrfValidationError
 
-        from .views import assign_job
+        from .services import assign_job
 
         job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
         with CaptureQueriesContext(connection) as q_assign:

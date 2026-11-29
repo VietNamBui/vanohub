@@ -1,3 +1,6 @@
+from typing import Any
+
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
@@ -85,7 +88,7 @@ class JobSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_qc2(self, job):
+    def get_qc2(self, job) -> dict[str, Any] | None:
         """QC2 gắn với mẫu audit, không gắn cứng vào job: chỉ job được lấy mẫu trong audit đang mở mới có auditor."""
         sample = _open_sample(job)
         if sample is None:
@@ -97,7 +100,7 @@ class JobSerializer(serializers.ModelSerializer):
             "auditor": UserBriefSerializer(sample.auditor).data if sample.auditor else None,
         }
 
-    def get_open_error_count(self, job):
+    def get_open_error_count(self, job) -> int:
         active_round = max(job.total_rework_rounds, job.rework_round) - 1
         if active_round < 0 or job.status not in (JobStatus.REWORK, JobStatus.ANNOTATING):
             return 0
@@ -165,6 +168,7 @@ class JobDetailSerializer(JobSerializer):
         fields = JobSerializer.Meta.fields + ["timeline"]
         read_only_fields = fields
 
+    @extend_schema_field(ActivityLogSerializer(many=True))
     def get_timeline(self, job):
         return ActivityLogSerializer(job.events.select_related("actor").order_by("created_at", "id"), many=True).data
 

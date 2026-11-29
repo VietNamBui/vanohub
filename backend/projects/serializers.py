@@ -73,20 +73,20 @@ class ProjectListSerializer(serializers.ModelSerializer):
             "progress_percent",
         ]
 
-    def get_my_roles(self, project):
+    def get_my_roles(self, project) -> list[str]:
         roles = [a.role for a in project.my_assignments]
         request = self.context.get("request")
         if request and getattr(request.user, "is_superuser", False):
             roles.append(Role.PROJECT_MANAGER)
         return sorted(expand_roles(roles))
 
-    def get_project_managers(self, project):
+    def get_project_managers(self, project) -> list[dict[str, Any]]:
         pms = getattr(project, "pm_assignments", None)
         if pms is None:
             pms = project.role_assignments.filter(role=Role.PROJECT_MANAGER).select_related("user")
         return [UserBriefSerializer(a.user).data for a in pms]
 
-    def get_progress_percent(self, project):
+    def get_progress_percent(self, project) -> float:
         total = getattr(project, "job_count", 0) or 0
         done = getattr(project, "done_count", 0) or 0
         return round(done * 100 / total, 1) if total else 0.0
@@ -116,17 +116,17 @@ class ProjectDetailSerializer(ProjectListSerializer):
             roles[assignment.user_id].add(assignment.role)
         return roles
 
-    def get_member_counts(self, project):
+    def get_member_counts(self, project) -> dict[str, int]:
         """Số người theo từng vai trò có hiệu lực. PM được tính cả vào QC2."""
         counts: Counter[str] = Counter()
         for roles in self._roles_by_user(project).values():
             counts.update(expand_roles(roles))
         return dict(counts)
 
-    def get_member_total(self, project):
+    def get_member_total(self, project) -> int:
         return len(self._roles_by_user(project))
 
-    def get_my_capabilities(self, project):
+    def get_my_capabilities(self, project) -> list[str]:
         """Frontend dùng để ẩn/hiện menu. Backend vẫn tự kiểm tra lại ở từng API."""
         return sorted(get_project_capabilities(self.context["request"].user, project))
 
@@ -401,7 +401,7 @@ class BatchSerializer(ProjectScopedSerializer):
             "qc2_confirmed_at",
         ]
 
-    def get_ready_for_qc2_confirm(self, batch):
+    def get_ready_for_qc2_confirm(self, batch) -> bool:
         if batch.status != DataStatus.ACTIVE or batch.dataset.status != DataStatus.ACTIVE:
             return False
         qc1_passed = getattr(batch, "qc1_passed_count", 0) or 0
@@ -490,7 +490,7 @@ class DeliverySerializer(ProjectScopedSerializer):
                 }
         return fields
 
-    def get_is_on_time(self, delivery):
+    def get_is_on_time(self, delivery) -> bool | None:
         deadline = delivery.batch.deadline if delivery.batch_id else None
         if deadline is None or delivery.delivered_at is None:
             return None

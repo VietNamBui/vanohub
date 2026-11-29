@@ -146,3 +146,21 @@ rules:
     patterns:
       - pattern: "<$EL ... dangerouslySetInnerHTML={{ __html: $VAL }} ... />"
       - pattern-not: "<$EL ... dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(...) }} ... />"
+
+  - id: vanohub.backend.no-cross-app-views-import
+    languages: [python]
+    severity: ERROR
+    message: "Do not import from another domain app's views module; move shared helpers to services/queries or accounts."
+    metadata:
+      category: architecture
+      confidence: HIGH
+    paths:
+      include:
+        - "/backend/**"
+        - "/.semgrep/**"
+      exclude:
+        - "**/urls.py"
+        - "**/tests.py"
+        - "**/test_*.py"
+        - "**/*_test.py"
+    pattern-regex: "^\\s*from\\s+(?:accounts|analytics|cvat_integration|jobs|projects|quality|teams)\\.views\\b"

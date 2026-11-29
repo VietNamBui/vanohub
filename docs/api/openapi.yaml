@@ -1,0 +1,6169 @@
+openapi: 3.0.3
+info:
+  title: VanoHub API
+  version: 1.0.0
+  description: VanoHub data-annotation operations platform REST API.
+paths:
+  /api/auth/logout/:
+    post:
+      operationId: accounts_auth_logout_create
+      description: POST /api/auth/logout/ — tăng token_version để thu hồi mọi JWT
+        hiện tại.
+      tags:
+      - accounts
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/auth/me/:
+    get:
+      operationId: accounts_auth_me_retrieve
+      description: |-
+        Đọc hoặc cập nhật hồ sơ & tuỳ chọn thông báo của user đang đăng nhập.
+
+        Không khai báo permission_classes → dùng mặc định IsAuthenticated trong settings.
+      tags:
+      - accounts
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUser'
+          description: ''
+    patch:
+      operationId: accounts_auth_me_partial_update
+      description: |-
+        Đọc hoặc cập nhật hồ sơ & tuỳ chọn thông báo của user đang đăng nhập.
+
+        Không khai báo permission_classes → dùng mặc định IsAuthenticated trong settings.
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdateRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdateRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedProfileUpdateRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CurrentUser'
+          description: ''
+  /api/auth/me/password/:
+    post:
+      operationId: accounts_auth_me_password_create
+      description: |-
+        POST /api/auth/me/password/ — người dùng tự đổi mật khẩu.
+
+        Đổi xong thì xoá bản mã hoá của mật khẩu tạm → PM không còn xem được mật khẩu nữa.
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ChangePasswordRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/auth/token/:
+    post:
+      operationId: accounts_auth_token_create
+      description: Đăng nhập JWT kèm giới hạn tốc độ chống dò mật khẩu.
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VanoHubTokenObtainPairRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/VanoHubTokenObtainPairRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VanoHubTokenObtainPairRequest'
+        required: true
+      responses:
+        '200':
+          description: No response body
+  /api/auth/token/refresh/:
+    post:
+      operationId: accounts_auth_token_refresh_create
+      description: |-
+        Takes a refresh type JSON web token and returns an access type JSON web
+        token if the refresh token is valid.
+      tags:
+      - accounts
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VanoHubTokenRefreshRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/VanoHubTokenRefreshRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/VanoHubTokenRefreshRequest'
+        required: true
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VanoHubTokenRefresh'
+          description: ''
+  /api/cvat/link/:
+    get:
+      operationId: cvat_link_retrieve
+      description: |-
+        /api/cvat/link/ — liên kết tài khoản CVAT của CHÍNH người đang đăng nhập.
+
+        POST {"token": "<CVAT Personal Access Token>"}: VanoHub gọi CVAT /users/self bằng token đó
+        để biết token thuộc user CVAT nào, lưu ID + username rồi BỎ token (không lưu).
+      tags:
+      - cvat
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    post:
+      operationId: cvat_link_create
+      description: |-
+        /api/cvat/link/ — liên kết tài khoản CVAT của CHÍNH người đang đăng nhập.
+
+        POST {"token": "<CVAT Personal Access Token>"}: VanoHub gọi CVAT /users/self bằng token đó
+        để biết token thuộc user CVAT nào, lưu ID + username rồi BỎ token (không lưu).
+      tags:
+      - cvat
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: {}
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    delete:
+      operationId: cvat_link_destroy
+      description: |-
+        /api/cvat/link/ — liên kết tài khoản CVAT của CHÍNH người đang đăng nhập.
+
+        POST {"token": "<CVAT Personal Access Token>"}: VanoHub gọi CVAT /users/self bằng token đó
+        để biết token thuộc user CVAT nào, lưu ID + username rồi BỎ token (không lưu).
+      tags:
+      - cvat
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/cvat/status/:
+    get:
+      operationId: cvat_status_retrieve
+      description: GET /api/cvat/status/ — kiểm tra VanoHub có gọi được CVAT không
+        (không trả thông tin bí mật).
+      tags:
+      - cvat
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/cvat/sync-organizations/:
+    post:
+      operationId: cvat_sync_organizations_create
+      description: |-
+        POST /api/cvat/sync-organizations/ — kéo CVAT organization (và vai trò thành viên) về VanoHub.
+
+        Chỉ PM (của ít nhất một organization) hoặc superuser được kích hoạt; non-superuser chỉ thấy
+        kết quả của các organization mà mình thuộc về.
+      tags:
+      - cvat
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/:
+    get:
+      operationId: projects_list
+      description: /api/projects/ — Người dùng xem organization của mình; PM tạo/sửa
+        organization & gán PM.
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProjectList'
+          description: ''
+    post:
+      operationId: projects_create
+      description: /api/projects/ — Người dùng xem organization của mình; PM tạo/sửa
+        organization & gán PM.
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ProjectWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProjectWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectWrite'
+          description: ''
+  /api/projects/{id}/:
+    get:
+      operationId: projects_retrieve
+      description: /api/projects/ — Người dùng xem organization của mình; PM tạo/sửa
+        organization & gán PM.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectDetail'
+          description: ''
+    put:
+      operationId: projects_update
+      description: /api/projects/ — Người dùng xem organization của mình; PM tạo/sửa
+        organization & gán PM.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProjectWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ProjectWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ProjectWriteRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectWrite'
+          description: ''
+    patch:
+      operationId: projects_partial_update
+      description: /api/projects/ — Người dùng xem organization của mình; PM tạo/sửa
+        organization & gán PM.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProjectWriteRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedProjectWriteRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedProjectWriteRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectWrite'
+          description: ''
+  /api/projects/{project_id}/activity/:
+    get:
+      operationId: projects_activity_list
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedActivityLogList'
+          description: ''
+  /api/projects/{project_id}/activity/{id}/:
+    get:
+      operationId: projects_activity_retrieve
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ActivityLog'
+          description: ''
+  /api/projects/{project_id}/annotator/analytics/:
+    get:
+      operationId: analytics_projects_annotator_analytics_retrieve
+      description: GET /api/projects/{id}/annotator/analytics/?range=7d|30d|week —
+        Phân tích cá nhân P2 (PQ01, KPI10).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/annotator/dashboard/:
+    get:
+      operationId: analytics_projects_annotator_dashboard_retrieve
+      description: GET /api/projects/{id}/annotator/dashboard/?period=day|week|month
+        — dashboard cá nhân của Annotator.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/annotator/jobs/:
+    get:
+      operationId: jobs_projects_annotator_jobs_list
+      description: 'Không gian làm việc của Annotator: chỉ thấy và thao tác trên job
+        được giao cho mình.'
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJobList'
+          description: ''
+  /api/projects/{project_id}/annotator/jobs/{id}/:
+    get:
+      operationId: jobs_projects_annotator_jobs_retrieve
+      description: 'Không gian làm việc của Annotator: chỉ thấy và thao tác trên job
+        được giao cho mình.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDetail'
+          description: ''
+  /api/projects/{project_id}/annotator/jobs/{id}/start/:
+    post:
+      operationId: jobs_projects_annotator_jobs_start_create
+      description: Bắt đầu gán nhãn hoặc bắt đầu sửa Rework (PENDING_ANNOTATION /
+        REWORK -> ANNOTATING).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/annotator/jobs/{id}/submit/:
+    post:
+      operationId: jobs_projects_annotator_jobs_submit_create
+      description: Nộp bài sang hàng chờ QC1 (ANNOTATING -> PENDING_QC1).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/annotator/jobs/claim/:
+    post:
+      operationId: jobs_projects_annotator_jobs_claim_create
+      description: Nhận job mới từ hàng chờ chưa phân công (tôn trọng giới hạn số
+        job đang giữ).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/annotator/requests/:
+    get:
+      operationId: jobs_projects_annotator_requests_list
+      description: 'Yêu cầu của Annotator: phản hồi lỗi QC & báo dữ liệu bị chặn.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AnnotatorRequest'
+          description: ''
+    post:
+      operationId: jobs_projects_annotator_requests_create
+      description: 'Yêu cầu của Annotator: phản hồi lỗi QC & báo dữ liệu bị chặn.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnotatorRequest'
+          description: ''
+  /api/projects/{project_id}/annotator/requests/{id}/:
+    get:
+      operationId: jobs_projects_annotator_requests_retrieve
+      description: 'Yêu cầu của Annotator: phản hồi lỗi QC & báo dữ liệu bị chặn.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnotatorRequest'
+          description: ''
+  /api/projects/{project_id}/annotator/requests/{id}/resolve/:
+    post:
+      operationId: jobs_projects_annotator_requests_resolve_create
+      description: PM kết luận yêu cầu (RESOLVED hoặc REJECTED); nếu chấp nhận error_dispute
+        thì gỡ lỗi / phán quyết issue.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnnotatorRequest'
+          description: ''
+  /api/projects/{project_id}/annotator/search/:
+    get:
+      operationId: jobs_projects_annotator_search_retrieve
+      description: GET /api/projects/{id}/annotator/search/?q=... — Tìm kiếm nhanh
+        (⌘K) trong phạm vi job của Annotator.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/announcements/:
+    get:
+      operationId: projects_announcements_list
+      description: PM gửi thông báo; mọi người trong organization đọc thông báo dành
+        cho vai trò/team của mình.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Announcement'
+          description: ''
+    post:
+      operationId: projects_announcements_create
+      description: PM gửi thông báo; mọi người trong organization đọc thông báo dành
+        cho vai trò/team của mình.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnnouncementRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AnnouncementRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AnnouncementRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Announcement'
+          description: ''
+  /api/projects/{project_id}/audit-samples/:
+    get:
+      operationId: quality_projects_audit_samples_list
+      description: 'Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM
+        phân auditor.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/AuditSample'
+          description: ''
+  /api/projects/{project_id}/audit-samples/{id}/:
+    get:
+      operationId: quality_projects_audit_samples_retrieve
+      description: 'Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM
+        phân auditor.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditSample'
+          description: ''
+  /api/projects/{project_id}/audit-samples/{id}/assign/:
+    post:
+      operationId: quality_projects_audit_samples_assign_create
+      description: PM phân (lại) auditor cho một lượt QC2 đang chờ.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditSample'
+          description: ''
+  /api/projects/{project_id}/audit-samples/{id}/pass/:
+    post:
+      operationId: quality_projects_audit_samples_pass_create
+      description: 'Thực hiện QC2 theo frame: Pass / Reject từng lượt audit và PM
+        phân auditor.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditSample'
+          description: ''
+  /api/projects/{project_id}/audit-samples/{id}/reject/:
+    post:
+      operationId: quality_projects_audit_samples_reject_create
+      description: Reject → ghi lỗi cấu trúc, job về Rework, tăng vòng rework, vượt
+        ngưỡng thì Escalated.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AuditSampleRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditSample'
+          description: ''
+  /api/projects/{project_id}/audit-strategy/:
+    get:
+      operationId: quality_projects_audit_strategy_retrieve
+      description: |-
+        GET /api/projects/{id}/audit-strategy/ — quy tắc QC2 đang áp dụng (chỉ PM).
+
+        QC2 kiểm MỌI job qua QC1, mỗi job ngẫu nhiên sampling_rate % số frame (làm tròn lên, ít nhất 1).
+        PM sửa tỉ lệ qua /settings/. Kèm lịch sử thay đổi và thống kê lượt QC2.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/audits/:
+    get:
+      operationId: quality_projects_audits_list
+      description: |-
+        Các đợt QC2 theo task — CHỈ ĐỌC.
+
+        Đợt QC2 tự tạo khi job đầu tiên của task vào Chờ QC2 (quality/qc2.py) và tự chốt khi task bàn giao.
+        PM (Cap.MANAGE_AUDITS / Cap.VIEW_DASHBOARD) thấy mọi đợt; QC2 chuyên trách chỉ thấy đợt có lượt của mình.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Audit'
+          description: ''
+  /api/projects/{project_id}/audits/{id}/:
+    get:
+      operationId: quality_projects_audits_retrieve
+      description: |-
+        Các đợt QC2 theo task — CHỈ ĐỌC.
+
+        Đợt QC2 tự tạo khi job đầu tiên của task vào Chờ QC2 (quality/qc2.py) và tự chốt khi task bàn giao.
+        PM (Cap.MANAGE_AUDITS / Cap.VIEW_DASHBOARD) thấy mọi đợt; QC2 chuyên trách chỉ thấy đợt có lượt của mình.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Audit'
+          description: ''
+  /api/projects/{project_id}/batches/:
+    get:
+      operationId: projects_batches_list
+      description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
+        PM đặt deadline, team, khoá/mở, xác nhận QC2.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Batch'
+          description: ''
+  /api/projects/{project_id}/batches/{id}/:
+    get:
+      operationId: projects_batches_retrieve
+      description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
+        PM đặt deadline, team, khoá/mở, xác nhận QC2.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+          description: ''
+    put:
+      operationId: projects_batches_update
+      description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
+        PM đặt deadline, team, khoá/mở, xác nhận QC2.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+          description: ''
+    patch:
+      operationId: projects_batches_partial_update
+      description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
+        PM đặt deadline, team, khoá/mở, xác nhận QC2.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedBatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedBatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedBatchRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+          description: ''
+  /api/projects/{project_id}/batches/{id}/confirm-qc2/:
+    post:
+      operationId: projects_batches_confirm_qc2_create
+      description: PM xác nhận chuyển cả task sang QC2 khi 100% job trong task đã
+        đạt QC1 (không có job khoá).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+          description: ''
+  /api/projects/{project_id}/batches/{id}/lock/:
+    post:
+      operationId: projects_batches_lock_create
+      description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
+        PM đặt deadline, team, khoá/mở, xác nhận QC2.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+          description: ''
+  /api/projects/{project_id}/batches/{id}/unlock/:
+    post:
+      operationId: projects_batches_unlock_create
+      description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
+        PM đặt deadline, team, khoá/mở, xác nhận QC2.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/BatchRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Batch'
+          description: ''
+  /api/projects/{project_id}/cvat-sync/:
+    post:
+      operationId: projects_cvat_sync_create
+      description: 'POST /api/projects/{id}/cvat-sync/ {"count_objects": bool} — kéo
+        project / task / job của organization từ CVAT.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SyncCvatRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/SyncCvatRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/SyncCvatRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/datasets/:
+    get:
+      operationId: projects_datasets_list
+      description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
+        VanoHub: tạo trên CVAT rồi đồng bộ về.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Dataset'
+          description: ''
+  /api/projects/{project_id}/datasets/{id}/:
+    get:
+      operationId: projects_datasets_retrieve
+      description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
+        VanoHub: tạo trên CVAT rồi đồng bộ về.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+          description: ''
+    put:
+      operationId: projects_datasets_update
+      description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
+        VanoHub: tạo trên CVAT rồi đồng bộ về.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+          description: ''
+    patch:
+      operationId: projects_datasets_partial_update
+      description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
+        VanoHub: tạo trên CVAT rồi đồng bộ về.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDatasetRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDatasetRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDatasetRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+          description: ''
+  /api/projects/{project_id}/datasets/{id}/labels/:
+    get:
+      operationId: projects_datasets_labels_retrieve
+      description: Bộ nhãn của CVAT project (đặt trên CVAT) — chỉ đọc.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+          description: ''
+  /api/projects/{project_id}/datasets/{id}/lock/:
+    post:
+      operationId: projects_datasets_lock_create
+      description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
+        VanoHub: tạo trên CVAT rồi đồng bộ về.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+          description: ''
+  /api/projects/{project_id}/datasets/{id}/unlock/:
+    post:
+      operationId: projects_datasets_unlock_create
+      description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
+        VanoHub: tạo trên CVAT rồi đồng bộ về.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DatasetRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Dataset'
+          description: ''
+  /api/projects/{project_id}/deliveries/:
+    get:
+      operationId: projects_deliveries_list
+      description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
+        bị khoá, không còn lượt QC2 chờ kiểm.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Delivery'
+          description: ''
+    post:
+      operationId: projects_deliveries_create
+      description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
+        bị khoá, không còn lượt QC2 chờ kiểm.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeliveryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeliveryRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+          description: ''
+  /api/projects/{project_id}/deliveries/{id}/:
+    put:
+      operationId: projects_deliveries_update
+      description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
+        bị khoá, không còn lượt QC2 chờ kiểm.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeliveryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeliveryRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+          description: ''
+    patch:
+      operationId: projects_deliveries_partial_update
+      description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
+        bị khoá, không còn lượt QC2 chờ kiểm.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedDeliveryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedDeliveryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedDeliveryRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+          description: ''
+  /api/projects/{project_id}/deliveries/candidates/:
+    get:
+      operationId: projects_deliveries_candidates_retrieve
+      description: Các task chưa bàn giao + mức độ sẵn sàng + trạng thái hạn bàn giao
+        (DH07).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+          description: ''
+  /api/projects/{project_id}/error-categories/:
+    get:
+      operationId: quality_projects_error_categories_list
+      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
+        is_active=false.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ErrorCategory'
+          description: ''
+    post:
+      operationId: quality_projects_error_categories_create
+      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
+        is_active=false.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ErrorCategoryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ErrorCategoryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ErrorCategoryRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCategory'
+          description: ''
+  /api/projects/{project_id}/error-categories/{id}/:
+    put:
+      operationId: quality_projects_error_categories_update
+      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
+        is_active=false.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ErrorCategoryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/ErrorCategoryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/ErrorCategoryRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCategory'
+          description: ''
+    patch:
+      operationId: quality_projects_error_categories_partial_update
+      description: Danh mục lỗi. Không xoá (lỗi đã ghi đang tham chiếu) — tắt bằng
+        is_active=false.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedErrorCategoryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedErrorCategoryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedErrorCategoryRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorCategory'
+          description: ''
+  /api/projects/{project_id}/guidelines/:
+    get:
+      operationId: projects_guidelines_list
+      description: Mỗi lần lưu tạo phiên bản mới; không sửa phiên bản cũ → giữ được
+        lịch sử.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Guideline'
+          description: ''
+    post:
+      operationId: projects_guidelines_create
+      description: Mỗi lần lưu tạo phiên bản mới; không sửa phiên bản cũ → giữ được
+        lịch sử.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GuidelineRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/GuidelineRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/GuidelineRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Guideline'
+          description: ''
+  /api/projects/{project_id}/issues/:
+    get:
+      operationId: quality_projects_issues_list
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJobIssueList'
+          description: ''
+  /api/projects/{project_id}/issues/{id}/:
+    get:
+      operationId: quality_projects_issues_retrieve
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobIssue'
+          description: ''
+  /api/projects/{project_id}/issues/{id}/address/:
+    post:
+      operationId: quality_projects_issues_address_create
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobIssue'
+          description: ''
+  /api/projects/{project_id}/issues/{id}/dispute/:
+    post:
+      operationId: quality_projects_issues_dispute_create
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobIssue'
+          description: ''
+  /api/projects/{project_id}/issues/{id}/reopen/:
+    post:
+      operationId: quality_projects_issues_reopen_create
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobIssue'
+          description: ''
+  /api/projects/{project_id}/issues/{id}/resolve/:
+    post:
+      operationId: quality_projects_issues_resolve_create
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobIssue'
+          description: ''
+  /api/projects/{project_id}/issues/{id}/rule/:
+    post:
+      operationId: quality_projects_issues_rule_create
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobIssue'
+          description: ''
+  /api/projects/{project_id}/issues/import/:
+    post:
+      operationId: quality_projects_issues_import_create
+      description: Quản lý và đồng bộ CVAT JobIssue theo 4 vai trò (PQ01 + luật bốn
+        mắt).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobIssue'
+          description: ''
+  /api/projects/{project_id}/job-queue/:
+    get:
+      operationId: jobs_projects_job_queue_retrieve
+      description: GET /api/projects/{id}/job-queue/ — Data Queue tổng hợp số lượng
+        job theo stage.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/jobs/:
+    get:
+      operationId: jobs_projects_jobs_list
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJobList'
+          description: ''
+  /api/projects/{project_id}/jobs/{id}/:
+    get:
+      operationId: jobs_projects_jobs_retrieve
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDetail'
+          description: ''
+  /api/projects/{project_id}/jobs/{id}/assign/:
+    post:
+      operationId: jobs_projects_jobs_assign_create
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/{id}/deadline/:
+    post:
+      operationId: jobs_projects_jobs_deadline_create
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/{id}/lock/:
+    post:
+      operationId: jobs_projects_jobs_lock_create
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/{id}/resolve-escalation/:
+    post:
+      operationId: jobs_projects_jobs_resolve_escalation_create
+      description: 'PM xử lý job Escalated: giao cho annotator khác (tuỳ chọn), gỡ
+        cờ escalated và unpin thông báo.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/{id}/unlock/:
+    post:
+      operationId: jobs_projects_jobs_unlock_create
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/bulk-assign/:
+    post:
+      operationId: jobs_projects_jobs_bulk_assign_create
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/bulk-deadline/:
+    post:
+      operationId: jobs_projects_jobs_bulk_deadline_create
+      description: Danh sách & chi tiết Job cấp organization (PM).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/jobs/bulk-move-batch/:
+    post:
+      operationId: jobs_projects_jobs_bulk_move_batch_create
+      description: Chuyển hàng loạt job nội bộ sang một task đích trong cùng organization
+        (chặn job liên kết CVAT).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - jobs
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/member-performance/:
+    get:
+      operationId: analytics_projects_member_performance_retrieve
+      description: GET /api/projects/{id}/member-performance/ — hiệu suất từng annotator
+        theo đúng actor (SL04).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/members/:
+    get:
+      operationId: projects_members_retrieve
+      description: |-
+        GET  /api/projects/{id}/members/ — người trong organization, vai trò, team, số job đang giữ.
+        POST /api/projects/{id}/members/ — PM tạo tài khoản mới cho thành viên (hệ thống sinh mật khẩu tạm).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+    post:
+      operationId: projects_members_create
+      description: |-
+        GET  /api/projects/{id}/members/ — người trong organization, vai trò, team, số job đang giữ.
+        POST /api/projects/{id}/members/ — PM tạo tài khoản mới cho thành viên (hệ thống sinh mật khẩu tạm).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMemberRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CreateMemberRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CreateMemberRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+        '201':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/members/{user_id}/credential/:
+    get:
+      operationId: projects_members_credential_retrieve
+      description: GET /api/projects/{id}/members/{user_id}/credential/ — PM xem tài
+        khoản + mật khẩu tạm của thành viên.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/members/{user_id}/reset-password/:
+    post:
+      operationId: projects_members_reset_password_create
+      description: POST /api/projects/{id}/members/{user_id}/reset-password/ — cấp
+        lại mật khẩu tạm.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/members/{user_id}/roles/:
+    post:
+      operationId: projects_members_roles_create
+      description: 'POST /api/projects/{id}/members/{user_id}/roles/ {"role": "qc1"}
+        — gán thêm vai trò cho thành viên.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddMemberRoleRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AddMemberRoleRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AddMemberRoleRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/members/{user_id}/roles/{role}/:
+    delete:
+      operationId: projects_members_roles_destroy
+      description: DELETE /api/projects/{id}/members/{user_id}/roles/{role}/ — gỡ
+        một vai trò của thành viên.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - in: path
+        name: role
+        schema:
+          type: string
+        required: true
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/notifications/:
+    get:
+      operationId: projects_notifications_retrieve
+      description: GET /api/projects/{id}/notifications/ — Thông báo hợp nhất (sự
+        kiện cá nhân, cảnh báo hạn, thông báo chung).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/notifications/mark-read/:
+    post:
+      operationId: projects_notifications_mark_read_create
+      description: POST /api/projects/{id}/notifications/mark-read/ — Đánh dấu đã
+        đọc (một hoặc tất cả).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: {}
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              additionalProperties: {}
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: {}
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/overview/:
+    get:
+      operationId: analytics_projects_overview_retrieve
+      description: GET /api/projects/{id}/overview/?period=day|week|month
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/permission-matrix/:
+    get:
+      operationId: projects_permission_matrix_retrieve
+      description: GET /api/projects/{id}/permission-matrix/ — ma trận quyền đang
+        áp dụng (chỉ đọc).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/qc1-summary/:
+    get:
+      operationId: analytics_projects_qc1_summary_retrieve
+      description: GET /api/projects/{id}/qc1-summary/?period=day|week|month — dashboard
+        Level 1 QC.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/qc1/jobs/:
+    get:
+      operationId: quality_projects_qc1_jobs_list
+      description: |-
+        Không gian làm việc Level 1 QC:
+        xem hàng chờ QC1 (chặn chặt theo team ở pool), nhận kiểm tra, Pass hoặc Reject trả về Rework.
+      parameters:
+      - name: page
+        required: false
+        in: query
+        description: A page number within the paginated result set.
+        schema:
+          type: integer
+      - name: page_size
+        required: false
+        in: query
+        description: Number of results to return per page.
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedJobList'
+          description: ''
+  /api/projects/{project_id}/qc1/jobs/{id}/:
+    get:
+      operationId: quality_projects_qc1_jobs_retrieve
+      description: |-
+        Không gian làm việc Level 1 QC:
+        xem hàng chờ QC1 (chặn chặt theo team ở pool), nhận kiểm tra, Pass hoặc Reject trả về Rework.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobDetail'
+          description: ''
+  /api/projects/{project_id}/qc1/jobs/{id}/pass/:
+    post:
+      operationId: quality_projects_qc1_jobs_pass_create
+      description: 'Duyệt đạt QC1 (Hybrid A2: QC1_PASSED trước confirm-qc2, PENDING_QC2
+        + auto sample sau confirm-qc2).'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/qc1/jobs/{id}/reject/:
+    post:
+      operationId: quality_projects_qc1_jobs_reject_create
+      description: 'Trả về Rework từ QC1: bắt buộc ghi ít nhất 1 lỗi (ReviewError
+        stage=qc1).'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/qc1/jobs/{id}/start/:
+    post:
+      operationId: quality_projects_qc1_jobs_start_create
+      description: Bắt đầu kiểm tra QC1 (PENDING_QC1 -> QC1_REVIEWING; tự nhận nếu
+        job chưa có qc1_reviewer).
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - quality
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+          description: ''
+  /api/projects/{project_id}/qc2-summary/:
+    get:
+      operationId: analytics_projects_qc2_summary_retrieve
+      description: GET /api/projects/{id}/qc2-summary/ — dashboard QC2 (QC2-01). PM
+        xem toàn dự án, QC2 xem của mình.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/settings/:
+    get:
+      operationId: projects_settings_retrieve
+      description: GET/PATCH /api/projects/{id}/settings/ — cấu hình Rework, Sampling,
+        ngưỡng KPI.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSettings'
+          description: ''
+    patch:
+      operationId: projects_settings_partial_update
+      description: GET/PATCH /api/projects/{id}/settings/ — cấu hình Rework, Sampling,
+        ngưỡng KPI.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedProjectSettingsRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedProjectSettingsRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedProjectSettingsRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectSettings'
+          description: ''
+  /api/projects/{project_id}/team-ranking/:
+    get:
+      operationId: analytics_projects_team_ranking_retrieve
+      description: GET /api/projects/{id}/team-ranking/ — so sánh team theo sản lượng
+        thực tế (SL05, KPI10, không N+1).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - analytics
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/teams/:
+    get:
+      operationId: teams_projects_teams_list
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Team'
+          description: ''
+    post:
+      operationId: teams_projects_teams_create
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+  /api/projects/{project_id}/teams/{id}/:
+    get:
+      operationId: teams_projects_teams_retrieve
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+    put:
+      operationId: teams_projects_teams_update
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+    patch:
+      operationId: teams_projects_teams_partial_update
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedTeamRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/PatchedTeamRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/PatchedTeamRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+    delete:
+      operationId: teams_projects_teams_destroy
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '204':
+          description: No response body
+  /api/projects/{project_id}/teams/{id}/add-member/:
+    post:
+      operationId: teams_projects_teams_add_member_create
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+  /api/projects/{project_id}/teams/{id}/remove-member/:
+    post:
+      operationId: teams_projects_teams_remove_member_create
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+  /api/projects/{project_id}/teams/{id}/set-capacity/:
+    post:
+      operationId: teams_projects_teams_set_capacity_create
+      description: |-
+        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
+
+        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
+        - self.capabilities: các capability của user trong organization.
+        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+  /api/projects/{project_id}/teams/transfer/:
+    post:
+      operationId: teams_projects_teams_transfer_create
+      description: 'Phân roster & luân chuyển: chuyển một người sang team khác trong
+        cùng dự án.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/TeamRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+  /api/projects/{project_id}/teams/workload/:
+    get:
+      operationId: teams_projects_teams_workload_retrieve
+      description: 'Tải công việc từng người (TD10): job đang giữ đúng vai trò, quá
+        hạn, sắp hạn (24h), escalated.'
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - teams
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+          description: ''
+components:
+  schemas:
+    ActivityLog:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        actor:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        action:
+          type: string
+          maxLength: 60
+        target_type:
+          type: string
+          maxLength: 40
+        target_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        target_label:
+          type: string
+          maxLength: 255
+        job:
+          type: integer
+          nullable: true
+        before:
+          nullable: true
+        after:
+          nullable: true
+        note:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - action
+      - actor
+      - created_at
+      - id
+      - target_type
+    AddMemberRoleRequest:
+      type: object
+      properties:
+        role:
+          $ref: '#/components/schemas/GrantableRoleEnum'
+      required:
+      - role
+    AnnotatorRequest:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        job:
+          type: integer
+          readOnly: true
+        job_name:
+          type: string
+          readOnly: true
+        batch_name:
+          type: string
+          readOnly: true
+        review_error:
+          type: integer
+          readOnly: true
+          nullable: true
+        job_issue:
+          type: integer
+          readOnly: true
+          nullable: true
+        job_issue_cvat_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        job_issue_status:
+          type: string
+          readOnly: true
+          default: ''
+        error_category:
+          type: string
+          readOnly: true
+        error_location:
+          type: string
+          readOnly: true
+          default: ''
+        request_type:
+          allOf:
+          - $ref: '#/components/schemas/RequestTypeEnum'
+          readOnly: true
+        request_type_label:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/AnnotatorStatusEnum'
+          readOnly: true
+        status_label:
+          type: string
+          readOnly: true
+        title:
+          type: string
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        progress_note:
+          type: string
+          readOnly: true
+        resolution_note:
+          type: string
+          readOnly: true
+        created_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        handler:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        handler_role:
+          type: string
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        resolved_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - batch_name
+      - created_at
+      - created_by
+      - error_category
+      - error_location
+      - handler
+      - handler_role
+      - id
+      - job
+      - job_issue
+      - job_issue_cvat_id
+      - job_issue_status
+      - job_name
+      - progress_note
+      - reason
+      - request_type
+      - request_type_label
+      - resolution_note
+      - resolved_at
+      - review_error
+      - status
+      - status_label
+      - title
+      - updated_at
+    AnnotatorStatusEnum:
+      enum:
+      - pending_pm
+      - resolved
+      - rejected
+      type: string
+      description: |-
+        * `pending_pm` - Đang chờ PM
+        * `resolved` - Đã giải quyết
+        * `rejected` - Từ chối
+    Announcement:
+      type: object
+      description: Serializer biết organization hiện tại (view truyền vào context["project"]).
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        sender:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        target_roles:
+          description: Rỗng = mọi vai trò
+        target_team:
+          type: integer
+          nullable: true
+        target_team_name:
+          type: string
+          readOnly: true
+        content:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - content
+      - created_at
+      - id
+      - sender
+      - target_team_name
+    AnnouncementRequest:
+      type: object
+      description: Serializer biết organization hiện tại (view truyền vào context["project"]).
+      properties:
+        target_roles:
+          description: Rỗng = mọi vai trò
+        target_team:
+          type: integer
+          nullable: true
+        content:
+          type: string
+          minLength: 1
+      required:
+      - content
+    AppliesToEnum:
+      enum:
+      - qc1
+      - qc2
+      - both
+      type: string
+      description: |-
+        * `qc1` - QC1
+        * `qc2` - QC2
+        * `both` - QC1 & QC2
+    Audit:
+      type: object
+      description: Đợt QC2 của một task (tự tạo / tự chốt).
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        batch:
+          type: integer
+        batch_name:
+          type: string
+          readOnly: true
+        dataset_name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/AuditStatusEnum'
+          default: in_progress
+        sampling_rate:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        completed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        sample_count:
+          type: integer
+          readOnly: true
+        passed:
+          type: integer
+          readOnly: true
+        rejected:
+          type: integer
+          readOnly: true
+        pending:
+          type: integer
+          readOnly: true
+      required:
+      - batch
+      - batch_name
+      - completed_at
+      - created_at
+      - dataset_name
+      - id
+      - passed
+      - pending
+      - rejected
+      - sample_count
+      - sampling_rate
+    AuditSample:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        audit:
+          type: integer
+        audit_status:
+          type: string
+          readOnly: true
+        job:
+          allOf:
+          - $ref: '#/components/schemas/SampleJob'
+          readOnly: true
+        job_name:
+          type: string
+          readOnly: true
+        batch_name:
+          type: string
+          readOnly: true
+        dataset_name:
+          type: string
+          readOnly: true
+        cvat_url:
+          type: string
+          readOnly: true
+        frames: {}
+        rework_round:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        checked_object_count:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+          description: Số cuboid trên các frame được kiểm (chờ định nghĩa khi tách
+            theo frame)
+        auditor:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        result:
+          allOf:
+          - $ref: '#/components/schemas/ResultEnum'
+          default: pending
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        reviewed_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        reviewed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        comment:
+          type: string
+        errors:
+          type: array
+          items:
+            $ref: '#/components/schemas/ReviewError'
+          readOnly: true
+      required:
+      - audit
+      - audit_status
+      - auditor
+      - batch_name
+      - created_at
+      - cvat_url
+      - dataset_name
+      - errors
+      - id
+      - job
+      - job_name
+      - reviewed_at
+      - reviewed_by
+    AuditSampleRequest:
+      type: object
+      properties:
+        audit:
+          type: integer
+        frames: {}
+        rework_round:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        checked_object_count:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+          description: Số cuboid trên các frame được kiểm (chờ định nghĩa khi tách
+            theo frame)
+        result:
+          allOf:
+          - $ref: '#/components/schemas/ResultEnum'
+          default: pending
+        comment:
+          type: string
+      required:
+      - audit
+    AuditStatusEnum:
+      enum:
+      - in_progress
+      - completed
+      type: string
+      description: |-
+        * `in_progress` - Đang audit
+        * `completed` - Đã chốt
+    AuthorStageEnum:
+      enum:
+      - annotator
+      - qc1
+      - qc2
+      type: string
+      description: |-
+        * `` - Không xác định
+        * `annotator` - Annotator
+        * `qc1` - QC1
+        * `qc2` - QC2
+    AuthorityStatusEnum:
+      enum:
+      - valid
+      - rejected_author
+      type: string
+      description: |-
+        * `valid` - Hợp lệ
+        * `rejected_author` - Tác giả không hợp lệ
+    Batch:
+      type: object
+      description: '"Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM
+        đặt deadline và team phụ trách.'
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        dataset:
+          type: integer
+          readOnly: true
+        dataset_name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/DataStatusEnum'
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
+        team:
+          type: integer
+          nullable: true
+        team_name:
+          type: string
+          readOnly: true
+        cvat_task_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        source_missing:
+          type: boolean
+          readOnly: true
+          description: True nếu CVAT task không còn tồn tại ở lần đồng bộ gần nhất
+        last_synced_at:
+          type: string
+          format: date-time
+          readOnly: true
+        last_sync_status:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/LastSyncStatusEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        last_sync_error:
+          type: string
+          readOnly: true
+        qc2_confirmed_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        qc2_confirmed_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        job_count:
+          type: integer
+          readOnly: true
+          default: 0
+        done_count:
+          type: integer
+          readOnly: true
+          default: 0
+        qc1_passed_count:
+          type: integer
+          readOnly: true
+          default: 0
+        blocking_qc2_count:
+          type: integer
+          readOnly: true
+          default: 0
+        pending_qc2_count:
+          type: integer
+          readOnly: true
+          default: 0
+        escalated_count:
+          type: integer
+          readOnly: true
+          default: 0
+        pending_qc2_samples:
+          type: integer
+          readOnly: true
+          default: 0
+        locked_jobs:
+          type: integer
+          readOnly: true
+          default: 0
+        ready_for_qc2_confirm:
+          type: boolean
+          readOnly: true
+      required:
+      - blocking_qc2_count
+      - created_at
+      - cvat_task_id
+      - dataset
+      - dataset_name
+      - done_count
+      - escalated_count
+      - id
+      - job_count
+      - last_sync_error
+      - last_sync_status
+      - last_synced_at
+      - locked_jobs
+      - name
+      - pending_qc2_count
+      - pending_qc2_samples
+      - qc1_passed_count
+      - qc2_confirmed_at
+      - qc2_confirmed_by
+      - ready_for_qc2_confirm
+      - source_missing
+      - status
+      - team_name
+    BatchRequest:
+      type: object
+      description: '"Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM
+        đặt deadline và team phụ trách.'
+      properties:
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
+        team:
+          type: integer
+          nullable: true
+    BlankEnum:
+      enum:
+      - ''
+    ChangePasswordRequest:
+      type: object
+      description: Đổi mật khẩu cho người đang đăng nhập và xoá mật khẩu tạm (nếu
+        có).
+      properties:
+        current_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - current_password
+      - new_password
+    CreateMemberRequest:
+      type: object
+      properties:
+        full_name:
+          type: string
+          minLength: 1
+          maxLength: 150
+        username:
+          oneOf:
+          - type: string
+            pattern: ^[A-Za-z0-9_.-]{3,150}$
+          - type: string
+            maxLength: 0
+        email:
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        roles:
+          type: array
+          items:
+            $ref: '#/components/schemas/GrantableRoleEnum'
+        team:
+          type: integer
+          nullable: true
+      required:
+      - full_name
+      - roles
+    CurrentUser:
+      type: object
+      description: Thông tin của người đang đăng nhập, dùng cho GET/PATCH /api/auth/me/.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        first_name:
+          type: string
+          maxLength: 150
+        last_name:
+          type: string
+          maxLength: 150
+        full_name:
+          type: string
+          readOnly: true
+        email:
+          title: Email address
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        avatar_url:
+          type: string
+        timezone_name:
+          type: string
+          maxLength: 64
+        notify_rework:
+          type: boolean
+        notify_deadline:
+          type: boolean
+        notify_request_updates:
+          type: boolean
+        notify_qc_pass:
+          type: boolean
+        is_pm:
+          type: boolean
+          readOnly: true
+        cvat_linked:
+          type: boolean
+          readOnly: true
+        cvat_username:
+          type: string
+          nullable: true
+          readOnly: true
+        role_assignments:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoleAssignment'
+          readOnly: true
+        projects:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+      required:
+      - cvat_linked
+      - cvat_username
+      - full_name
+      - id
+      - is_pm
+      - projects
+      - role_assignments
+      - username
+    DataStatusEnum:
+      enum:
+      - active
+      - locked
+      - delivered
+      type: string
+      description: |-
+        * `active` - Đang xử lý
+        * `locked` - Đã khoá
+        * `delivered` - Đã bàn giao
+    Dataset:
+      type: object
+      description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
+        VanoHub chỉ sửa mô tả, khoá / mở khoá.'
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        description:
+          type: string
+        status:
+          allOf:
+          - $ref: '#/components/schemas/DataStatusEnum'
+          readOnly: true
+        cvat_project_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        last_synced_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        task_count:
+          type: integer
+          readOnly: true
+          default: 0
+        job_count:
+          type: integer
+          readOnly: true
+          default: 0
+        done_count:
+          type: integer
+          readOnly: true
+          default: 0
+      required:
+      - created_at
+      - cvat_project_id
+      - done_count
+      - id
+      - job_count
+      - last_synced_at
+      - name
+      - status
+      - task_count
+    DatasetRequest:
+      type: object
+      description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
+        VanoHub chỉ sửa mô tả, khoá / mở khoá.'
+      properties:
+        description:
+          type: string
+    Delivery:
+      type: object
+      description: Serializer biết organization hiện tại (view truyền vào context["project"]).
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        batch:
+          type: integer
+        batch_name:
+          type: string
+          readOnly: true
+        dataset_name:
+          type: string
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        is_on_time:
+          type: boolean
+          nullable: true
+          readOnly: true
+        recipient:
+          type: string
+          description: Người nhận / khách hàng
+          maxLength: 200
+        output_path:
+          type: string
+          description: Đường dẫn đầu ra / link bàn giao
+          maxLength: 500
+        note:
+          type: string
+        client_feedback:
+          type: string
+        delivered_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        delivered_at:
+          type: string
+          format: date-time
+          readOnly: true
+        job_count:
+          type: integer
+          readOnly: true
+      required:
+      - batch
+      - batch_name
+      - dataset_name
+      - deadline
+      - delivered_at
+      - delivered_by
+      - id
+      - is_on_time
+      - job_count
+    DeliveryRequest:
+      type: object
+      description: Serializer biết organization hiện tại (view truyền vào context["project"]).
+      properties:
+        batch:
+          type: integer
+        recipient:
+          type: string
+          description: Người nhận / khách hàng
+          maxLength: 200
+        output_path:
+          type: string
+          description: Đường dẫn đầu ra / link bàn giao
+          maxLength: 500
+        note:
+          type: string
+        client_feedback:
+          type: string
+      required:
+      - batch
+    ErrorCategory:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        code:
+          type: string
+          maxLength: 32
+        primary_category:
+          oneOf:
+          - $ref: '#/components/schemas/PrimaryCategoryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        name:
+          type: string
+          maxLength: 120
+        description:
+          type: string
+        severity:
+          $ref: '#/components/schemas/SeverityEnum'
+        applies_to:
+          $ref: '#/components/schemas/AppliesToEnum'
+        is_active:
+          type: boolean
+      required:
+      - id
+      - name
+    ErrorCategoryRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 32
+        primary_category:
+          oneOf:
+          - $ref: '#/components/schemas/PrimaryCategoryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+        severity:
+          $ref: '#/components/schemas/SeverityEnum'
+        applies_to:
+          $ref: '#/components/schemas/AppliesToEnum'
+        is_active:
+          type: boolean
+      required:
+      - name
+    EscalationPolicyEnum:
+      enum:
+      - block
+      - warn_only
+      type: string
+      description: |-
+        * `block` - Khoá job chờ PM xử lý
+        * `warn_only` - Chỉ cảnh báo (vẫn cho sửa)
+    FirstQc1ResultEnum:
+      enum:
+      - pass
+      - reject
+      type: string
+      description: |-
+        * `` - Chưa kiểm
+        * `pass` - Đạt lần đầu
+        * `reject` - Trượt lần đầu
+    GrantableRoleEnum:
+      enum:
+      - qc2
+      - qc1
+      - annotator
+      type: string
+      description: |-
+        * `qc2` - QC2 Auditor
+        * `qc1` - QC1 Reviewer
+        * `annotator` - Annotator
+    Guideline:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        version:
+          type: integer
+          readOnly: true
+        title:
+          type: string
+          maxLength: 200
+        content:
+          type: string
+          description: Markdown
+        created_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - content
+      - created_at
+      - created_by
+      - id
+      - title
+      - version
+    GuidelineRequest:
+      type: object
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+        content:
+          type: string
+          minLength: 1
+          description: Markdown
+      required:
+      - content
+      - title
+    Job:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/JobStatusEnum'
+          readOnly: true
+        status_label:
+          type: string
+          readOnly: true
+        stage:
+          type: string
+          readOnly: true
+        batch:
+          type: integer
+          readOnly: true
+        batch_name:
+          type: string
+          readOnly: true
+        dataset:
+          type: integer
+          readOnly: true
+        dataset_name:
+          type: string
+          readOnly: true
+        annotator:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        qc1_reviewer:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        qc2:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          description: 'QC2 gắn với mẫu audit, không gắn cứng vào job: chỉ job được
+            lấy mẫu trong audit đang mở mới có auditor.'
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        is_overdue:
+          type: boolean
+          readOnly: true
+        due_state:
+          type: string
+          readOnly: true
+        hours_remaining:
+          type: number
+          format: double
+          readOnly: true
+        overdue_hours:
+          type: number
+          format: double
+          readOnly: true
+        is_on_time:
+          type: boolean
+          readOnly: true
+        rework_round:
+          type: integer
+          readOnly: true
+        total_rework_rounds:
+          type: integer
+          readOnly: true
+          description: Tổng số vòng rework bất biến (không đặt lại khi gỡ escalation)
+        first_qc1_result:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/FirstQc1ResultEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        max_rework_rounds:
+          type: integer
+          readOnly: true
+        escalation_policy:
+          type: string
+          readOnly: true
+        issue_gate_enabled:
+          type: boolean
+          readOnly: true
+        rework_scope:
+          allOf:
+          - $ref: '#/components/schemas/ReworkScopeEnum'
+          readOnly: true
+        rework_scope_label:
+          type: string
+          readOnly: true
+        is_escalated:
+          type: boolean
+          readOnly: true
+        is_locked:
+          type: boolean
+          readOnly: true
+        frame_count:
+          type: integer
+          readOnly: true
+        object_count:
+          type: integer
+          readOnly: true
+          description: Số object/cuboid (đồng bộ từ CVAT)
+        last_counted_objects:
+          type: integer
+          readOnly: true
+          description: Mốc object_count đã ghi vào sổ sản lượng ngày (tránh cộng đúp)
+        round_credited_objects:
+          type: integer
+          readOnly: true
+          description: Sản lượng đã ghi nhận trong vòng làm/rework hiện tại
+        target_object_count:
+          type: integer
+          readOnly: true
+          description: Tổng object-frame mục tiêu của job
+        progress_percent:
+          type: integer
+          readOnly: true
+        open_error_count:
+          type: integer
+          readOnly: true
+        started_at:
+          type: string
+          format: date-time
+          readOnly: true
+        submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+        cvat_job_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        cvat_task_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        cvat_stage:
+          type: string
+          readOnly: true
+        cvat_state:
+          type: string
+          readOnly: true
+        source_missing:
+          type: boolean
+          readOnly: true
+          description: True nếu CVAT job không còn tồn tại ở lần đồng bộ gần nhất
+        cvat_url:
+          type: string
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - annotator
+      - batch
+      - batch_name
+      - cvat_job_id
+      - cvat_stage
+      - cvat_state
+      - cvat_task_id
+      - cvat_url
+      - dataset
+      - dataset_name
+      - deadline
+      - due_state
+      - escalation_policy
+      - first_qc1_result
+      - frame_count
+      - hours_remaining
+      - id
+      - is_escalated
+      - is_locked
+      - is_on_time
+      - is_overdue
+      - issue_gate_enabled
+      - last_counted_objects
+      - max_rework_rounds
+      - name
+      - object_count
+      - open_error_count
+      - overdue_hours
+      - progress_percent
+      - qc1_reviewer
+      - qc2
+      - rework_round
+      - rework_scope
+      - rework_scope_label
+      - round_credited_objects
+      - source_missing
+      - stage
+      - started_at
+      - status
+      - status_label
+      - submitted_at
+      - target_object_count
+      - total_rework_rounds
+      - updated_at
+    JobDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/JobStatusEnum'
+          readOnly: true
+        status_label:
+          type: string
+          readOnly: true
+        stage:
+          type: string
+          readOnly: true
+        batch:
+          type: integer
+          readOnly: true
+        batch_name:
+          type: string
+          readOnly: true
+        dataset:
+          type: integer
+          readOnly: true
+        dataset_name:
+          type: string
+          readOnly: true
+        annotator:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        qc1_reviewer:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        qc2:
+          type: object
+          additionalProperties: {}
+          nullable: true
+          description: 'QC2 gắn với mẫu audit, không gắn cứng vào job: chỉ job được
+            lấy mẫu trong audit đang mở mới có auditor.'
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        is_overdue:
+          type: boolean
+          readOnly: true
+        due_state:
+          type: string
+          readOnly: true
+        hours_remaining:
+          type: number
+          format: double
+          readOnly: true
+        overdue_hours:
+          type: number
+          format: double
+          readOnly: true
+        is_on_time:
+          type: boolean
+          readOnly: true
+        rework_round:
+          type: integer
+          readOnly: true
+        total_rework_rounds:
+          type: integer
+          readOnly: true
+          description: Tổng số vòng rework bất biến (không đặt lại khi gỡ escalation)
+        first_qc1_result:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/FirstQc1ResultEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        max_rework_rounds:
+          type: integer
+          readOnly: true
+        escalation_policy:
+          type: string
+          readOnly: true
+        issue_gate_enabled:
+          type: boolean
+          readOnly: true
+        rework_scope:
+          allOf:
+          - $ref: '#/components/schemas/ReworkScopeEnum'
+          readOnly: true
+        rework_scope_label:
+          type: string
+          readOnly: true
+        is_escalated:
+          type: boolean
+          readOnly: true
+        is_locked:
+          type: boolean
+          readOnly: true
+        frame_count:
+          type: integer
+          readOnly: true
+        object_count:
+          type: integer
+          readOnly: true
+          description: Số object/cuboid (đồng bộ từ CVAT)
+        last_counted_objects:
+          type: integer
+          readOnly: true
+          description: Mốc object_count đã ghi vào sổ sản lượng ngày (tránh cộng đúp)
+        round_credited_objects:
+          type: integer
+          readOnly: true
+          description: Sản lượng đã ghi nhận trong vòng làm/rework hiện tại
+        target_object_count:
+          type: integer
+          readOnly: true
+          description: Tổng object-frame mục tiêu của job
+        progress_percent:
+          type: integer
+          readOnly: true
+        open_error_count:
+          type: integer
+          readOnly: true
+        started_at:
+          type: string
+          format: date-time
+          readOnly: true
+        submitted_at:
+          type: string
+          format: date-time
+          readOnly: true
+        cvat_job_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        cvat_task_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        cvat_stage:
+          type: string
+          readOnly: true
+        cvat_state:
+          type: string
+          readOnly: true
+        source_missing:
+          type: boolean
+          readOnly: true
+          description: True nếu CVAT job không còn tồn tại ở lần đồng bộ gần nhất
+        cvat_url:
+          type: string
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        timeline:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityLog'
+          readOnly: true
+      required:
+      - annotator
+      - batch
+      - batch_name
+      - cvat_job_id
+      - cvat_stage
+      - cvat_state
+      - cvat_task_id
+      - cvat_url
+      - dataset
+      - dataset_name
+      - deadline
+      - due_state
+      - escalation_policy
+      - first_qc1_result
+      - frame_count
+      - hours_remaining
+      - id
+      - is_escalated
+      - is_locked
+      - is_on_time
+      - is_overdue
+      - issue_gate_enabled
+      - last_counted_objects
+      - max_rework_rounds
+      - name
+      - object_count
+      - open_error_count
+      - overdue_hours
+      - progress_percent
+      - qc1_reviewer
+      - qc2
+      - rework_round
+      - rework_scope
+      - rework_scope_label
+      - round_credited_objects
+      - source_missing
+      - stage
+      - started_at
+      - status
+      - status_label
+      - submitted_at
+      - target_object_count
+      - timeline
+      - total_rework_rounds
+      - updated_at
+    JobIssue:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        job:
+          type: integer
+          readOnly: true
+        job_name:
+          type: string
+          readOnly: true
+        cvat_issue_id:
+          type: integer
+          readOnly: true
+        first_comment_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        defect_code:
+          type: string
+          readOnly: true
+        primary_category:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/PrimaryCategoryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        severity:
+          allOf:
+          - $ref: '#/components/schemas/SeverityEnum'
+          readOnly: true
+        source:
+          allOf:
+          - $ref: '#/components/schemas/SourceEnum'
+          readOnly: true
+        is_clarification:
+          type: boolean
+          readOnly: true
+        frame_number:
+          type: integer
+          readOnly: true
+        frame_start:
+          type: integer
+          readOnly: true
+          nullable: true
+        frame_end:
+          type: integer
+          readOnly: true
+          nullable: true
+        track_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        shape_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        position:
+          readOnly: true
+        message:
+          type: string
+          readOnly: true
+        author:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        author_cvat_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        author_stage:
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/AuthorStageEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        authority_status:
+          allOf:
+          - $ref: '#/components/schemas/AuthorityStatusEnum'
+          readOnly: true
+        status:
+          allOf:
+          - $ref: '#/components/schemas/JobIssueStatusEnum'
+          readOnly: true
+        cvat_resolved:
+          type: boolean
+          readOnly: true
+        cvat_last_comment_id:
+          type: integer
+          readOnly: true
+        cvat_synced_at:
+          type: string
+          format: date-time
+          readOnly: true
+        source_missing:
+          type: boolean
+          readOnly: true
+        tampered:
+          type: boolean
+          readOnly: true
+        tamper_reason:
+          type: string
+          readOnly: true
+        cvat_reopen_drift:
+          type: boolean
+          readOnly: true
+        is_disputed:
+          type: boolean
+          readOnly: true
+        dispute_reason:
+          type: string
+          readOnly: true
+        ruling_label:
+          type: string
+          readOnly: true
+        ruling_attributes:
+          readOnly: true
+        ruling_note:
+          type: string
+          readOnly: true
+        ruled_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        ruled_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - author
+      - author_cvat_id
+      - author_stage
+      - authority_status
+      - created_at
+      - cvat_issue_id
+      - cvat_last_comment_id
+      - cvat_reopen_drift
+      - cvat_resolved
+      - cvat_synced_at
+      - defect_code
+      - dispute_reason
+      - first_comment_id
+      - frame_end
+      - frame_number
+      - frame_start
+      - id
+      - is_clarification
+      - is_disputed
+      - job
+      - job_name
+      - message
+      - position
+      - primary_category
+      - ruled_at
+      - ruled_by
+      - ruling_attributes
+      - ruling_label
+      - ruling_note
+      - severity
+      - shape_id
+      - source
+      - source_missing
+      - status
+      - tamper_reason
+      - tampered
+      - track_id
+      - updated_at
+    JobIssueStatusEnum:
+      enum:
+      - open
+      - addressed
+      - unclear
+      - reopened
+      - resolved
+      - not_an_issue
+      type: string
+      description: |-
+        * `open` - Mở
+        * `addressed` - Đã sửa (chờ xác nhận)
+        * `unclear` - Chưa rõ / Tranh chấp
+        * `reopened` - Mở lại
+        * `resolved` - Đã xử lý
+        * `not_an_issue` - Không phải lỗi
+    JobStatusEnum:
+      enum:
+      - pending_annotation
+      - annotating
+      - pending_qc1
+      - qc1_reviewing
+      - qc1_passed
+      - rework
+      - pending_qc2
+      - approved
+      - delivered
+      type: string
+      description: |-
+        * `pending_annotation` - Chờ annotate
+        * `annotating` - Đang annotate
+        * `pending_qc1` - Chờ QC1
+        * `qc1_reviewing` - Đang QC1
+        * `qc1_passed` - Đạt QC1
+        * `rework` - Rework
+        * `pending_qc2` - Chờ QC2
+        * `approved` - Đã duyệt
+        * `delivered` - Đã bàn giao
+    LastSyncStatusEnum:
+      enum:
+      - ok
+      - error
+      type: string
+      description: |-
+        * `` - Chưa đồng bộ
+        * `ok` - Thành công
+        * `error` - Lỗi
+    PaginatedActivityLogList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActivityLog'
+    PaginatedJobIssueList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobIssue'
+    PaginatedJobList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Job'
+    PatchedBatchRequest:
+      type: object
+      description: '"Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM
+        đặt deadline và team phụ trách.'
+      properties:
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
+        team:
+          type: integer
+          nullable: true
+    PatchedDatasetRequest:
+      type: object
+      description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
+        VanoHub chỉ sửa mô tả, khoá / mở khoá.'
+      properties:
+        description:
+          type: string
+    PatchedDeliveryRequest:
+      type: object
+      description: Serializer biết organization hiện tại (view truyền vào context["project"]).
+      properties:
+        batch:
+          type: integer
+        recipient:
+          type: string
+          description: Người nhận / khách hàng
+          maxLength: 200
+        output_path:
+          type: string
+          description: Đường dẫn đầu ra / link bàn giao
+          maxLength: 500
+        note:
+          type: string
+        client_feedback:
+          type: string
+    PatchedErrorCategoryRequest:
+      type: object
+      properties:
+        code:
+          type: string
+          maxLength: 32
+        primary_category:
+          oneOf:
+          - $ref: '#/components/schemas/PrimaryCategoryEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        description:
+          type: string
+        severity:
+          $ref: '#/components/schemas/SeverityEnum'
+        applies_to:
+          $ref: '#/components/schemas/AppliesToEnum'
+        is_active:
+          type: boolean
+    PatchedProfileUpdateRequest:
+      type: object
+      description: Cập nhật hồ sơ & tuỳ chọn thông báo cá nhân (vai trò, múi giờ Việt
+        Nam và liên kết CVAT là chỉ đọc).
+      properties:
+        first_name:
+          type: string
+          maxLength: 150
+        last_name:
+          type: string
+          maxLength: 150
+        full_name:
+          type: string
+          writeOnly: true
+          maxLength: 150
+        email:
+          title: Email address
+          oneOf:
+          - type: string
+            format: email
+            maxLength: 254
+          - type: string
+            maxLength: 0
+        avatar_url:
+          type: string
+        notify_rework:
+          type: boolean
+        notify_deadline:
+          type: boolean
+        notify_request_updates:
+          type: boolean
+        notify_qc_pass:
+          type: boolean
+    PatchedProjectSettingsRequest:
+      type: object
+      properties:
+        max_rework_rounds:
+          type: integer
+          maximum: 32767
+          minimum: 1
+        escalation_policy:
+          allOf:
+          - $ref: '#/components/schemas/EscalationPolicyEnum'
+          description: |-
+            Khoá cứng chờ PM gỡ hoặc chỉ cảnh báo vẫn cho sửa (PM cấu hình).
+
+            * `block` - Khoá job chờ PM xử lý
+            * `warn_only` - Chỉ cảnh báo (vẫn cho sửa)
+        annotator_wip_limit:
+          type: integer
+          maximum: 50
+          minimum: 1
+        sampling_method:
+          $ref: '#/components/schemas/SamplingMethodEnum'
+        sampling_rate:
+          type: integer
+          maximum: 100
+          minimum: 1
+        stratify_by:
+          $ref: '#/components/schemas/StratifyByEnum'
+        issue_gate_enabled:
+          type: boolean
+          description: Bật cổng chặn Submit/QC1/QC2/Delivery theo JobIssue mở từ CVAT.
+        quality_cl_threshold:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          nullable: true
+        defect_rate_threshold:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          nullable: true
+        kpi_annotation_target:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        kpi_qc1_target:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        kpi_qc2_target:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+    PatchedProjectWriteRequest:
+      type: object
+      description: Project Manager tạo / sửa organization và gán danh sách PM phụ
+        trách.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+        max_rework_rounds:
+          type: integer
+          maximum: 32767
+          minimum: 1
+        escalation_policy:
+          allOf:
+          - $ref: '#/components/schemas/EscalationPolicyEnum'
+          description: |-
+            Khoá cứng chờ PM gỡ hoặc chỉ cảnh báo vẫn cho sửa (PM cấu hình).
+
+            * `block` - Khoá job chờ PM xử lý
+            * `warn_only` - Chỉ cảnh báo (vẫn cho sửa)
+        annotator_wip_limit:
+          type: integer
+          maximum: 50
+          minimum: 1
+        pm_ids:
+          type: array
+          items:
+            type: integer
+            maximum: 2147483647
+            minimum: 1
+          writeOnly: true
+    PatchedTeamRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+    PrimaryCategoryEnum:
+      enum:
+      - E1
+      - E2
+      - E3
+      - E4
+      - E5
+      - E6
+      type: string
+      description: |-
+        * `` - Chưa phân nhóm
+        * `E1` - E1 · Thiếu đối tượng
+        * `E2` - E2 · Sai nhãn lớp
+        * `E3` - E3 · Lệch khung / biên
+        * `E4` - E4 · Gán nhầm / thừa
+        * `E5` - E5 · Sai thuộc tính
+        * `E6` - E6 · Lỗi liên kết track
+    ProjectDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        cvat_org_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        cvat_org_slug:
+          type: string
+          maxLength: 60
+        cvat_synced_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        my_roles:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        project_managers:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        job_count:
+          type: integer
+          readOnly: true
+          default: 0
+        done_count:
+          type: integer
+          readOnly: true
+          default: 0
+        overdue_count:
+          type: integer
+          readOnly: true
+          default: 0
+        escalated_count:
+          type: integer
+          readOnly: true
+          default: 0
+        progress_percent:
+          type: number
+          format: double
+          readOnly: true
+        updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        member_counts:
+          type: object
+          additionalProperties:
+            type: integer
+          description: Số người theo từng vai trò có hiệu lực. PM được tính cả vào
+            QC2.
+          readOnly: true
+        member_total:
+          type: integer
+          readOnly: true
+        my_capabilities:
+          type: array
+          items:
+            type: string
+          description: Frontend dùng để ẩn/hiện menu. Backend vẫn tự kiểm tra lại
+            ở từng API.
+          readOnly: true
+        max_rework_rounds:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          description: Vượt số vòng này thì job bị Escalated.
+        escalation_policy:
+          allOf:
+          - $ref: '#/components/schemas/EscalationPolicyEnum'
+          description: |-
+            Khoá cứng chờ PM gỡ hoặc chỉ cảnh báo vẫn cho sửa (PM cấu hình).
+
+            * `block` - Khoá job chờ PM xử lý
+            * `warn_only` - Chỉ cảnh báo (vẫn cho sửa)
+        annotator_wip_limit:
+          type: integer
+          maximum: 50
+          minimum: 1
+          description: Số job tối đa mỗi annotator giữ cùng lúc.
+        issue_gate_enabled:
+          type: boolean
+          description: Bật cổng chặn Submit/QC1/QC2/Delivery theo JobIssue mở từ CVAT.
+      required:
+      - created_at
+      - cvat_synced_at
+      - done_count
+      - escalated_count
+      - id
+      - job_count
+      - member_counts
+      - member_total
+      - my_capabilities
+      - my_roles
+      - name
+      - overdue_count
+      - progress_percent
+      - project_managers
+      - updated_at
+    ProjectList:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        cvat_org_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        cvat_org_slug:
+          type: string
+          maxLength: 60
+        cvat_synced_at:
+          type: string
+          format: date-time
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        my_roles:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        project_managers:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          readOnly: true
+        job_count:
+          type: integer
+          readOnly: true
+          default: 0
+        done_count:
+          type: integer
+          readOnly: true
+          default: 0
+        overdue_count:
+          type: integer
+          readOnly: true
+          default: 0
+        escalated_count:
+          type: integer
+          readOnly: true
+          default: 0
+        progress_percent:
+          type: number
+          format: double
+          readOnly: true
+      required:
+      - created_at
+      - cvat_synced_at
+      - done_count
+      - escalated_count
+      - id
+      - job_count
+      - my_roles
+      - name
+      - overdue_count
+      - progress_percent
+      - project_managers
+    ProjectSettings:
+      type: object
+      properties:
+        cvat_org_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        cvat_org_slug:
+          type: string
+          readOnly: true
+        cvat_synced_at:
+          type: string
+          format: date-time
+          readOnly: true
+        max_rework_rounds:
+          type: integer
+          maximum: 32767
+          minimum: 1
+        escalation_policy:
+          allOf:
+          - $ref: '#/components/schemas/EscalationPolicyEnum'
+          description: |-
+            Khoá cứng chờ PM gỡ hoặc chỉ cảnh báo vẫn cho sửa (PM cấu hình).
+
+            * `block` - Khoá job chờ PM xử lý
+            * `warn_only` - Chỉ cảnh báo (vẫn cho sửa)
+        annotator_wip_limit:
+          type: integer
+          maximum: 50
+          minimum: 1
+        sampling_method:
+          $ref: '#/components/schemas/SamplingMethodEnum'
+        sampling_rate:
+          type: integer
+          maximum: 100
+          minimum: 1
+        stratify_by:
+          $ref: '#/components/schemas/StratifyByEnum'
+        issue_gate_enabled:
+          type: boolean
+          description: Bật cổng chặn Submit/QC1/QC2/Delivery theo JobIssue mở từ CVAT.
+        quality_cl_threshold:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          nullable: true
+        defect_rate_threshold:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,3}(?:\.\d{0,2})?$
+          nullable: true
+        kpi_annotation_target:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        kpi_qc1_target:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+        kpi_qc2_target:
+          type: integer
+          maximum: 2147483647
+          minimum: 1
+          nullable: true
+      required:
+      - cvat_org_id
+      - cvat_org_slug
+      - cvat_synced_at
+    ProjectWrite:
+      type: object
+      description: Project Manager tạo / sửa organization và gán danh sách PM phụ
+        trách.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        description:
+          type: string
+        max_rework_rounds:
+          type: integer
+          maximum: 32767
+          minimum: 1
+        escalation_policy:
+          allOf:
+          - $ref: '#/components/schemas/EscalationPolicyEnum'
+          description: |-
+            Khoá cứng chờ PM gỡ hoặc chỉ cảnh báo vẫn cho sửa (PM cấu hình).
+
+            * `block` - Khoá job chờ PM xử lý
+            * `warn_only` - Chỉ cảnh báo (vẫn cho sửa)
+        annotator_wip_limit:
+          type: integer
+          maximum: 50
+          minimum: 1
+      required:
+      - id
+      - name
+    ProjectWriteRequest:
+      type: object
+      description: Project Manager tạo / sửa organization và gán danh sách PM phụ
+        trách.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        description:
+          type: string
+        max_rework_rounds:
+          type: integer
+          maximum: 32767
+          minimum: 1
+        escalation_policy:
+          allOf:
+          - $ref: '#/components/schemas/EscalationPolicyEnum'
+          description: |-
+            Khoá cứng chờ PM gỡ hoặc chỉ cảnh báo vẫn cho sửa (PM cấu hình).
+
+            * `block` - Khoá job chờ PM xử lý
+            * `warn_only` - Chỉ cảnh báo (vẫn cho sửa)
+        annotator_wip_limit:
+          type: integer
+          maximum: 50
+          minimum: 1
+        pm_ids:
+          type: array
+          items:
+            type: integer
+            maximum: 2147483647
+            minimum: 1
+          writeOnly: true
+      required:
+      - name
+    RequestTypeEnum:
+      enum:
+      - error_dispute
+      - data_issue
+      type: string
+      description: |-
+        * `error_dispute` - Phản hồi lỗi
+        * `data_issue` - Dữ liệu bị chặn
+    ResultEnum:
+      enum:
+      - pending
+      - pass
+      - reject
+      type: string
+      description: |-
+        * `pending` - Chờ audit
+        * `pass` - Pass
+        * `reject` - Reject
+    ReviewError:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        stage:
+          $ref: '#/components/schemas/StageEnum'
+        rework_round:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          description: Vòng rework tại thời điểm ghi lỗi
+        job_issue:
+          type: integer
+          readOnly: true
+          nullable: true
+        cvat_issue_id:
+          type: integer
+          readOnly: true
+          nullable: true
+        category:
+          type: integer
+        category_name:
+          type: string
+          readOnly: true
+        severity:
+          $ref: '#/components/schemas/SeverityEnum'
+        verdict:
+          $ref: '#/components/schemas/VerdictEnum'
+        frame_number:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+          description: Số thứ tự frame (0-based) trên CVAT
+        cvat_object_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+          description: ID đối tượng trên CVAT (trống nếu chưa gắn ID hoặc thiếu object)
+        is_missing_object:
+          type: boolean
+          description: True nếu là lỗi thiếu đối tượng (False Negative)
+        location:
+          type: string
+          description: Frame / object ID
+          maxLength: 120
+        description:
+          type: string
+        is_voided:
+          type: boolean
+          readOnly: true
+          description: True khi PM chấp nhận khiếu nại lỗi (error_dispute resolved)
+        reported_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - category
+      - category_name
+      - created_at
+      - cvat_issue_id
+      - id
+      - is_voided
+      - job_issue
+      - reported_by
+      - rework_round
+      - severity
+      - stage
+    ReviewErrorRequest:
+      type: object
+      properties:
+        stage:
+          $ref: '#/components/schemas/StageEnum'
+        rework_round:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          description: Vòng rework tại thời điểm ghi lỗi
+        category:
+          type: integer
+        severity:
+          $ref: '#/components/schemas/SeverityEnum'
+        verdict:
+          $ref: '#/components/schemas/VerdictEnum'
+        frame_number:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+          description: Số thứ tự frame (0-based) trên CVAT
+        cvat_object_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+          description: ID đối tượng trên CVAT (trống nếu chưa gắn ID hoặc thiếu object)
+        is_missing_object:
+          type: boolean
+          description: True nếu là lỗi thiếu đối tượng (False Negative)
+        location:
+          type: string
+          description: Frame / object ID
+          maxLength: 120
+        description:
+          type: string
+      required:
+      - category
+      - rework_round
+      - severity
+      - stage
+    ReworkScopeEnum:
+      enum:
+      - partial
+      - full
+      type: string
+      description: |-
+        * `partial` - Sửa một phần
+        * `full` - Sửa toàn job
+    RoleAssignment:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        role:
+          $ref: '#/components/schemas/RoleEnum'
+        project:
+          type: integer
+        project_name:
+          type: string
+          readOnly: true
+      required:
+      - id
+      - project
+      - project_name
+      - role
+    RoleEnum:
+      enum:
+      - project_manager
+      - qc2
+      - qc1
+      - annotator
+      type: string
+      description: |-
+        * `project_manager` - Project Manager
+        * `qc2` - QC2 Auditor
+        * `qc1` - QC1 Reviewer
+        * `annotator` - Annotator
+    SampleJob:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        status:
+          $ref: '#/components/schemas/JobStatusEnum'
+        dataset_name:
+          type: string
+          readOnly: true
+        batch_name:
+          type: string
+          readOnly: true
+        annotator:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        qc1_reviewer:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        is_overdue:
+          type: boolean
+          readOnly: true
+        due_state:
+          type: string
+          readOnly: true
+        hours_remaining:
+          type: number
+          format: double
+          readOnly: true
+        rework_round:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        max_rework_rounds:
+          type: integer
+          readOnly: true
+        object_count:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          description: Số object/cuboid (đồng bộ từ CVAT)
+        frame_count:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        cvat_start_frame:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        cvat_job_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+        cvat_url:
+          type: string
+          readOnly: true
+      required:
+      - annotator
+      - batch_name
+      - cvat_url
+      - dataset_name
+      - deadline
+      - due_state
+      - hours_remaining
+      - id
+      - is_overdue
+      - max_rework_rounds
+      - name
+      - qc1_reviewer
+    SampleJobRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        status:
+          $ref: '#/components/schemas/JobStatusEnum'
+        rework_round:
+          type: integer
+          maximum: 32767
+          minimum: 0
+        object_count:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          description: Số object/cuboid (đồng bộ từ CVAT)
+        frame_count:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        cvat_start_frame:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+        cvat_job_id:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
+      required:
+      - name
+    SamplingMethodEnum:
+      enum:
+      - random
+      - stratified
+      type: string
+      description: |-
+        * `random` - Random sampling
+        * `stratified` - Stratified sampling
+    SeverityEnum:
+      enum:
+      - minor
+      - major
+      - critical
+      type: string
+      description: |-
+        * `minor` - Nhẹ
+        * `major` - Nặng
+        * `critical` - Nghiêm trọng
+    SourceEnum:
+      enum:
+      - manual
+      - clarification
+      type: string
+      description: |-
+        * `manual` - Thủ công
+        * `clarification` - Làm rõ (Clarification)
+    StageEnum:
+      enum:
+      - qc1
+      - qc2
+      type: string
+      description: |-
+        * `qc1` - QC1
+        * `qc2` - QC2
+    StratifyByEnum:
+      enum:
+      - annotator
+      - qc1_reviewer
+      - dataset
+      type: string
+      description: |-
+        * `annotator` - Theo annotator
+        * `qc1_reviewer` - Theo người QC1
+        * `dataset` - Theo project
+    SyncCvatRequest:
+      type: object
+      properties:
+        count_objects:
+          type: boolean
+          default: false
+    Team:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        members:
+          type: array
+          items:
+            $ref: '#/components/schemas/TeamMember'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - members
+      - name
+    TeamMember:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        user:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        roles:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        direct_roles:
+          type: array
+          items:
+            type: string
+          readOnly: true
+        capacity:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          description: Số job tối đa đang giữ cùng lúc
+        joined_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - direct_roles
+      - id
+      - joined_at
+      - roles
+      - user
+    TeamMemberRequest:
+      type: object
+      properties:
+        capacity:
+          type: integer
+          maximum: 32767
+          minimum: 0
+          description: Số job tối đa đang giữ cùng lúc
+    TeamRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+      required:
+      - name
+    UserBrief:
+      type: object
+      description: Dạng rút gọn của User để nhúng vào Job, Team, Audit...
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        username:
+          type: string
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+        full_name:
+          type: string
+          readOnly: true
+      required:
+      - full_name
+      - id
+      - username
+    UserBriefRequest:
+      type: object
+      description: Dạng rút gọn của User để nhúng vào Job, Team, Audit...
+      properties:
+        username:
+          type: string
+          minLength: 1
+          description: Required. 150 characters or fewer. Letters, digits and @/./+/-/_
+            only.
+          pattern: ^[\w.@+-]+$
+          maxLength: 150
+      required:
+      - username
+    VanoHubTokenObtainPairRequest:
+      type: object
+      description: Đưa User.token_version vào payload JWT để thu hồi tức thì khi đổi
+        mật khẩu hoặc gỡ vai trò.
+      properties:
+        username:
+          type: string
+          writeOnly: true
+          minLength: 1
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+      required:
+      - password
+      - username
+    VanoHubTokenRefresh:
+      type: object
+      description: Từ chối làm mới access token nếu token_version không khớp User.token_version
+        hiện tại.
+      properties:
+        refresh:
+          type: string
+        access:
+          type: string
+          readOnly: true
+      required:
+      - access
+      - refresh
+    VanoHubTokenRefreshRequest:
+      type: object
+      description: Từ chối làm mới access token nếu token_version không khớp User.token_version
+        hiện tại.
+      properties:
+        refresh:
+          type: string
+          minLength: 1
+      required:
+      - refresh
+    VerdictEnum:
+      enum:
+      - fail
+      - edge
+      type: string
+      description: |-
+        * `fail` - Lỗi (Fail)
+        * `edge` - Cận biên (Edge)
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: sessionid
+    jwtAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

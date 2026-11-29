@@ -1,12 +1,12 @@
 from django.urls import path
-from rest_framework.routers import DefaultRouter
+from rest_framework.routers import SimpleRouter
 
 from . import views
 
 # Các route lồng trong dự án dùng tiền tố regex có project_id → view nhận kwargs["project_id"].
 P = r"projects/(?P<project_id>\d+)"
 
-router = DefaultRouter()
+router = SimpleRouter()
 router.register("projects", views.ProjectViewSet, basename="project")
 router.register(f"{P}/datasets", views.DatasetViewSet, basename="dataset")
 router.register(f"{P}/batches", views.BatchViewSet, basename="batch")

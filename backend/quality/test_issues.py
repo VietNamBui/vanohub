@@ -16,7 +16,7 @@ from cvat_integration.models import CvatAccount
 from cvat_integration.schemas import CvatCommentPayload, CvatIssuePayload
 from cvat_integration.sync import import_task_jobs, sync_batch, sync_organization
 from jobs.models import AnnotatorRequest, Job, JobStatus
-from jobs.views import submit_annotation
+from jobs.services import submit_annotation
 from projects.models import Batch, Dataset, Project, UserNotification
 
 from .issues import CvatIssueSnapshot, import_job_issues
@@ -1282,6 +1282,6 @@ class JobIssueWorkflowTests(TestCase):
             self.pm.post(self.f.url("issues/import/"), {"job": unlinked_job.id}, format="json").status_code,
             400,
         )
-        with patch("quality.views.import_job_issues", side_effect=CvatError("cvat timeout")):
+        with patch("quality.views.issues.import_job_issues", side_effect=CvatError("cvat timeout")):
             res_502 = self.pm.post(self.f.url("issues/import/"), {"job": job_active.id}, format="json")
         self.assertEqual(res_502.status_code, 502)

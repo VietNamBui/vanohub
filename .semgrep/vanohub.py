@@ -1,3 +1,4 @@
+# ruff: noqa  # Semgrep rule fixture intentionally contains forbidden patterns and synthetic symbols.
 # Semgrep rule unit tests for VanoHub backend rules
 
 
@@ -40,3 +41,13 @@ def test_raw_sql(cursor, user_id):
     cursor.execute("SELECT * FROM jobs WHERE id = {}".format(user_id))
     # ok: vanohub.backend.raw-sql-interpolation
     cursor.execute("SELECT * FROM jobs WHERE id = %s", [user_id])
+
+
+# ruleid: vanohub.backend.no-cross-app-views-import
+from jobs.views import lock_job
+# ruleid: vanohub.backend.no-cross-app-views-import
+from projects.views import StandardPagination
+# ok: vanohub.backend.no-cross-app-views-import
+from jobs.services import lock_job as lock_job_service
+# ok: vanohub.backend.no-cross-app-views-import
+from accounts.pagination import StandardPagination as SharedPagination

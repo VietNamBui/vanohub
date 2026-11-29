@@ -1,0 +1,467 @@
+import logging
+from datetime import timedelta
+from typing import Any
+
+from django.db import transaction
+from django.db.models import Case, F, IntegerField, When
+from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+
+from accounts.datetime_utils import PG_INT32_MAX, format_rfc3339_utc
+from accounts.models import Role, User
+from cvat_integration.assignee import schedule_assignee_push
+from cvat_integration.client import CvatError
+from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
+from projects.notifications import notify_assigned, notify_review_needed, project_users_with_roles
+from quality.issues import import_job_issues, submit_blocking_issues
+from teams.models import TeamMember
+
+from .models import (
+    OPEN_STATUSES,
+    DailyOutputRecord,
+    Job,
+    JobStatus,
+    ReworkScope,
+    record_daily_output,
+)
+
+logger = logging.getLogger(__name__)
+
+ASSIGN_LOCKED_STATUSES = {JobStatus.QC1_PASSED, JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED}
+
+
+def _iso(value):
+    return format_rfc3339_utc(value)
+
+
+def _count_unique_error_targets(errors) -> tuple[int, int]:
+    """Đếm mục tiêu lỗi duy nhất, tách biệt (existing_cuboid_targets, missing_object_targets)."""
+    existing: set[tuple[object, ...]] = set()
+    missing: set[tuple[object, ...]] = set()
+    for err in errors:
+        if err.is_missing_object:
+            if err.frame_number is not None:
+                missing.add(("missing", err.frame_number, err.category_id))
+            else:
+                missing.add(("missing_err", err.id))
+        elif err.frame_number is not None and err.cvat_object_id is not None:
+            existing.add(("obj", err.frame_number, err.cvat_object_id))
+        elif err.location and err.location.strip():
+            existing.add(("loc", err.location.strip().lower()))
+        else:
+            existing.add(("err", err.id))
+    return len(existing), len(missing)
+
+
+def _qc1_review_targets(project, job) -> list[User]:
+    """Xác định người nhận thông báo cần kiểm QC1: ưu tiên người được giao, sau đó QC1 cùng team, cuối cùng toàn org."""
+    if job.qc1_reviewer_id:
+        return [job.qc1_reviewer]
+    if job.batch.team_id:
+        team_qc1_ids = list(
+            TeamMember.objects.filter(
+                team_id=job.batch.team_id,
+                user__is_active=True,
+                user__role_assignments__project=project,
+                user__role_assignments__role=Role.QC1,
+            )
+            .values_list("user_id", flat=True)
+            .distinct()
+        )
+        if team_qc1_ids:
+            return list(User.objects.filter(pk__in=team_qc1_ids, is_active=True))
+    return project_users_with_roles(project, Role.QC1)
+
+
+def ensure_editable(job):
+    """Quy tắc chung trước khi sửa hoặc chuyển trạng thái một Job."""
+    if job.is_locked:
+        raise ValidationError(f"Job {job} đang bị khoá.")
+    if job.batch.status != DataStatus.ACTIVE:
+        raise ValidationError(f"Task của job {job} đã khoá hoặc đã bàn giao.")
+    if job.dataset.status != DataStatus.ACTIVE:
+        raise ValidationError(f"Project của job {job} đã khoá.")
+    if job.status == JobStatus.DELIVERED:
+        raise ValidationError(f"Job {job} đã bàn giao.")
+
+
+def ensure_not_escalated(job):
+    """Chỉ chặn thao tác khi job bị Escalated và organization áp dụng chế độ BLOCK."""
+    if job.is_escalated and job.project.escalation_policy == EscalationPolicy.BLOCK:
+        raise ValidationError("Job đang ở trạng thái Escalated, chờ PM xử lý.")
+
+
+def lock_job(project, job_id):
+    """Khoá dòng Job bằng select_for_update(of=("self",)) để an toàn trên PostgreSQL."""
+    job = (
+        Job.objects.select_for_update(of=("self",))
+        .select_related("batch", "dataset", "batch__team", "project", "annotator", "qc1_reviewer")
+        .filter(pk=job_id, project=project)
+        .first()
+    )
+    if job is None:
+        raise NotFound("Không tìm thấy job trong organization.")
+    return job
+
+
+def lock_job_with_batch(project, job_id):
+    """Khoá theo thứ tự chuẩn Batch → Job để tránh AB-BA deadlock với thao tác cấp Task."""
+    batch_id = Job.objects.filter(pk=job_id, project=project).values_list("batch_id", flat=True).first()
+    if batch_id is None:
+        raise NotFound("Không tìm thấy job trong organization.")
+    Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id).first()
+    job = lock_job(project, job_id)
+    if job.batch_id != batch_id:
+        raise ValidationError("Job vừa được chuyển task, vui lòng thử lại.")
+    return job
+
+
+def order_by_db06_priority(queryset, now=None):
+    """Sắp xếp hàng đợi theo mức độ ưu tiên: quá hạn → sắp hạn (<= 24h) → rework → còn lại, deadline sớm trước."""
+    now = now or timezone.now()
+    soon_cutoff = now + timedelta(hours=24)
+    return queryset.annotate(
+        _db06_rank=Case(
+            When(status__in=OPEN_STATUSES, deadline__lt=now, then=0),
+            When(status__in=OPEN_STATUSES, deadline__lte=soon_cutoff, then=1),
+            When(status=JobStatus.REWORK, then=2),
+            default=3,
+            output_field=IntegerField(),
+        )
+    ).order_by("_db06_rank", F("deadline").asc(nulls_last=True), "id")
+
+
+@transaction.atomic
+def start_annotation(job_id, *, project, actor, note=""):
+    """Annotator bắt đầu gán nhãn hoặc sửa rework: PENDING_ANNOTATION / REWORK -> ANNOTATING."""
+    job = lock_job(project, job_id)
+    if job.annotator_id != actor.id:
+        raise PermissionDenied("Bạn chỉ có thể thao tác trên job được giao cho mình.")
+    ensure_editable(job)
+    ensure_not_escalated(job)
+
+    if job.status not in {JobStatus.PENDING_ANNOTATION, JobStatus.REWORK}:
+        raise ValidationError(
+            f"Chỉ bắt đầu gán nhãn khi job ở trạng thái Chờ annotate hoặc Rework "
+            f"(hiện tại: {job.get_status_display()})."
+        )
+
+    prev_status = job.status
+    job.status = JobStatus.ANNOTATING
+    job.started_at = timezone.now()
+    job.save(update_fields=["status", "started_at", "updated_at"])
+    ActivityLog.record(
+        project=project,
+        actor=actor,
+        action="job.status",
+        target=job,
+        job=job,
+        before={"status": prev_status},
+        after={
+            "status": JobStatus.ANNOTATING,
+            "event": "annotator.start_rework" if prev_status == JobStatus.REWORK else "annotator.start",
+            "rework_round": job.rework_round,
+        },
+        note=note,
+    )
+    schedule_assignee_push([job.pk])
+    return job
+
+
+def _validate_submit_object_count(object_count: Any) -> None:
+    if object_count is not None and (
+        isinstance(object_count, bool)
+        or not isinstance(object_count, int)
+        or object_count < 0
+        or object_count > PG_INT32_MAX
+    ):
+        raise ValidationError({"object_count": f"Số object phải là số nguyên từ 0 đến {PG_INT32_MAX}."})
+
+
+class SubmitBlockedByIssuesError(ValidationError):
+    """Raised when Submit Gate blocks submission; carries typed int blocking_issue_ids for JSON responses."""
+
+    def __init__(self, message_text: str, blocking_issue_ids: list[int]) -> None:
+        self.message_text = message_text
+        self.blocking_issue_ids = blocking_issue_ids
+        super().__init__({"detail": message_text, "blocking_issue_ids": [str(i) for i in blocking_issue_ids]})
+
+
+def submit_annotation(job_id, *, project, actor, note="", object_count=None, client=None):
+    """Annotator nộp bài sang hàng chờ QC1: ANNOTATING -> PENDING_QC1.
+
+    Khi project.issue_gate_enabled=True và job có liên kết CVAT, làm mới CVAT issues
+    bên ngoài transaction (fail-open về cache cục bộ nếu CVAT lỗi) rồi kiểm tra Submit Gate
+    bên trong transaction.atomic().
+    """
+    _validate_submit_object_count(object_count)
+    pre_job = (
+        Job.objects.select_related("batch", "dataset", "project")
+        .filter(pk=job_id, project=project)
+        .first()
+    )
+    if pre_job is None:
+        raise NotFound("Không tìm thấy job trong organization.")
+    if pre_job.annotator_id != actor.id:
+        raise PermissionDenied("Bạn chỉ có thể nộp job được giao cho mình.")
+    ensure_editable(pre_job)
+    ensure_not_escalated(pre_job)
+    if pre_job.status != JobStatus.ANNOTATING:
+        raise ValidationError(
+            f"Chỉ có thể nộp bài khi job ở trạng thái Đang annotate (hiện tại: {pre_job.get_status_display()})."
+        )
+
+    issue_sync_warning = False
+    if pre_job.project.issue_gate_enabled and pre_job.cvat_job_id is not None:
+        try:
+            import_job_issues(
+                job_id,
+                project=project,
+                client=client,
+                timeout=5.0,
+                max_duration_seconds=10.0,
+                fail_on_lock_busy=False,
+                use_advisory_lock=False,
+            )
+        except CvatError as exc:
+            issue_sync_warning = True
+            logger.warning(
+                "CVAT issue refresh failed before submit for job %s (cvat_job_id=%s): %s",
+                job_id,
+                pre_job.cvat_job_id,
+                exc,
+            )
+
+    with transaction.atomic():
+        job = lock_job(project, job_id)
+        if job.annotator_id != actor.id:
+            raise PermissionDenied("Bạn chỉ có thể nộp job được giao cho mình.")
+        ensure_editable(job)
+        ensure_not_escalated(job)
+
+        if job.status != JobStatus.ANNOTATING:
+            raise ValidationError(
+                f"Chỉ có thể nộp bài khi job ở trạng thái Đang annotate (hiện tại: {job.get_status_display()})."
+            )
+
+        blockers = submit_blocking_issues(job)
+        if blockers:
+            ids_str = ", ".join(f"#{b.cvat_issue_id}" for b in blockers[:5])
+            raise SubmitBlockedByIssuesError(
+                (
+                    f"Không thể nộp bài vì còn {len(blockers)} issue chưa xử lý ({ids_str}). "
+                    "Hãy đánh dấu đã sửa hoặc gửi phản hồi lỗi trước khi nộp."
+                ),
+                [b.pk for b in blockers],
+            )
+
+        prev_status = job.status
+        prev_objects = job.object_count
+        job.status = JobStatus.PENDING_QC1
+        job.submitted_at = timezone.now()
+        update_fields = ["status", "submitted_at", "last_counted_objects", "round_credited_objects", "updated_at"]
+        manual_object_count_applied = False
+        if object_count is not None and job.cvat_job_id is None:
+            # Job liên kết CVAT dùng số đếm đồng bộ từ CVAT làm nguồn chuẩn (tránh ghi đè tay khi nộp).
+            job.object_count = object_count
+            update_fields.append("object_count")
+            manual_object_count_applied = True
+
+        # Tính sản lượng cuboid ghi bổ sung vào DailyOutputRecord:
+        # - Không cộng đúp phần đã ghi qua đồng bộ CVAT trước QC.
+        # - Vòng partial rework: chỉ tính trên các lỗi chưa bị hủy của ĐÚNG vòng hiện hành
+        #   (max(total_rework_rounds, rework_round) - 1).
+        # - Vòng full rework: tính theo khối lượng làm lại trừ phần đã ghi trong vòng hiện tại.
+        is_rework = job.total_rework_rounds > 0 or job.rework_round > 0
+        count_delta = max(0, job.object_count - job.last_counted_objects)
+        if not is_rework:
+            credited = count_delta
+        elif job.rework_scope == ReworkScope.FULL:
+            credited = max(0, job.object_count - job.round_credited_objects)
+        else:
+            active_round = max(job.total_rework_rounds, job.rework_round) - 1
+            if active_round >= 0:
+                active_errs = job.review_errors.filter(
+                    rework_round=active_round,
+                    is_voided=False,
+                )
+                existing_targets, missing_targets = _count_unique_error_targets(active_errs)
+            else:
+                existing_targets, missing_targets = 0, 0
+            total_added_in_round = job.round_credited_objects + count_delta
+            target_round_work = existing_targets + max(missing_targets, total_added_in_round)
+            credited = max(0, target_round_work - job.round_credited_objects)
+
+        job.last_counted_objects = max(job.last_counted_objects, job.object_count)
+        job.round_credited_objects += credited
+        job.save(update_fields=update_fields)
+
+        if credited > 0:
+            record_daily_output(
+                job=job,
+                user=actor,
+                object_count=credited,
+                is_rework=is_rework,
+                rework_round=max(job.total_rework_rounds, job.rework_round),
+                source=DailyOutputRecord.Source.SUBMIT,
+                at=job.submitted_at,
+            )
+
+        # Gỡ ghim thông báo rework/deadline của job sau khi đã nộp xử lý.
+        UserNotification.objects.filter(
+            recipient=actor,
+            project=project,
+            job=job,
+            is_pinned_pending=True,
+        ).update(is_pinned_pending=False)
+
+        before: dict[str, object] = {"status": prev_status}
+        after: dict[str, object] = {
+            "status": JobStatus.PENDING_QC1,
+            "event": "annotator.resubmit" if is_rework else "annotator.submit",
+            "rework_round": job.rework_round,
+            "object_count": job.object_count,
+            "credited_objects": credited,
+            "deadline": _iso(job.deadline),
+        }
+        if manual_object_count_applied and object_count != prev_objects:
+            before["object_count"] = prev_objects
+
+        ActivityLog.record(
+            project=project,
+            actor=actor,
+            action="job.status",
+            target=job,
+            job=job,
+            before=before,
+            after=after,
+            note=note,
+        )
+        review_targets = _qc1_review_targets(project, job)
+        if review_targets:
+            notify_review_needed(
+                project,
+                review_targets,
+                title=f"{job.name} chờ kiểm tra QC1",
+                body=f"{actor.get_full_name() or actor.username} vừa nộp bài (vòng {job.rework_round}).",
+                action_url=f"/projects/{project.id}/qc1/work",
+                job=job,
+                actor=actor,
+            )
+        schedule_assignee_push([job.pk])
+        job._issue_sync_warning = issue_sync_warning
+        return job
+
+
+def assign_job(job, data, actor, project, *, push_cvat=True):
+    ensure_editable(job)
+    if job.status in ASSIGN_LOCKED_STATUSES:
+        raise ValidationError(
+            f"Không thể đổi annotator hoặc người QC1 khi job ở trạng thái {job.get_status_display()}."
+        )
+    if (
+        "annotator" in data
+        and data["annotator"] is None
+        and job.status
+        in (
+            JobStatus.ANNOTATING,
+            JobStatus.REWORK,
+            JobStatus.PENDING_QC1,
+            JobStatus.QC1_REVIEWING,
+        )
+    ):
+        raise ValidationError(
+            {"annotator": f"Không thể bỏ annotator khi job đang ở trạng thái {job.get_status_display()}."}
+        )
+    if (
+        "qc1_reviewer" in data
+        and data["qc1_reviewer"] is None
+        and job.status == JobStatus.QC1_REVIEWING
+    ):
+        raise ValidationError(
+            {"qc1_reviewer": f"Không thể bỏ người QC1 khi job đang ở trạng thái {job.get_status_display()}."}
+        )
+
+    lock_user_ids = sorted({
+        user.pk
+        for field in ("annotator", "qc1_reviewer")
+        if (user := data.get(field)) is not None
+    })
+    locked_users: dict[int, User] = {}
+    if lock_user_ids:
+        locked_users = {
+            u.pk: u
+            for u in User.objects.select_for_update().filter(pk__in=lock_user_ids).order_by("id")
+        }
+
+    resolved_data = dict(data)
+    for field, role, label in (
+        ("annotator", Role.ANNOTATOR, "Annotator"),
+        ("qc1_reviewer", Role.QC1, "Người QC1"),
+    ):
+        if field in resolved_data and resolved_data[field] is not None:
+            locked_user = locked_users.get(resolved_data[field].pk)
+            if not locked_user or not locked_user.is_active or role not in locked_user.get_project_roles(project):
+                raise ValidationError(f"{label} phải là người có vai trò {Role(role).label} trong organization.")
+            resolved_data[field] = locked_user
+
+    from quality.qc2 import get_stage_history
+
+    annotator_ids, qc1_ids, qc2_ids = get_stage_history(job)
+    new_annotator = resolved_data.get("annotator", job.annotator)
+    new_qc1 = resolved_data.get("qc1_reviewer", job.qc1_reviewer)
+    new_ann_id = new_annotator.pk if new_annotator else None
+    new_qc1_id = new_qc1.pk if new_qc1 else None
+
+    if new_ann_id and new_ann_id == new_qc1_id:
+        raise ValidationError("Luật bốn mắt: người QC1 không được là annotator của chính job đó.")
+    if "annotator" in resolved_data and new_ann_id and new_ann_id in (qc1_ids | qc2_ids):
+        raise ValidationError("Luật bốn mắt: người này đã tham gia QC1 hoặc QC2 job này.")
+    if "qc1_reviewer" in resolved_data and new_qc1_id and new_qc1_id in (annotator_ids | qc2_ids):
+        raise ValidationError("Luật bốn mắt: người này đã annotate hoặc QC2 job này.")
+
+    before: dict[str, int | None] = {}
+    after: dict[str, int | None] = {}
+    for field in ("annotator", "qc1_reviewer"):
+        if field in resolved_data:
+            before[field] = getattr(job, f"{field}_id")
+            setattr(job, field, resolved_data[field])
+            after[field] = resolved_data[field].pk if resolved_data[field] else None
+    if after:
+        job.save(update_fields=[*after.keys(), "updated_at"])
+    ActivityLog.record(
+        project=project,
+        actor=actor,
+        action="job.assign",
+        target=job,
+        job=job,
+        before=before,
+        after=after,
+        note=resolved_data.get("note", ""),
+    )
+    if "annotator" in after and after["annotator"] and after["annotator"] != before.get("annotator"):
+        notify_assigned(project, job, job.annotator, role_label="Annotator", actor=actor)
+    if "qc1_reviewer" in after and after["qc1_reviewer"] and after["qc1_reviewer"] != before.get("qc1_reviewer"):
+        notify_assigned(project, job, job.qc1_reviewer, role_label="QC1", actor=actor)
+    if push_cvat:
+        schedule_assignee_push([job.pk])
+
+
+def set_job_deadline(job, deadline, note, actor, project):
+    ensure_editable(job)
+    clean_note = (note or "").strip()
+    if job.deadline is not None and deadline != job.deadline and not clean_note:
+        raise ValidationError({"note": "Vui lòng nhập lý do khi thay đổi deadline đã đặt."})
+    before = job.deadline
+    job.deadline = deadline
+    job.save(update_fields=["deadline", "updated_at"])
+    ActivityLog.record(
+        project=project,
+        actor=actor,
+        action="job.deadline",
+        target=job,
+        job=job,
+        before={"deadline": _iso(before)},
+        after={"deadline": _iso(deadline)},
+        note=clean_note,
+    )

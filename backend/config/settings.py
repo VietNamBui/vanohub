@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'drf_spectacular',
     'corsheaders',
     'accounts',
     'teams',
@@ -216,10 +217,43 @@ REST_FRAMEWORK = {
         'password_change': os.getenv('DJANGO_THROTTLE_PASSWORD_CHANGE', '10/minute'),
     },
     # Hợp đồng API chuẩn ISO 8601 / RFC 3339, lưu trữ UTC (TIME_ZONE='UTC', USE_TZ=True).
+    'DEFAULT_SCHEMA_CLASS': 'config.schema.DomainScopedAutoSchema',
     'DATETIME_FORMAT': 'iso-8601',
     'DATETIME_INPUT_FORMATS': ['iso-8601'],
     'DATE_FORMAT': 'iso-8601',
     'DATE_INPUT_FORMATS': ['iso-8601'],
+}
+
+SPECTACULAR_SETTINGS = {
+    'TITLE': 'VanoHub API',
+    'DESCRIPTION': 'VanoHub data-annotation operations platform REST API.',
+    'VERSION': '1.0.0',
+    'SERVE_INCLUDE_SCHEMA': False,
+    'COMPONENT_SPLIT_REQUEST': True,
+    'SORT_OPERATIONS': True,
+    'ENUM_NAME_OVERRIDES': {
+        'RoleEnum': 'accounts.models.Role.choices',
+        'GrantableRoleEnum': 'projects.serializers.GRANTABLE_ROLE_CHOICES',
+        'DataStatusEnum': 'projects.models.DataStatus.choices',
+        'JobStatusEnum': 'jobs.models.JobStatus.choices',
+        'AnnotatorRequestStatusEnum': [
+            ('pending_pm', 'Chờ PM xử lý'),
+            ('resolved', 'Đã xử lý'),
+            ('rejected', 'Từ chối'),
+        ],
+        'AuditStatusEnum': [
+            ('in_progress', 'Đang audit'),
+            ('completed', 'Đã hoàn thành'),
+        ],
+        'JobIssueStatusEnum': [
+            ('open', 'Open'),
+            ('addressed', 'Addressed'),
+            ('resolved', 'Resolved'),
+            ('reopened', 'Reopened'),
+            ('unclear', 'Unclear'),
+            ('not_an_issue', 'Not an issue'),
+        ],
+    },
 }
 
 SIMPLE_JWT = {

@@ -1660,13 +1660,13 @@ class Phase1CvatHardeningRegressionTests(TestCase):
         self.assertFalse(DailyOutputRecord.objects.filter(job=cvat_job).exists())
 
     def test_project_cvat_sync_view_returns_200_and_502_on_cvat_error(self) -> None:
-        with patch("projects.views.sync_organization", return_value={"jobs_created": 1, "jobs_updated": 2}) as mock_sync:
+        with patch("projects.views.organizations.sync_organization", return_value={"jobs_created": 1, "jobs_updated": 2}) as mock_sync:
             res_ok = self.f.client(self.f.pm).post(self.f.url("cvat-sync/"), {"count_objects": True}, format="json")
         self.assertEqual(res_ok.status_code, 200, res_ok.data)
         self.assertEqual(res_ok.data, {"jobs_created": 1, "jobs_updated": 2})
         mock_sync.assert_called_once_with(self.f.project, actor=self.f.pm, count_objects=True)
 
-        with patch("projects.views.sync_organization", side_effect=CvatError("CVAT unreachable")):
+        with patch("projects.views.organizations.sync_organization", side_effect=CvatError("CVAT unreachable")):
             res_err = self.f.client(self.f.pm).post(self.f.url("cvat-sync/"), {"count_objects": False}, format="json")
         self.assertEqual(res_err.status_code, 502)
         self.assertIn("CVAT unreachable", res_err.data["detail"])

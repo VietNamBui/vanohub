@@ -14,8 +14,8 @@ from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, Us
 from teams.models import Team, TeamMember
 
 from .models import Audit, AuditSample, ErrorCategory, ErrorVerdict, ReviewError, ReviewStage
+from .qc1 import qc1_pass, qc1_reject
 from .qc2 import ensure_qc2_sample, four_eyes_conflicts, get_stage_history, pick_auditor, pick_frames
-from .views import qc1_pass, qc1_reject
 
 
 class FrameSamplingTests(TestCase):
@@ -800,7 +800,7 @@ class QualityBugFixTests(TestCase):
         )
         self.assertEqual(non_qc2_resp.status_code, 400)
 
-        with patch("quality.views.schedule_assignee_push") as mock_push:
+        with patch("quality.views.audits.schedule_assignee_push") as mock_push:
             ok = self.pm.post(
                 self.f.url(f"audit-samples/{sample.id}/assign/"),
                 {"auditor": valid_qc2.id},

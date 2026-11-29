@@ -5,6 +5,8 @@ from typing import Any, cast
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.views.decorators.debug import sensitive_post_parameters
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema
 from rest_framework import status as http_status
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -31,6 +33,7 @@ def _sanitize_cvat_status_error(exc: CvatError) -> str:
     return "Không kết nối được tới máy chủ CVAT."
 
 
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
 @api_view(["GET"])
 def status(request: Request) -> Response:
     """GET /api/cvat/status/ — kiểm tra VanoHub có gọi được CVAT không (không trả thông tin bí mật)."""
@@ -83,6 +86,7 @@ def _log(user: User, action: str, **extra: Any) -> None:
 
 
 @sensitive_post_parameters("token")
+@extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT})
 @api_view(["GET", "POST", "DELETE"])
 def link(request: Request) -> Response:
     """/api/cvat/link/ — liên kết tài khoản CVAT của CHÍNH người đang đăng nhập.
@@ -189,6 +193,7 @@ def _filter_sync_result_for_user(user: User, result: dict[str, Any]) -> dict[str
     }
 
 
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
 @api_view(["POST"])
 def sync_organizations_view(request: Request) -> Response:
     """POST /api/cvat/sync-organizations/ — kéo CVAT organization (và vai trò thành viên) về VanoHub.

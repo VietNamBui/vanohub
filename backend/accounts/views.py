@@ -2,6 +2,7 @@ from typing import Any
 
 from django.db import transaction
 from django.db.models import F
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -45,10 +46,12 @@ class MeView(APIView):
     Không khai báo permission_classes → dùng mặc định IsAuthenticated trong settings.
     """
 
+    @extend_schema(responses={200: CurrentUserSerializer})
     def get(self, request: Request) -> Response:
         user = _load_current_user(request.user.pk)
         return Response(CurrentUserSerializer(user).data)
 
+    @extend_schema(request=ProfileUpdateSerializer, responses={200: CurrentUserSerializer})
     def patch(self, request: Request) -> Response:
         with transaction.atomic():
             locked = User.objects.select_for_update(of=("self",)).get(pk=request.user.pk)
@@ -67,6 +70,7 @@ class ChangePasswordView(APIView):
 
     throttle_classes = [PasswordChangeThrottle]
 
+    @extend_schema(request=ChangePasswordSerializer, responses={204: None})
     def post(self, request: Request) -> Response:
         serializer = ChangePasswordSerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
@@ -77,6 +81,7 @@ class ChangePasswordView(APIView):
 class LogoutView(APIView):
     """POST /api/auth/logout/ — tăng token_version để thu hồi mọi JWT hiện tại."""
 
+    @extend_schema(request=None, responses={204: None})
     def post(self, request: Request) -> Response:
         with transaction.atomic():
             User.objects.select_for_update(of=("self",)).filter(pk=request.user.pk).update(

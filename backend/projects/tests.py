@@ -508,7 +508,7 @@ class ProjectCreateAndBatchConfirmQc2Tests(TestCase):
             is_pinned_pending=True,
         )
 
-        with patch("projects.views.schedule_assignee_push") as mock_push:
+        with patch("projects.views.data.schedule_assignee_push") as mock_push:
             ok = self.pm_client.post(
                 self.f.url(f"batches/{self.f.batch.id}/confirm-qc2/"), {"note": "xong"}, format="json"
             )
@@ -569,7 +569,7 @@ class ProjectCreateAndBatchConfirmQc2Tests(TestCase):
             404,
         )
 
-        with patch("projects.views.schedule_assignee_push"):
+        with patch("projects.views.data.schedule_assignee_push"):
             ok = self.pm_client.post(self.f.url(f"batches/{self.f.batch.id}/confirm-qc2/"), {}, format="json")
         self.assertEqual(ok.status_code, 200, ok.data)
 
@@ -1247,7 +1247,7 @@ class Phase1HardeningAndP2Tests(TestCase):
 
         self.f.dataset.cvat_project_id = 321
         self.f.dataset.save(update_fields=["cvat_project_id"])
-        with patch("projects.views.dataset_labels", return_value=[{"id": 1, "name": "Car", "color": "#ff0000"}]):
+        with patch("projects.views.data.dataset_labels", return_value=[{"id": 1, "name": "Car", "color": "#ff0000"}]):
             res_labels = self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/labels/"))
         self.assertEqual(res_labels.status_code, 200)
         self.assertEqual(res_labels.data["labels"], [{"id": 1, "name": "Car", "color": "#ff0000"}])
@@ -1294,7 +1294,7 @@ class Phase1HardeningAndP2Tests(TestCase):
         self.assertEqual(ann1_client.post(self.f.url("cvat-sync/"), {}, format="json").status_code, 403)
         from cvat_integration.client import CvatError
 
-        with patch("projects.views.sync_organization", side_effect=CvatError("Loi tai http://10.88.1.9:8080/api token=abc123")):
+        with patch("projects.views.organizations.sync_organization", side_effect=CvatError("Loi tai http://10.88.1.9:8080/api token=abc123")):
             err_res = self.pm.post(self.f.url("cvat-sync/"), {"count_objects": False}, format="json")
         self.assertEqual(err_res.status_code, 502)
         self.assertNotIn("10.88.1.9", err_res.data["detail"])
