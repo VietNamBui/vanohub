@@ -46,7 +46,7 @@ export default function Qc1JobDrawer({ jobId, onClose, onChanged }: { jobId: num
           <dl>
             <DetailRow label="State"><StateBadge state={job.cvat_state} /></DetailRow>
             <DetailRow label="Stage"><StageBadge stage={job.cvat_stage} /></DetailRow>
-            <DetailRow label="Frame">{job.frame_count} frame · {job.cvat_start_frame}–{job.cvat_start_frame + Math.max(job.frame_count - 1, 0)}</DetailRow>
+            <DetailRow label="Frame">{job.frame_count} frame · {job.cvat_start_frame ?? 0}–{(job.cvat_start_frame ?? 0) + Math.max(job.frame_count - 1, 0)}</DetailRow>
             <DetailRow label={unit}>{job.object_count || <span className="text-[#A3A3A3]">—</span>}</DetailRow>
             <DetailRow label="Rework">{job.rework_round ? `${job.rework_round} lượt` : <span className="text-[#A3A3A3]">—</span>}</DetailRow>
             <DetailRow label="Anno">{job.annotator?.full_name ?? <span className="text-[#A3A3A3]">—</span>}</DetailRow>
@@ -69,7 +69,7 @@ export default function Qc1JobDrawer({ jobId, onClose, onChanged }: { jobId: num
             />
           </div>
           <h3 className="mb-4 mt-6 text-lg font-bold">Lịch sử</h3>
-          <Steps steps={job.steps} />
+          <Steps steps={job.steps ?? []} />
         </div>
       )}
     </Drawer>

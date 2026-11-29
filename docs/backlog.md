@@ -12,14 +12,14 @@
 - **Gap:** All CVAT integration paths (`sync_organizations`, `sync_organization`, `sync_batch`, submit-time `count_job_objects`, `AuditSample.checked_object_count`, `JobIssue` OPA tamper checks, assignee outbox push/org invite) are currently verified only against mocks/fakes.
 - **Required:** Run 4-role E2E acceptance (`PM`, `QC2`, `QC1`, `Annotator`) against a live `cvat-base` instance (check real CVAT payload shapes, `count_job_objects` permissions/latency, and issue/comment ACL behavior).
 
-### `BL-MVP-02` — Frontend UI Parity for 29/11 Backend P1 APIs
-- **Priority:** MVP Blocker *(if PMs need UI access instead of API-only calls)*
-- **Gap:** Backend APIs and fields added in the 29/11 backend sprint are live in [`openapi.yaml`](./api/openapi.yaml) but not yet wired into React pages:
-  - [`DeliveryPage.tsx`](../frontend/src/features/projects/pages/DeliveryPage.tsx): `Delivery.reopen` (`POST .../deliveries/{pk}/reopen/`), reopened delivery history badge/reason, `CL12` fail reasons on candidates.
-  - [`TeamsPage.tsx`](../frontend/src/features/teams/pages/TeamsPage.tsx): member offboarding action (`POST .../members/{user_id}/offboard/`).
-  - [`ProjectListPage.tsx`](../frontend/src/features/projects/pages/ProjectListPage.tsx) & [`DatasetsPage.tsx`](../frontend/src/features/projects/pages/DatasetsPage.tsx): `Project.deadline` & `DA03` overdue count, `Dataset.deadline` & `BG01` `ready_for_delivery`/`delivery_status`.
-  - [`OverviewPage.tsx`](../frontend/src/features/projects/pages/OverviewPage.tsx): `freshness.last_cvat_sync_at` fallback, `dead_outbox_count` warning + `POST .../cvat-outbox/retry/`, `KPI05`/`KPI06`/`KPI11`, `RW03`/`RW06`, `NS07`/`NS08`, `Edge %`, `CL12` quality gate badge, `status=unclear` filter link.
-  - [`JobsPage.tsx`](../frontend/src/features/jobs/pages/JobsPage.tsx) / [`JobDetailDrawer.tsx`](../frontend/src/features/jobs/components/JobDetailDrawer.tsx) / [`Qc2DashboardPage.tsx`](../frontend/src/features/quality/qc2/Qc2DashboardPage.tsx): `?status=unclear` filter, `RW05` `rework_durations`, `count_sync_pending` badge, QC2 `Edge %` & `CL12` badge.
+### `BL-MVP-02` — Frontend UI Parity (`uxui.pdf` + 29/11 Backend P1 APIs)
+- **Status:** **Completed** *(merged `uxui.pdf` SPA + wired all non-dispute P1 controls below; Annotator dispute UI explicitly deferred to Post-MVP in Section 2 while backend APIs remain intact).*
+- **Delivered:**
+  - `DeliveryPage.tsx`: `Delivery.reopen`, reopened delivery history badge/reason, `CL12` fail reasons & `open_critical_errors`.
+  - `MembersPage.tsx` / `MemberDrawer.tsx`: `offboardMember`, `PermissionMatrixDrawer`.
+  - `ConfigPages.tsx` / `ProjectsPage.tsx`: `Project.deadline` + `issue_gate_enabled`, WIP/auto-assign toggles, `cvat-outbox` dead-letter table & retry, `Dataset.deadline` + `BG01` `ready_for_delivery`.
+  - `TasksPage.tsx` / `JobsPage.tsx` / drawers / `Qc2AuditPage.tsx`: legacy `confirm-qc2`, `auto-assign`, `?status=unclear`, `count_sync_pending`, `RW05` `rework_durations`, `<JobIssuesPanel hideDisputeActions />`, QC2 sample Pass/Reject.
+  - `DashboardPage.tsx` / `QualityPages.tsx`: `dead_outbox_count` banner, `DA03` overdue banner, P1 strip (`CL12`, `Edge %`, `KPI05`/`KPI06`/`KPI11`, `RW03`/`RW06`, `NS07`/`NS08`).
 
 ### `BL-MVP-03` — Production Ops & Lock Verification (`T06`)
 - **Priority:** MVP Blocker
@@ -51,7 +51,7 @@
 
 ### `BL-P2-W2` — Deferred Policy, Data & Governance Extensions (`Wave 2 D1–D6` + `P2` UI)
 - **`D1`–`D6` Policy/Design Choices:** Pre-label baseline `S0` (`baseline_frame_counts`, `baseline_track_ids`) & locking manual `object_count` on non-CVAT jobs; `Guideline.annotation_policies` (`do_not_delete`, `outside_only`, `add_only`, `suspect_untouched`) & `Job.guideline_version` (`DL07`); 2-axis `AND` evaluation (`SL × CL` matrix + 3-tier thresholds); deciding four-eyes propagation for `JobIssue` when `issue_gate_enabled=False`; SLA pause tracking (`TG05`); deciding single-team-per-project DB constraint.
-- **Governance & Admin P2:** Permission Matrix screen (`getPermissionMatrix` in [`projects/api.ts`](../frontend/src/features/projects/api.ts) -> `GET /permission-matrix/`); `KpiTargetHistory(effective_from)` (`CS04`); `Project.workday_cutoff_hour` + multi-timezone (`User.timezone_name`); 12-month `ActivityLog`/`UserNotification` retention (`PQ05`); in-app Dataset/Batch/Job create & archive (`DataStatus.ARCHIVED`); free-form job comments (`TB04`); 2-way reassignment confirmation (`GV04`).
+- **Governance, Dispute UI & Admin P2:** Annotator Dispute UI (`AnnotatorRequestsPage`, `DisputeErrorModal`, Annotator `"Phản hồi"` dispute button — held off from MVP while backend endpoints remain intact); `KpiTargetHistory(effective_from)` (`CS04`); `Project.workday_cutoff_hour` + multi-timezone (`User.timezone_name`); 12-month `ActivityLog`/`UserNotification` retention (`PQ05`); in-app Dataset/Batch/Job create & archive (`DataStatus.ARCHIVED`); free-form job comments (`TB04`); 2-way reassignment confirmation (`GV04`). *(Note: `PermissionMatrixDrawer` via `GET /permission-matrix/` is now wired in `MembersPage.tsx`.)*
 - **Automated FE Interactive & Plugin Stubs:** Install `@testing-library/react` + DOM environment (`jsdom`/`happy-dom`) for page/modal/drawer interaction tests (`BL-FE-02`); Post-MVP Auto-QC plug-in stubs (`B1`–`B5`).
 
 ### `BL-P2-AUTH` — Delegated CVAT Auth & Browser SSO

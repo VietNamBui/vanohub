@@ -111,7 +111,7 @@ export default function JobDrawer({ jobId, onClose, onChanged }: {
             <Row label="Trạng thái"><span className="flex flex-wrap gap-1.5"><Badge tone="gray">{job.status_label}</Badge>
               {job.is_locked && <Badge tone="pink">Đã khoá · chờ giao lại</Badge>}
               {job.rework_round > 0 && <Badge tone="orange">Trả về {job.rework_round} lần</Badge>}</span></Row>
-            <Row label="Frame">{job.frame_count} frame · {job.cvat_start_frame}–{job.cvat_start_frame + Math.max(job.frame_count - 1, 0)}</Row>
+            <Row label="Frame">{job.frame_count} frame · {job.cvat_start_frame ?? 0}–{(job.cvat_start_frame ?? 0) + Math.max(job.frame_count - 1, 0)}</Row>
             <Row label="Object">{job.object_count}</Row>
             <Row label="Phụ trách">
               <span className="flex w-full flex-wrap items-center gap-x-4 gap-y-2">
@@ -186,7 +186,7 @@ export default function JobDrawer({ jobId, onClose, onChanged }: {
           </div>
           <div className="border-t border-[#ECEBEC] px-6 py-5">
             <h3 className="mb-4 text-lg font-bold">Lịch sử</h3>
-            <Steps steps={job.steps} />
+            <Steps steps={job.steps ?? []} />
           </div>
         </>
       )}

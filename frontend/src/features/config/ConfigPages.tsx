@@ -155,13 +155,13 @@ export function GeneralPage() {
               <Table>
                 <thead><tr><Th>Sự kiện</Th><Th className="w-28 text-center">Trong app</Th><Th className="w-28 text-center">Email</Th></tr></thead>
                 <tbody>
-                  {Object.entries(v.notifications).map(([key, pref]) => (
+                  {Object.entries(v.notifications ?? {}).map(([key, pref]) => (
                     <tr key={key}>
                       <Td>{pref.label}</Td>
                       <Td className="text-center"><Toggle label={`${pref.label} trong app`} checked={pref.app}
-                                                          onChange={(on) => s.set('notifications', { ...v.notifications, [key]: { ...pref, app: on } })} /></Td>
+                                                          onChange={(on) => s.set('notifications', { ...(v.notifications ?? {}), [key]: { ...pref, app: on } })} /></Td>
                       <Td className="text-center"><Toggle label={`${pref.label} qua email`} checked={pref.email}
-                                                          onChange={(on) => s.set('notifications', { ...v.notifications, [key]: { ...pref, email: on } })} /></Td>
+                                                          onChange={(on) => s.set('notifications', { ...(v.notifications ?? {}), [key]: { ...pref, email: on } })} /></Td>
                     </tr>
                   ))}
                 </tbody>
@@ -237,17 +237,17 @@ export function KpiPage() {
           <div className="space-y-3">
             <Card title="KPI sản lượng">
               <div className="grid gap-4 md:grid-cols-3">
-                <NumberField label="Anno" unit="object/ngày" value={v.kpi_annotation_target} onChange={(n) => s.set('kpi_annotation_target', n)} />
-                <NumberField label="QC1" unit="job/ngày" value={v.kpi_qc1_target} onChange={(n) => s.set('kpi_qc1_target', n)} />
-                <NumberField label="QC2" unit="job/ngày" value={v.kpi_qc2_target} onChange={(n) => s.set('kpi_qc2_target', n)} />
+                <NumberField label="Anno" unit="object/ngày" value={v.kpi_annotation_target ?? 0} onChange={(n) => s.set('kpi_annotation_target', n)} />
+                <NumberField label="QC1" unit="job/ngày" value={v.kpi_qc1_target ?? 0} onChange={(n) => s.set('kpi_qc1_target', n)} />
+                <NumberField label="QC2" unit="job/ngày" value={v.kpi_qc2_target ?? 0} onChange={(n) => s.set('kpi_qc2_target', n)} />
               </div>
             </Card>
             <Card title="KPI chất lượng">
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <NumberField label="FPY (First Pass Yield)" unit="%" max={100} hint="Job qua QC1 ngay lần đầu" value={v.kpi_fpy_target} onChange={(n) => s.set('kpi_fpy_target', n)} />
-                <NumberField label="Tỉ lệ trả về QC1" unit="%" max={100} hint="Tối đa số job QC1 trả về" value={v.kpi_qc1_return_max} onChange={(n) => s.set('kpi_qc1_return_max', n)} />
-                <NumberField label="Tỉ lệ đạt audit QC2" unit="%" max={100} hint="Tối thiểu số job đạt audit" value={v.kpi_qc2_pass_min} onChange={(n) => s.set('kpi_qc2_pass_min', n)} />
-                <NumberField label="QC1 bỏ sót" unit="%" max={100} hint="Tối đa lỗi QC2 phát hiện lại" value={v.kpi_qc1_miss_max} onChange={(n) => s.set('kpi_qc1_miss_max', n)} />
+                <NumberField label="FPY (First Pass Yield)" unit="%" max={100} hint="Job qua QC1 ngay lần đầu" value={v.kpi_fpy_target ?? 0} onChange={(n) => s.set('kpi_fpy_target', n)} />
+                <NumberField label="Tỉ lệ trả về QC1" unit="%" max={100} hint="Tối đa số job QC1 trả về" value={v.kpi_qc1_return_max ?? 0} onChange={(n) => s.set('kpi_qc1_return_max', n)} />
+                <NumberField label="Tỉ lệ đạt audit QC2" unit="%" max={100} hint="Tối thiểu số job đạt audit" value={v.kpi_qc2_pass_min ?? 0} onChange={(n) => s.set('kpi_qc2_pass_min', n)} />
+                <NumberField label="QC1 bỏ sót" unit="%" max={100} hint="Tối đa lỗi QC2 phát hiện lại" value={v.kpi_qc1_miss_max ?? 0} onChange={(n) => s.set('kpi_qc1_miss_max', n)} />
               </div>
             </Card>
             <Card title="Ngưỡng tự động">

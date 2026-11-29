@@ -79,7 +79,7 @@ export function AnnoJobDrawer({ jobId, onClose, onChanged }: { jobId: number; on
             />
           </div>
           <h3 className="mb-4 mt-6 text-lg font-bold">Lịch sử</h3>
-          <Steps steps={job.steps} />
+          <Steps steps={job.steps ?? []} />
         </div>
       )}
     </Drawer>

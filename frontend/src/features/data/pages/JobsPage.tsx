@@ -72,8 +72,11 @@ export default function JobsPage() {
   const rawStatus = params.get('status')
   const urlUnclear = rawStatus === 'unclear' || params.get('issue_status') === 'unclear'
   const status = (rawStatus && rawStatus !== 'unclear' ? rawStatus : (legacyStatus || null)) as PipelineBucket | null
-  const rawFlags = (params.get('flag') ?? '').split(',').filter(Boolean)
-  const flags = urlUnclear && !rawFlags.includes('unclear') ? [...rawFlags, 'unclear'] : rawFlags
+  const flagParam = params.get('flag') ?? ''
+  const flags = useMemo(() => {
+    const parsed = flagParam.split(',').filter(Boolean)
+    return urlUnclear && !parsed.includes('unclear') ? [...parsed, 'unclear'] : parsed
+  }, [flagParam, urlUnclear])
   const person = params.get('person') ? Number(params.get('person')) : null
   const cvatState = params.get('cvat')
   const query = params.get('q') ?? ''
