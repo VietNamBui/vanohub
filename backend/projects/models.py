@@ -45,6 +45,7 @@ class Project(models.Model):
 
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
+    deadline = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -143,11 +144,16 @@ class Dataset(models.Model):
         project_id: int
         batches: Any
         jobs: Any
+        task_count: int
+        job_count: int
+        done_count: int
+        delivered_batch_count: int
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="datasets")
     name = models.CharField(max_length=200)
     description = models.TextField(blank=True)
     status = models.CharField(max_length=20, choices=DataStatus.choices, default=DataStatus.ACTIVE)
+    deadline = models.DateTimeField(null=True, blank=True)
     cvat_project_id = models.PositiveIntegerField(null=True, blank=True, unique=True)
     last_synced_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(
@@ -246,6 +252,7 @@ class Delivery(models.Model):
         project_id: int
         batch_id: int
         delivered_by_id: int | None
+        reopened_by_id: int | None
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="deliveries")
     batch = models.ForeignKey(Batch, on_delete=models.RESTRICT, related_name="deliveries")
@@ -257,11 +264,20 @@ class Delivery(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
     )
     delivered_at = models.DateTimeField(auto_now_add=True)
+    reopened_at = models.DateTimeField(null=True, blank=True)
+    reopened_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    reopen_reason = models.TextField(blank=True, default="")
 
     class Meta:
         ordering = ["-delivered_at"]
         constraints = [
-            models.UniqueConstraint(fields=["batch"], name="unique_delivery_per_batch"),
+            models.UniqueConstraint(
+                fields=["batch"],
+                condition=models.Q(reopened_at__isnull=True),
+                name="unique_active_delivery_per_batch",
+            ),
         ]
 
     def __str__(self):

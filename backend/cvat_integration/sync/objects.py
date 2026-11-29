@@ -71,29 +71,62 @@ def _sync_checked_sample_counts(
         return
 
     counted: dict[int, tuple[list[int], int]] = {}
-    for sample in candidates:
-        raw_frames = sample.frames if isinstance(sample.frames, list) else []
-        frames = sorted({f for f in raw_frames if isinstance(f, int) and not isinstance(f, bool)})
-        if not frames:
-            continue
-        cjid = sample.job.cvat_job_id
-        if cjid is None or cjid not in cvat_jobs_by_id:
-            continue
-        cvat_job = cvat_jobs_by_id[cjid]
-        try:
-            if isinstance(client, CvatClient):
-                cnt = client.count_job_objects(
-                    cvat_job.id,
+    use_batched_context = (
+        isinstance(client, CvatClient)
+        and type(client).count_job_objects is CvatClient.count_job_objects
+        and "count_job_objects" not in vars(client)
+    )
+    if use_batched_context:
+        grouped: dict[int, list[tuple[AuditSample, list[int], list[int]]]] = {}
+        for sample in candidates:
+            raw_frames = sample.frames if isinstance(sample.frames, list) else []
+            frames = sorted({f for f in raw_frames if isinstance(f, int) and not isinstance(f, bool)})
+            if not frames:
+                continue
+            cjid = sample.job.cvat_job_id
+            if cjid is None or cjid not in cvat_jobs_by_id:
+                continue
+            grouped.setdefault(cjid, []).append((sample, list(raw_frames), frames))
+        for cjid, entries in grouped.items():
+            cvat_job = cvat_jobs_by_id[cjid]
+            try:
+                payload, meta = client.fetch_job_annotation_context(cvat_job.id)
+            except CvatNotFoundError:
+                continue
+            for sample, raw_copy, frames in entries:
+                cnt = client.count_objects_from_context(
+                    payload,
+                    meta,
                     start_frame=cvat_job.start_frame,
                     stop_frame=cvat_job.stop_frame,
                     included_frames=frames,
                 )
-            else:
-                cnt = client.count_job_objects(cvat_job.id, included_frames=frames)
-        except CvatNotFoundError:
-            continue
-        if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt >= 0:
-            counted[sample.pk] = (list(raw_frames), cnt)
+                if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt >= 0:
+                    counted[sample.pk] = (raw_copy, cnt)
+    else:
+        for sample in candidates:
+            raw_frames = sample.frames if isinstance(sample.frames, list) else []
+            frames = sorted({f for f in raw_frames if isinstance(f, int) and not isinstance(f, bool)})
+            if not frames:
+                continue
+            cjid = sample.job.cvat_job_id
+            if cjid is None or cjid not in cvat_jobs_by_id:
+                continue
+            cvat_job = cvat_jobs_by_id[cjid]
+            try:
+                if isinstance(client, CvatClient):
+                    cnt = client.count_job_objects(
+                        cvat_job.id,
+                        start_frame=cvat_job.start_frame,
+                        stop_frame=cvat_job.stop_frame,
+                        included_frames=frames,
+                    )
+                else:
+                    cnt = client.count_job_objects(cvat_job.id, included_frames=frames)
+            except CvatNotFoundError:
+                continue
+            if isinstance(cnt, int) and not isinstance(cnt, bool) and cnt >= 0:
+                counted[sample.pk] = (list(raw_frames), cnt)
 
     if not counted:
         return
@@ -113,15 +146,19 @@ def _sync_checked_sample_counts(
             AuditSample.objects.bulk_update(to_update, ["checked_object_count"])
 
 
-def _apply_object_count(job: Job, new_count: int | None) -> bool:
+def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool = True) -> bool:
     """Cập nhật object_count và ghi phần chênh lệch dương vào sổ DailyOutputRecord (CVAT_SYNC).
 
-    Không bao giờ sửa object_count hoặc cộng sản lượng ngoài SYNCABLE_STATUSES (kể cả khi đã có submitted_at),
-    hoặc khi job bị khoá / batch hoặc dataset không còn active.
+    - Không bao giờ sửa object_count hoặc cộng sản lượng ngoài SYNCABLE_STATUSES trừ khi:
+      (a) khởi tạo baseline ban đầu (QC1_PASSED/PENDING_QC2 với object_count==0), hoặc
+      (b) đồng bộ bù sau lỗi đếm lúc nộp (`job.count_sync_pending=True`, chưa DELIVERED).
+    - Khi `credit_output=False` (lúc mới import) hoặc job chưa có `annotator`, chỉ ghi mốc
+      `last_counted_objects` để không cộng oan pre-label AI vào sản lượng annotator.
     """
     if (
         new_count is None
         or job.is_locked
+        or job.status == JobStatus.DELIVERED
         or job.batch.status != DataStatus.ACTIVE
         or job.dataset.status != DataStatus.ACTIVE
     ):
@@ -132,13 +169,22 @@ def _apply_object_count(job: Job, new_count: int | None) -> bool:
         and job.object_count == 0
         and new_count > 0
     )
-    if job.status not in SYNCABLE_STATUSES and not allow_initial_baseline:
+    allow_pending_reconcile = bool(job.count_sync_pending) and job.status != JobStatus.DELIVERED
+    if job.status not in SYNCABLE_STATUSES and not allow_initial_baseline and not allow_pending_reconcile:
         return False
     changed = False
     if new_count != job.object_count:
         job.object_count = new_count
         changed = True
-    if job.annotator_id and new_count > job.last_counted_objects:
+    if job.count_sync_pending:
+        job.count_sync_pending = False
+        changed = True
+    if not credit_output or not job.annotator_id:
+        if new_count > job.last_counted_objects:
+            job.last_counted_objects = new_count
+            changed = True
+        return changed
+    if new_count > job.last_counted_objects:
         delta = new_count - job.last_counted_objects
         is_rework = job.total_rework_rounds > 0 or job.rework_round > 0
         credit_at = (

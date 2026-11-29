@@ -6,6 +6,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.utils import timezone
+from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
@@ -14,6 +15,8 @@ from rest_framework.response import Response
 from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
+from analytics.kpi import evaluate_batch_delivery_cl12, evaluate_single_batch_cl12
+from cvat_integration.assignee import schedule_assignee_push
 from jobs.models import Job, JobStatus
 from quality.issues import acceptance_blocking_issues_for_jobs
 from quality.models import Audit, AuditSample
@@ -26,7 +29,9 @@ from ..models import (
     Delivery,
     UserNotification,
 )
+from ..notifications import notify_escalated, notify_rework
 from ..serializers import (
+    DeliveryReopenSerializer,
     DeliverySerializer,
 )
 from .data import _batch_job_count_sq, _batch_pending_sample_count_sq
@@ -35,6 +40,7 @@ from .data import _batch_job_count_sq, _batch_pending_sample_count_sq
 class DeliveryViewSet(
     ProjectScopedViewMixin,
     mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
     mixins.CreateModelMixin,
     mixins.UpdateModelMixin,
     viewsets.GenericViewSet,
@@ -44,6 +50,7 @@ class DeliveryViewSet(
     serializer_class = DeliverySerializer
     required_capabilities = {
         "list": [Cap.MANAGE_DELIVERY, Cap.VIEW_DASHBOARD],
+        "retrieve": [Cap.MANAGE_DELIVERY, Cap.VIEW_DASHBOARD],
         "candidates": [Cap.MANAGE_DELIVERY, Cap.VIEW_DASHBOARD],
         "*": Cap.MANAGE_DELIVERY,
     }
@@ -62,7 +69,7 @@ class DeliveryViewSet(
         )
         return (
             Delivery.objects.filter(project=self.project)
-            .select_related("batch__dataset", "delivered_by")
+            .select_related("batch__dataset", "delivered_by", "reopened_by")
             .annotate(job_count=job_count_sq)
         )
 
@@ -111,6 +118,7 @@ class DeliveryViewSet(
                 b_id = job_to_batch.get(ji.job_id)
                 if b_id is not None:
                     blocking_by_batch[b_id] += 1
+        cl12_by_batch = evaluate_batch_delivery_cl12(self.project, [b.id for b in batches]) if batches else {}
         rows: list[dict[str, Any]] = []
         for b in batches:
             if not b.deadline:
@@ -122,6 +130,7 @@ class DeliveryViewSet(
             else:
                 due_state = "normal"
             blocking_issues = blocking_by_batch.get(b.id, 0)
+            cl12 = cl12_by_batch[b.id]
             rows.append({
                 "batch": b.id,
                 "batch_name": b.name,
@@ -139,6 +148,9 @@ class DeliveryViewSet(
                 # Giữ khoá open_audits theo số mẫu QC2 chờ kiểm để tương thích UI DeliveryPage.tsx hiện tại.
                 "open_audits": b.pending_qc2_samples,
                 "blocking_issues": blocking_issues,
+                "cl12_status": cl12["status"],
+                "cl12_reasons": cl12["reasons"],
+                "open_critical_errors": cl12["open_critical_errors"],
                 "ready": (
                     b.status == DataStatus.ACTIVE
                     and b.dataset.status == DataStatus.ACTIVE
@@ -147,6 +159,7 @@ class DeliveryViewSet(
                     and b.pending_qc2_samples == 0
                     and b.locked_jobs == 0
                     and blocking_issues == 0
+                    and cl12["status"] != "fail"
                 ),
             })
         return Response(rows)
@@ -174,7 +187,9 @@ class DeliveryViewSet(
                 )
                 if batch is None or dataset is None or batch.dataset_id != dataset.id:
                     raise ValidationError("Task vừa thay đổi project, vui lòng thử lại.")
-                if batch.status == DataStatus.DELIVERED or Delivery.objects.filter(batch=batch).exists():
+                if batch.status == DataStatus.DELIVERED or Delivery.objects.filter(
+                    batch=batch, reopened_at__isnull=True
+                ).exists():
                     raise ValidationError("Task đã được bàn giao.")
                 if batch.status != DataStatus.ACTIVE or dataset.status != DataStatus.ACTIVE:
                     raise ValidationError("Task hoặc Project đang bị khoá — mở khoá trước khi ghi nhận bàn giao.")
@@ -194,6 +209,10 @@ class DeliveryViewSet(
                     raise ValidationError(
                         f"Không thể bàn giao vì còn {len(issue_blockers)} issue chưa xử lý ({ids_str})."
                     )
+                cl12 = evaluate_single_batch_cl12(self.project, batch.pk)
+                if cl12["status"] == "fail":
+                    reason_text = "; ".join(r["message"] for r in cl12["reasons"])
+                    raise ValidationError(f"Không đạt cổng chất lượng bàn giao (CL12): {reason_text}.")
                 delivery = cast(
                     Delivery,
                     serializer.save(project=self.project, batch=batch, delivered_by=self.request.user),
@@ -270,3 +289,161 @@ class DeliveryViewSet(
                     before={k: before[k] for k in changed},
                     after=changed,
                 )
+
+    @extend_schema(request=DeliveryReopenSerializer, responses={200: DeliverySerializer})
+    @action(detail=True, methods=["post"])
+    def reopen(self, request, project_id, pk=None):
+        """Mở lại một bản ghi bàn giao (P3A): giữ lịch sử Delivery cũ, mở lại task về ACTIVE và trả job về REWORK."""
+        try:
+            delivery_pk = parse_int_param(pk, "pk")
+        except ValidationError as exc:
+            raise NotFound("Không tìm thấy bản ghi bàn giao.") from exc
+
+        data = validated_dict(DeliveryReopenSerializer(data=request.data))
+        reason = data["reason"]
+        requested_job_ids: list[int] | None = data.get("job_ids")
+
+        refs = (
+            Delivery.objects.filter(pk=delivery_pk, project=self.project)
+            .values("batch_id", "batch__dataset_id")
+            .first()
+        )
+        if refs is None:
+            raise NotFound("Không tìm thấy bản ghi bàn giao.")
+
+        with transaction.atomic():
+            # Khoá chuẩn PostgreSQL: Dataset → Batch → Job (theo id tăng dần) → Delivery.
+            dataset = (
+                Dataset.objects.select_for_update(of=("self",))
+                .filter(pk=refs["batch__dataset_id"], project=self.project)
+                .first()
+            )
+            batch = (
+                Batch.objects.select_for_update(of=("self",))
+                .filter(pk=refs["batch_id"], project=self.project)
+                .first()
+            )
+            if dataset is None or batch is None or batch.dataset_id != dataset.pk:
+                raise NotFound("Không tìm thấy bản ghi bàn giao.")
+
+            jobs = list(
+                Job.objects.select_for_update(of=("self",))
+                .select_related("batch", "annotator", "qc1_reviewer")
+                .filter(batch=batch)
+                .order_by("id")
+            )
+            delivery = (
+                Delivery.objects.select_for_update(of=("self",))
+                .filter(pk=delivery_pk, project=self.project, batch=batch)
+                .first()
+            )
+            if delivery is None:
+                raise NotFound("Không tìm thấy bản ghi bàn giao.")
+            if delivery.reopened_at is not None:
+                raise ValidationError("Bản ghi bàn giao này đã được mở lại trước đó.")
+            if batch.status != DataStatus.DELIVERED:
+                raise ValidationError("Task không ở trạng thái Đã bàn giao.")
+            if dataset.status != DataStatus.ACTIVE:
+                raise ValidationError("Project đang bị khoá — mở khoá Project trước khi mở lại bàn giao.")
+            if not jobs:
+                raise ValidationError("Task không có job nào để mở lại.")
+
+            if requested_job_ids is not None:
+                batch_job_ids = {j.pk for j in jobs}
+                invalid = [jid for jid in requested_job_ids if jid not in batch_job_ids]
+                if invalid:
+                    raise ValidationError({"job_ids": f"Job #{invalid[0]} không thuộc task bàn giao này."})
+                target_id_set = set(requested_job_ids)
+                target_jobs = [j for j in jobs if j.pk in target_id_set]
+                other_jobs = [j for j in jobs if j.pk not in target_id_set]
+            else:
+                target_jobs = jobs
+                other_jobs = []
+
+            now = timezone.now()
+            delivery.reopened_at = now
+            delivery.reopened_by = request.user
+            delivery.reopen_reason = reason
+            delivery.save(update_fields=["reopened_at", "reopened_by", "reopen_reason"])
+
+            # Giữ nguyên batch.qc2_confirmed_at để job sau khi qua QC1 vào thẳng PENDING_QC2 (Hybrid A2).
+            batch.status = DataStatus.ACTIVE
+            batch.save(update_fields=["status"])
+
+            if other_jobs:
+                Job.objects.filter(pk__in=[j.pk for j in other_jobs]).update(
+                    status=JobStatus.APPROVED,
+                    updated_at=now,
+                )
+
+            rework_job_ids: list[int] = []
+            for job in target_jobs:
+                prev_status = job.status
+                job.status = JobStatus.REWORK
+                job.rework_round += 1
+                job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
+                job.round_credited_objects = 0
+                job.last_counted_objects = max(job.last_counted_objects, job.object_count)
+                newly_escalated = False
+                if job.rework_round > self.project.max_rework_rounds and not job.is_escalated:
+                    job.is_escalated = True
+                    newly_escalated = True
+                job.updated_at = now
+                job.save(
+                    update_fields=[
+                        "status",
+                        "rework_round",
+                        "total_rework_rounds",
+                        "round_credited_objects",
+                        "last_counted_objects",
+                        "is_escalated",
+                        "updated_at",
+                    ]
+                )
+                rework_job_ids.append(job.pk)
+                ActivityLog.record(
+                    project=self.project,
+                    actor=request.user,
+                    action="job.status",
+                    target=job,
+                    job=job,
+                    before={"status": prev_status},
+                    after={
+                        "status": JobStatus.REWORK,
+                        "event": "delivery.reopen",
+                        "delivery_id": delivery.pk,
+                        "rework_round": job.rework_round,
+                        "escalated": job.is_escalated,
+                    },
+                    note=reason,
+                )
+                notify_rework(
+                    self.project,
+                    job,
+                    stage_label="Bàn giao (mở lại)",
+                    reason=reason,
+                    actor=request.user,
+                    include_qc1=True,
+                )
+                if newly_escalated:
+                    notify_escalated(self.project, job, actor=request.user)
+
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="delivery.reopen",
+                target=batch,
+                before={"status": DataStatus.DELIVERED, "delivery_id": delivery.pk},
+                after={
+                    "status": DataStatus.ACTIVE,
+                    "delivery_id": delivery.pk,
+                    "rework_job_ids": rework_job_ids,
+                    "restored_approved_job_ids": [j.pk for j in other_jobs],
+                },
+                note=reason,
+            )
+            if rework_job_ids:
+                schedule_assignee_push(rework_job_ids)
+
+        fresh = self.get_queryset().get(pk=delivery_pk)
+        return Response(self.get_serializer(fresh).data)

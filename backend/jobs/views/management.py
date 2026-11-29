@@ -21,7 +21,7 @@ from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
-from projects.models import ActivityLog, Batch, DataStatus, UserNotification
+from projects.models import ActivityLog, Batch, Dataset, DataStatus, UserNotification
 from quality.models import Audit
 
 from ..models import (
@@ -182,11 +182,11 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             ensure_editable(job)
             if not job.is_escalated:
                 raise ValidationError("Job không ở trạng thái Escalated.")
-            if job.status in ASSIGN_LOCKED_STATUSES:
-                raise ValidationError(
-                    f"Không thể xử lý escalation khi job ở trạng thái {job.get_status_display()}."
-                )
             if "annotator" in res_data:
+                if job.status in ASSIGN_LOCKED_STATUSES:
+                    raise ValidationError(
+                        f"Không thể đổi annotator khi job ở trạng thái {job.get_status_display()}."
+                    )
                 assign_data = validated_dict(
                     AssignSerializer(
                         data={"annotator": res_data["annotator"]},
@@ -257,15 +257,38 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         target_batch_id = move_data["batch"].pk
         note = move_data["note"]
         with transaction.atomic():
-            target_batch = (
-                Batch.objects.select_for_update(of=("self",))
-                .select_related("dataset")
-                .filter(pk=target_batch_id, project=self.project)
+            target_dataset_id = (
+                Batch.objects.filter(pk=target_batch_id, project=self.project)
+                .values_list("dataset_id", flat=True)
                 .first()
             )
-            if target_batch is None:
+            if target_dataset_id is None:
                 raise ValidationError({"batch": "Task đích không thuộc organization này."})
-            if target_batch.status != DataStatus.ACTIVE or target_batch.dataset.status != DataStatus.ACTIVE:
+            job_refs = list(
+                Job.objects.filter(project=self.project, pk__in=move_data["ids"]).values_list(
+                    "batch_id", "dataset_id"
+                )
+            )
+            dataset_ids = sorted({target_dataset_id, *(ds_id for _, ds_id in job_refs)})
+            batch_ids = sorted({target_batch_id, *(b_id for b_id, _ in job_refs)})
+            locked_datasets = {
+                d.pk: d
+                for d in Dataset.objects.select_for_update(of=("self",))
+                .filter(project=self.project, pk__in=dataset_ids)
+                .order_by("id")
+            }
+            locked_batches = {
+                b.pk: b
+                for b in Batch.objects.select_for_update(of=("self",))
+                .select_related("dataset")
+                .filter(project=self.project, pk__in=batch_ids)
+                .order_by("id")
+            }
+            target_batch = locked_batches.get(target_batch_id)
+            if target_batch is None or target_batch.dataset_id not in locked_datasets:
+                raise ValidationError({"batch": "Task đích không thuộc organization này."})
+            target_dataset = locked_datasets[target_batch.dataset_id]
+            if target_batch.status != DataStatus.ACTIVE or target_dataset.status != DataStatus.ACTIVE:
                 raise ValidationError("Task hoặc Project đích đã khoá hoặc đã bàn giao.")
 
             jobs = list(
@@ -287,6 +310,10 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                     raise ValidationError(f"Job {job} đang thuộc một đợt audit QC2 chưa chốt.")
                 if job.batch_id == target_batch.id and job.dataset_id == target_batch.dataset_id:
                     continue
+                if job.status == JobStatus.QC1_PASSED and target_batch.qc2_confirmed_at is not None:
+                    raise ValidationError(
+                        f"Task đích {target_batch.name} đã xác nhận chuyển QC2 — không thể chuyển job ở trạng thái Đạt QC1 vào."
+                    )
                 before_name = job.batch.name
                 before_dataset_id = job.dataset_id
                 job.batch = target_batch

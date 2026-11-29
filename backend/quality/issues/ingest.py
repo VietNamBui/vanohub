@@ -16,7 +16,7 @@ from cvat_integration.client import CvatClient, CvatError
 from cvat_integration.models import CvatAccount
 from cvat_integration.schemas import CvatCommentPayload, CvatIssuePayload
 from jobs.models import ACTIVE_ANNOTATOR_STATUSES, Job, JobStatus
-from projects.models import ActivityLog, Project
+from projects.models import ActivityLog, EscalationPolicy, Project
 
 from ..issue_envelope import (
     DISPUTE_WORD_RE,
@@ -32,6 +32,7 @@ from .common import (
     _ensure_editable,
     _lock_job,
     _pin_pm_issue_notification,
+    _preload_project_roles,
     _unpin_issue_notifications,
     _user_roles,
 )
@@ -67,6 +68,7 @@ def _create_job_issue_from_cvat(
     fetched_at: datetime,
     cvat_user_map: dict[int, User],
     stage_history: tuple[set[int], set[int], set[int]],
+    roles_by_user: dict[int, set[Role]],
 ) -> JobIssue | None:
     """Create a JobIssue row from a newly observed CVAT issue unless skipped pre-QC."""
     if should_skip_preqc(env):
@@ -82,6 +84,7 @@ def _create_job_issue_from_cvat(
         is_clarification=is_clar,
         cvat_user_map=cvat_user_map,
         stage_history=stage_history,
+        roles_by_user=roles_by_user,
     )
     init_status = (
         JobIssue.Status.UNCLEAR
@@ -135,6 +138,7 @@ def _lock_late_opening_envelope(
     env: dict[str, Any],
     cvat_user_map: dict[int, User],
     stage_history: tuple[set[int], set[int], set[int]],
+    roles_by_user: dict[int, set[Role]],
 ) -> None:
     """Lock the opening comment envelope once if the issue originally arrived before its first comment."""
     expected_owner_id = ci.owner.id if ci.owner is not None else existing.author_cvat_id
@@ -168,6 +172,7 @@ def _lock_late_opening_envelope(
             is_clarification=True,
             cvat_user_map=cvat_user_map,
             stage_history=stage_history,
+            roles_by_user=roles_by_user,
         )
         existing.is_clarification = True
         existing.source = JobIssue.Source.CLARIFICATION
@@ -227,10 +232,13 @@ def _apply_existing_issue_snapshot(
     fetched_at: datetime,
     cvat_user_map: dict[int, User],
     stage_history: tuple[set[int], set[int], set[int]],
+    roles_by_user: dict[int, set[Role]],
 ) -> None:
     """Update an existing JobIssue from a CVAT issue snapshot with envelope tamper defense."""
     if existing.first_comment_id is None and first_c is not None:
-        _lock_late_opening_envelope(job, project, existing, ci, first_c, env, cvat_user_map, stage_history)
+        _lock_late_opening_envelope(
+            job, project, existing, ci, first_c, env, cvat_user_map, stage_history, roles_by_user
+        )
     else:
         _check_existing_envelope_tampering(existing, ci, first_c, env)
     existing.source_missing = False
@@ -247,13 +255,15 @@ def _apply_addressed_comment(
     c_user: User | None,
     c_uid: int | None,
     msg: str,
+    roles_by_user: dict[int, set[Role]],
 ) -> bool:
     if not (
         c_user is not None
         and c_uid is not None
         and c_uid == job.annotator_id
-        and Role.ANNOTATOR in _user_roles(project, c_user)
+        and Role.ANNOTATOR in _user_roles(project, c_user, roles_by_user=roles_by_user)
         and job.status in (*ACTIVE_ANNOTATOR_STATUSES, JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING)
+        and not (job.is_escalated and project.escalation_policy == EscalationPolicy.BLOCK)
         and not (existing.is_clarification and existing.ruled_at is None)
     ):
         return False
@@ -312,6 +322,7 @@ def _apply_cvat_lifecycle_comments(
     c_list: list[CvatCommentPayload],
     cvat_user_map: dict[int, User],
     stage_history: tuple[set[int], set[int], set[int]],
+    roles_by_user: dict[int, set[Role]],
 ) -> bool:
     """Apply authorized `[ADDRESSED]`/`[UNCLEAR]`/`[REOPENED]`/`[RESOLVED]` comments past floor."""
     if existing.authority_status != JobIssue.AuthorityStatus.VALID:
@@ -329,16 +340,27 @@ def _apply_cvat_lifecycle_comments(
         c_uid = c_user.pk if (c_user is not None and c_user.is_active) else None
 
         if msg.startswith("[ADDRESSED]"):
-            if _apply_addressed_comment(job, project, existing, comment, c_user, c_uid, msg):
+            if _apply_addressed_comment(job, project, existing, comment, c_user, c_uid, msg, roles_by_user):
                 lifecycle_dirty = True
         elif (
             msg.startswith("[UNCLEAR]")
             and c_user is not None
             and c_uid is not None
             and (
-                c_uid == job.annotator_id
+                (
+                    c_uid == job.annotator_id
+                    and Role.ANNOTATOR in _user_roles(project, c_user, roles_by_user=roles_by_user)
+                    and job.status in (*ACTIVE_ANNOTATOR_STATUSES, JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING)
+                    and not (job.is_escalated and project.escalation_policy == EscalationPolicy.BLOCK)
+                )
                 or _can_actor_apply_qc_comment(
-                    job, project, c_user, issue=existing, stage_history=stage_history, is_resolve=False
+                    job,
+                    project,
+                    c_user,
+                    issue=existing,
+                    stage_history=stage_history,
+                    is_resolve=False,
+                    roles_by_user=roles_by_user,
                 )
             )
             and existing.status not in (JobIssue.Status.NOT_AN_ISSUE, JobIssue.Status.RESOLVED)
@@ -356,9 +378,17 @@ def _apply_cvat_lifecycle_comments(
         elif (
             msg.startswith("[REOPENED]")
             and c_user is not None
+            and not existing.is_disputed
+            and existing.status != JobIssue.Status.UNCLEAR
             and not (existing.is_clarification and existing.ruled_at is None)
             and _can_actor_apply_qc_comment(
-                job, project, c_user, issue=existing, stage_history=stage_history, is_resolve=False
+                job,
+                project,
+                c_user,
+                issue=existing,
+                stage_history=stage_history,
+                is_resolve=False,
+                roles_by_user=roles_by_user,
             )
         ):
             if existing.status == JobIssue.Status.NOT_AN_ISSUE:
@@ -371,8 +401,17 @@ def _apply_cvat_lifecycle_comments(
         elif (
             msg.startswith(("[RESOLVED]", "[QC-FIXED]"))
             and c_user is not None
+            and not existing.is_disputed
+            and existing.status != JobIssue.Status.UNCLEAR
+            and not (existing.is_clarification and existing.ruled_at is None)
             and _can_actor_apply_qc_comment(
-                job, project, c_user, issue=existing, stage_history=stage_history, is_resolve=True
+                job,
+                project,
+                c_user,
+                issue=existing,
+                stage_history=stage_history,
+                is_resolve=True,
+                roles_by_user=roles_by_user,
             )
             and existing.status != JobIssue.Status.NOT_AN_ISSUE
         ):
@@ -456,6 +495,7 @@ def upsert_job_issues(
         if needed_cvat_ids
         else {}
     )
+    roles_by_user = _preload_project_roles(project, [u.pk for u in cvat_user_map.values() if u.is_active])
     ann_ids, qc1_ids, qc2_ids = get_stage_history(job)
     stage_history = (ann_ids, qc1_ids, qc2_ids)
 
@@ -474,7 +514,17 @@ def upsert_job_issues(
         is_new = existing is None
         if existing is None:
             existing = _create_job_issue_from_cvat(
-                job, project, ci, first_c, c_list, env, fp, snapshot.fetched_at, cvat_user_map, stage_history
+                job,
+                project,
+                ci,
+                first_c,
+                c_list,
+                env,
+                fp,
+                snapshot.fetched_at,
+                cvat_user_map,
+                stage_history,
+                roles_by_user,
             )
             if existing is None:
                 continue
@@ -486,13 +536,23 @@ def upsert_job_issues(
                 seen_cvat_ids.add(ci.id)
                 continue
             _apply_existing_issue_snapshot(
-                job, project, existing, ci, first_c, env, fp, snapshot.fetched_at, cvat_user_map, stage_history
+                job,
+                project,
+                existing,
+                ci,
+                first_c,
+                env,
+                fp,
+                snapshot.fetched_at,
+                cvat_user_map,
+                stage_history,
+                roles_by_user,
             )
             updated_count += 1
 
         seen_cvat_ids.add(ci.id)
         lifecycle_dirty = _apply_cvat_lifecycle_comments(
-            job, project, existing, c_list, cvat_user_map, stage_history
+            job, project, existing, c_list, cvat_user_map, stage_history, roles_by_user
         )
         if not is_new or lifecycle_dirty:
             existing.save()

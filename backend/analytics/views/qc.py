@@ -11,6 +11,7 @@ from typing import Any
 
 from django.db.models import (
     Count,
+    F,
     Q,
 )
 from django.db.models.functions import TruncDate
@@ -37,8 +38,12 @@ from projects.models import ActivityLog, DataStatus, EscalationPolicy
 from quality.models import Audit, AuditSample, ErrorVerdict, ReviewError, ReviewStage
 from quality.qc1 import _exclude_qc1_four_eyes_conflicts, _qc1_pool_filter
 
+from ..kpi import quality_gate
 from ..metrics import (
     ACTIVE_QC1_STATUSES,
+    QC1_DECISION_Q,
+    QC1_PASS_Q,
+    QC1_REJECT_Q,
     REACHED_QC2,
     _delta_metrics,
     _extract_log_deadline,
@@ -100,6 +105,17 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
             rejected=Count("id", filter=Q(result=AuditSample.Result.REJECT)),
             audited_in_period=Count("id", filter=Q(reviewed_at__gte=since, reviewed_at__lte=until)),
             audited_today=Count("id", filter=Q(reviewed_at__gte=today_start)),
+            on_time_total=Count(
+                "id",
+                filter=Q(reviewed_at__gte=since, reviewed_at__lte=until, job__deadline__isnull=False),
+            ),
+            on_time_count=Count(
+                "id",
+                filter=(
+                    Q(reviewed_at__gte=since, reviewed_at__lte=until, job__deadline__isnull=False)
+                    & Q(reviewed_at__lte=F("job__deadline"))
+                ),
+            ),
         )
         stats = {
             "assigned": queue_stats["assigned"],
@@ -163,6 +179,11 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
             })
 
         qc2_cl_metrics = _qc2_quality_metrics(reviewed_samples)
+        critical_errors_qs = ReviewError.objects.filter(job__project=project)
+        if scope == "mine":
+            critical_errors_qs = critical_errors_qs.filter(reported_by=user)
+        on_time_total = review_stats["on_time_total"] or 0
+        on_time_count = review_stats["on_time_count"] or 0
         effective_qc2_target = project.kpi_qc2_target
         if scope == "project" and project.kpi_qc2_target:
             active_qc2_count = max(
@@ -184,7 +205,12 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
             "error_percent_in_job": qc2_cl_metrics["defect_error_rate"],
             "defect_error_rate": qc2_cl_metrics["defect_error_rate"],
             "quality_cl": qc2_cl_metrics["quality_cl"],
+            "edge_rate": qc2_cl_metrics["edge_rate"],
             "defect_rate_by_severity": qc2_cl_metrics["defect_rate_by_severity"],
+            "quality_gate": quality_gate(project, qc2_cl_metrics, critical_errors_qs=critical_errors_qs),
+            "on_time_pct": _pct(on_time_count, on_time_total),
+            "on_time_count": on_time_count,
+            "on_time_total": on_time_total,
             "audit_speed": _metric(
                 None,
                 status="pending_definition",
@@ -288,18 +314,19 @@ def _qc1_escape_summary(
 ) -> tuple[int, int, float | int | None, int, list[dict[str, Any]]]:
     """Compute QC1 escape error metrics and top-20 escape error payloads attributed at sample creation."""
     qc1_pass_history: dict[int, tuple[list[datetime], list[int | None]]] = {}
-    for jid, action, passed_at, actor_id, job_qc1_id in (
+    for jid, action, after, passed_at, actor_id, job_qc1_id in (
         ActivityLog.objects.filter(project=project, job_id__isnull=False)
         .filter(
             Q(action="qc1.pass", actor_id__isnull=False)
             | Q(action="job.status", after__status__in=[JobStatus.QC1_PASSED, JobStatus.PENDING_QC2])
         )
         .order_by("created_at", "id")
-        .values_list("job_id", "action", "created_at", "actor_id", "job__qc1_reviewer_id")
+        .values_list("job_id", "action", "after", "created_at", "actor_id", "job__qc1_reviewer_id")
     ):
         if jid is None:
             continue
-        resp_id: int | None = actor_id if action == "qc1.pass" else job_qc1_id
+        is_synced_qc1_pass = isinstance(after, dict) and after.get("event") == "qc1.pass" and actor_id is not None
+        resp_id: int | None = actor_id if (action == "qc1.pass" or is_synced_qc1_pass) else job_qc1_id
         times, actors = qc1_pass_history.setdefault(jid, ([], []))
         times.append(passed_at)
         actors.append(resp_id)
@@ -418,7 +445,7 @@ def _qc1_trend(logs: Any, qc1_errors: Any, today: Any, trend_days: int, tz: Any)
         for r in logs.filter(created_at__gte=start_dt)
         .annotate(day=TruncDate("created_at", tzinfo=tz))
         .values("day")
-        .annotate(reviewed=Count("id"), rejected=Count("id", filter=Q(action="qc1.reject")))
+        .annotate(reviewed=Count("id"), rejected=Count("id", filter=QC1_REJECT_Q))
     }
     daily_errors = dict(
         qc1_errors.filter(created_at__gte=start_dt)
@@ -459,7 +486,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
         cutoff = now + timedelta(hours=24)
 
         jobs = Job.objects.filter(project=project)
-        logs = ActivityLog.objects.filter(project=project, action__in=["qc1.pass", "qc1.reject"])
+        logs = ActivityLog.objects.filter(project=project).filter(QC1_DECISION_Q)
         qc1_errors = ReviewError.objects.filter(job__project=project, stage=ReviewStage.QC1, is_voided=False)
         if scope == "mine":
             jobs = jobs.filter(qc1_reviewer=user)
@@ -475,8 +502,8 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
         )
 
         decision_stats = logs.aggregate(
-            passed=Count("id", filter=Q(action="qc1.pass")),
-            rejected=Count("id", filter=Q(action="qc1.reject")),
+            passed=Count("id", filter=QC1_PASS_Q),
+            rejected=Count("id", filter=QC1_REJECT_Q),
             reviewed_in_period=Count("id", filter=Q(created_at__gte=since, created_at__lte=until)),
             reviewed_today=Count("id", filter=Q(created_at__gte=today_start)),
         )
@@ -554,8 +581,8 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
         end_q = Q(created_at__lte=end) if inclusive_end else Q(created_at__lt=end)
         stats = logs.filter(Q(created_at__gte=start) & end_q).aggregate(
             reviewed=Count("id"),
-            passed=Count("id", filter=Q(action="qc1.pass")),
-            rejected=Count("id", filter=Q(action="qc1.reject")),
+            passed=Count("id", filter=QC1_PASS_Q),
+            rejected=Count("id", filter=QC1_REJECT_Q),
         )
         stats["pass_rate"] = _pct(stats["passed"], stats["reviewed"])
         stats["errors"] = errors.filter(Q(created_at__gte=start) & end_q).count()

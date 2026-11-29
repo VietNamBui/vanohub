@@ -191,7 +191,7 @@ class CvatClient:
     def close(self) -> None:
         self.session.close()
 
-    def __enter__(self) -> "CvatClient":
+    def __enter__(self) -> CvatClient:
         return self
 
     def __exit__(self, *exc_info: object) -> None:
@@ -413,23 +413,13 @@ class CvatClient:
             f"jobs/{job_id}/data/meta",
         )
 
-    def count_job_objects(
+    def fetch_job_annotation_context(
         self,
         job_id: int,
         *,
-        start_frame: int | None = None,
-        stop_frame: int | None = None,
-        included_frames: Iterable[int] | None = None,
         allow_missing_meta: bool = False,
-    ) -> int:
-        """Tổng số cuboid/object-frame sau khi bung track keyframes, trừ deleted_frames và outside."""
-        target_frames: list[int] | None = None
-        if included_frames is not None:
-            target_frames = sorted(
-                {f for f in included_frames if isinstance(f, int) and not isinstance(f, bool)}
-            )
-            if not target_frames:
-                return 0
+    ) -> tuple[CvatAnnotationsPayload, CvatJobMetaPayload | None]:
+        """Lấy payload annotations và data/meta một lần cho một CVAT job (tái sử dụng cho nhiều AuditSample)."""
         payload = _validate_model(
             CvatAnnotationsPayload,
             self._get(f"jobs/{job_id}/annotations"),
@@ -442,6 +432,24 @@ class CvatClient:
             if not allow_missing_meta:
                 raise
             meta = None
+        return payload, meta
+
+    @staticmethod
+    def count_objects_from_context(
+        payload: CvatAnnotationsPayload,
+        meta: CvatJobMetaPayload | None,
+        *,
+        start_frame: int | None = None,
+        stop_frame: int | None = None,
+        included_frames: Iterable[int] | None = None,
+    ) -> int:
+        target_frames: list[int] | None = None
+        if included_frames is not None:
+            target_frames = sorted(
+                {f for f in included_frames if isinstance(f, int) and not isinstance(f, bool)}
+            )
+            if not target_frames:
+                return 0
         if meta is None:
             return payload.count_object_frames(
                 start_frame=start_frame,
@@ -466,6 +474,32 @@ class CvatClient:
             frame_step=meta.frame_step,
             deleted_frames=meta.deleted_frames,
             included_frames=effective_included,
+        )
+
+    def count_job_objects(
+        self,
+        job_id: int,
+        *,
+        start_frame: int | None = None,
+        stop_frame: int | None = None,
+        included_frames: Iterable[int] | None = None,
+        allow_missing_meta: bool = False,
+    ) -> int:
+        """Tổng số cuboid/object-frame sau khi bung track keyframes, trừ deleted_frames và outside."""
+        if included_frames is not None:
+            target_frames = sorted(
+                {f for f in included_frames if isinstance(f, int) and not isinstance(f, bool)}
+            )
+            if not target_frames:
+                return 0
+            included_frames = target_frames
+        payload, meta = self.fetch_job_annotation_context(job_id, allow_missing_meta=allow_missing_meta)
+        return self.count_objects_from_context(
+            payload,
+            meta,
+            start_frame=start_frame,
+            stop_frame=stop_frame,
+            included_frames=included_frames,
         )
 
     def list_job_issues(

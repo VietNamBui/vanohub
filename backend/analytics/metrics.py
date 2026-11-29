@@ -46,6 +46,16 @@ BLOCKING_QC2_STATUSES = [
 ]
 ACTIVE_QC1_STATUSES = [JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING]
 
+QC1_PASS_Q = Q(action="qc1.pass") | Q(action="job.status", after__event="qc1.pass")
+QC1_REJECT_Q = Q(action="qc1.reject") | Q(action="job.status", after__event="qc1.reject")
+QC1_DECISION_Q = QC1_PASS_Q | QC1_REJECT_Q
+
+_SEVERITY_RANK = {
+    Severity.MINOR.value: 1,
+    Severity.MAJOR.value: 2,
+    Severity.CRITICAL.value: 3,
+}
+
 
 def _metric(value: Any, *, status: str = "ok", formula: str = "", **extra: Any) -> dict[str, Any]:
     return {"value": value, "status": status, "formula": formula, **extra}
@@ -75,73 +85,133 @@ def _pending_defect_rate_by_severity() -> dict[str, Any]:
     )
 
 
+def _pending_edge_rate() -> dict[str, Any]:
+    return _metric(
+        None,
+        status="pending_definition",
+        formula="Chờ dữ liệu cuboid đã kiểm (Edge %).",
+    )
+
+
+def _error_target_key(err: ReviewError) -> tuple[bool, tuple[object, ...]]:
+    """Chuẩn hóa định danh mục tiêu lỗi trong 1 AuditSample: (is_missing, unique_key)."""
+    if err.is_missing_object:
+        if err.frame_number is not None:
+            return True, ("missing", err.frame_number, err.category_id)
+        return True, ("missing_err", err.id)
+    if err.frame_number is not None and err.cvat_object_id is not None:
+        return False, ("obj", err.frame_number, err.cvat_object_id)
+    if err.location and err.location.strip():
+        return False, ("loc", err.location.strip().lower())
+    return False, ("err", err.id)
+
+
+def _aggregate_sample_targets(errors: list[ReviewError]) -> dict[str, Any]:
+    """Tổng hợp mục tiêu lỗi duy nhất trong 1 AuditSample.
+
+    - Nếu cùng mục tiêu có cả FAIL và EDGE, FAIL ghi đè EDGE.
+    - CL05: mỗi mục tiêu FAIL chỉ tính 1 lần theo mức độ nghiêm trọng cao nhất.
+    """
+    target_verdict: dict[tuple[bool, tuple[object, ...]], str] = {}
+    fail_max_severity: dict[tuple[bool, tuple[object, ...]], str] = {}
+
+    for err in errors:
+        if err.verdict not in (ErrorVerdict.FAIL, ErrorVerdict.EDGE):
+            continue
+        tkey = _error_target_key(err)
+        if err.verdict == ErrorVerdict.FAIL:
+            target_verdict[tkey] = ErrorVerdict.FAIL
+            prev = fail_max_severity.get(tkey)
+            if prev is None or _SEVERITY_RANK.get(err.severity, 0) > _SEVERITY_RANK.get(prev, 0):
+                fail_max_severity[tkey] = err.severity
+        elif tkey not in target_verdict:
+            target_verdict[tkey] = ErrorVerdict.EDGE
+
+    fail_missing = sum(1 for (is_ms, _), v in target_verdict.items() if v == ErrorVerdict.FAIL and is_ms)
+    fail_total = sum(1 for v in target_verdict.values() if v == ErrorVerdict.FAIL)
+    edge_missing = sum(1 for (is_ms, _), v in target_verdict.items() if v == ErrorVerdict.EDGE and is_ms)
+    edge_total = sum(1 for v in target_verdict.values() if v == ErrorVerdict.EDGE)
+    sev_counts = {
+        Severity.MINOR.value: 0,
+        Severity.MAJOR.value: 0,
+        Severity.CRITICAL.value: 0,
+    }
+    for sev in fail_max_severity.values():
+        if sev in sev_counts:
+            sev_counts[sev] += 1
+
+    return {
+        "fail_total": fail_total,
+        "fail_missing": fail_missing,
+        "edge_total": edge_total,
+        "edge_missing": edge_missing,
+        "sev_counts": sev_counts,
+    }
+
+
 def _qc2_quality_metrics(samples_qs: Any) -> dict[str, dict[str, Any]]:
-    """CL11 (quality_cl), CL02 (defect_error_rate), CL05 (defect_rate_by_severity) từ AuditSample đã kiểm CVAT."""
+    """CL11 (quality_cl), edge_rate, CL02 (defect_error_rate), CL05 (defect_rate_by_severity) từ AuditSample đã kiểm CVAT."""
     checked_rows = list(
         samples_qs.filter(
             result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
             checked_object_count__isnull=False,
-            checked_object_count__gt=0,
+            checked_object_count__gte=0,
         ).values("id", "checked_object_count")
     )
-    denom = sum(int(r["checked_object_count"] or 0) for r in checked_rows)
-    if denom <= 0:
+    if not checked_rows:
         return {
             "quality_cl": _pending_quality_cl(),
+            "edge_rate": _pending_edge_rate(),
             "defect_error_rate": _pending_defect_error_rate(),
             "defect_rate_by_severity": _pending_defect_rate_by_severity(),
         }
 
+    denom = sum(int(r["checked_object_count"] or 0) for r in checked_rows)
     sample_ids = [r["id"] for r in checked_rows]
-    errors = list(ReviewError.objects.filter(audit_sample_id__in=sample_ids, is_voided=False))
-    fail_by_sample: dict[int, list[ReviewError]] = defaultdict(list)
-    edge_by_sample: dict[int, list[ReviewError]] = defaultdict(list)
-    sev_by_sample: dict[str, dict[int, list[ReviewError]]] = {
-        Severity.MINOR.value: defaultdict(list),
-        Severity.MAJOR.value: defaultdict(list),
-        Severity.CRITICAL.value: defaultdict(list),
+    errors_by_sample: dict[int, list[ReviewError]] = defaultdict(list)
+    for err in ReviewError.objects.filter(audit_sample_id__in=sample_ids, is_voided=False):
+        if err.audit_sample_id is not None:
+            errors_by_sample[err.audit_sample_id].append(err)
+
+    total_fail = fail_missing = total_edge = edge_missing = 0
+    sev_counts = {
+        Severity.MINOR.value: 0,
+        Severity.MAJOR.value: 0,
+        Severity.CRITICAL.value: 0,
     }
-    for err in errors:
-        sid = err.audit_sample_id
-        if sid is None:
-            continue
-        if err.verdict == ErrorVerdict.FAIL:
-            fail_by_sample[sid].append(err)
-            if err.severity in sev_by_sample:
-                sev_by_sample[err.severity][sid].append(err)
-        elif err.verdict == ErrorVerdict.EDGE:
-            edge_by_sample[sid].append(err)
-
-    fail_existing = 0
-    fail_missing = 0
-    for errs in fail_by_sample.values():
-        ex, ms = _count_unique_error_targets(errs)
-        fail_existing += ex
-        fail_missing += ms
-
-    edge_existing = 0
-    edge_missing = 0
-    for errs in edge_by_sample.values():
-        ex, ms = _count_unique_error_targets(errs)
-        edge_existing += ex
-        edge_missing += ms
+    for errs in errors_by_sample.values():
+        agg = _aggregate_sample_targets(errs)
+        total_fail += agg["fail_total"]
+        fail_missing += agg["fail_missing"]
+        total_edge += agg["edge_total"]
+        edge_missing += agg["edge_missing"]
+        for sev_key, cnt in agg["sev_counts"].items():
+            sev_counts[sev_key] += cnt
 
     gt_denom = denom + fail_missing + edge_missing
-    total_fail = fail_existing + fail_missing
-    pass_objects = max(0, denom - fail_existing - edge_existing)
-    sev_counts: dict[str, int] = {}
-    for sev_key, by_sample in sev_by_sample.items():
-        sev_total = 0
-        for errs in by_sample.values():
-            ex, ms = _count_unique_error_targets(errs)
-            sev_total += ex + ms
-        sev_counts[sev_key] = sev_total
+    if gt_denom <= 0:
+        return {
+            "quality_cl": _pending_quality_cl(),
+            "edge_rate": _pending_edge_rate(),
+            "defect_error_rate": _pending_defect_error_rate(),
+            "defect_rate_by_severity": _pending_defect_rate_by_severity(),
+        }
+
+    pass_objects = max(0, gt_denom - total_fail - total_edge)
 
     return {
         "quality_cl": _metric(
-            _pct(pass_objects, gt_denom),
-            formula="Cuboid đạt ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL11)",
+            _pct(gt_denom - total_fail, gt_denom),
+            formula="(Pass + Edge) ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL11)",
             passed_objects=pass_objects,
+            edge_objects=total_edge,
+            fail_objects=total_fail,
+            checked_objects=gt_denom,
+        ),
+        "edge_rate": _metric(
+            _pct(total_edge, gt_denom),
+            formula="Mục tiêu EDGE ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100%",
+            edge_objects=total_edge,
             checked_objects=gt_denom,
         ),
         "defect_error_rate": _metric(

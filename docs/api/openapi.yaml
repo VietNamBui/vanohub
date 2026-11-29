@@ -1338,6 +1338,65 @@ paths:
               schema:
                 $ref: '#/components/schemas/Batch'
           description: ''
+  /api/projects/{project_id}/cvat-outbox/:
+    get:
+      operationId: projects_cvat_outbox_retrieve
+      description: GET /api/projects/{id}/cvat-outbox/ — tình trạng hàng đợi đẩy assignee
+        CVAT (pending/dead).
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/cvat-outbox/retry/:
+    post:
+      operationId: projects_cvat_outbox_retry_create
+      description: POST /api/projects/{id}/cvat-outbox/retry/ — đưa các mục DEAD về
+        PENDING và kích hoạt đẩy lại.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CvatOutboxRetryRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/CvatOutboxRetryRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/CvatOutboxRetryRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
   /api/projects/{project_id}/cvat-sync/:
     post:
       operationId: projects_cvat_sync_create
@@ -1667,6 +1726,33 @@ paths:
                 $ref: '#/components/schemas/Delivery'
           description: ''
   /api/projects/{project_id}/deliveries/{id}/:
+    get:
+      operationId: projects_deliveries_retrieve
+      description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
+        bị khoá, không còn lượt QC2 chờ kiểm.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+          description: ''
     put:
       operationId: projects_deliveries_update
       description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
@@ -1734,6 +1820,46 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/PatchedDeliveryRequest'
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Delivery'
+          description: ''
+  /api/projects/{project_id}/deliveries/{id}/reopen/:
+    post:
+      operationId: projects_deliveries_reopen_create
+      description: 'Mở lại một bản ghi bàn giao (P3A): giữ lịch sử Delivery cũ, mở
+        lại task về ACTIVE và trả job về REWORK.'
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeliveryReopenRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/DeliveryReopenRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/DeliveryReopenRequest'
+        required: true
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -2581,6 +2707,35 @@ paths:
       operationId: projects_members_credential_retrieve
       description: GET /api/projects/{id}/members/{user_id}/credential/ — PM xem tài
         khoản + mật khẩu tạm của thành viên.
+      parameters:
+      - name: project_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: integer
+      tags:
+      - projects
+      security:
+      - jwtAuth: []
+      - cookieAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: {}
+          description: ''
+  /api/projects/{project_id}/members/{user_id}/offboard/:
+    post:
+      operationId: projects_members_offboard_create
+      description: POST /api/projects/{id}/members/{user_id}/offboard/ — gỡ thành
+        viên khỏi organization (P4A).
       parameters:
       - name: project_id
         in: path
@@ -4168,6 +4323,15 @@ components:
       - projects
       - role_assignments
       - username
+    CvatOutboxRetryRequest:
+      type: object
+      properties:
+        outbox_ids:
+          type: array
+          items:
+            type: integer
+            maximum: 2147483647
+            minimum: 1
     DataStatusEnum:
       enum:
       - active
@@ -4181,7 +4345,7 @@ components:
     Dataset:
       type: object
       description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
-        VanoHub chỉ sửa mô tả, khoá / mở khoá.'
+        VanoHub chỉnh mô tả, deadline, khoá/mở.'
       properties:
         id:
           type: integer
@@ -4194,6 +4358,16 @@ components:
         status:
           allOf:
           - $ref: '#/components/schemas/DataStatusEnum'
+          readOnly: true
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
+        is_overdue:
+          type: boolean
+          readOnly: true
+        due_state:
+          type: string
           readOnly: true
         cvat_project_id:
           type: integer
@@ -4219,23 +4393,46 @@ components:
           type: integer
           readOnly: true
           default: 0
+        delivered_batch_count:
+          type: integer
+          readOnly: true
+          default: 0
+        ready_batch_count:
+          type: integer
+          readOnly: true
+        ready_for_delivery:
+          type: boolean
+          readOnly: true
+        delivery_status:
+          type: string
+          readOnly: true
       required:
       - created_at
       - cvat_project_id
+      - delivered_batch_count
+      - delivery_status
       - done_count
+      - due_state
       - id
+      - is_overdue
       - job_count
       - last_synced_at
       - name
+      - ready_batch_count
+      - ready_for_delivery
       - status
       - task_count
     DatasetRequest:
       type: object
       description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
-        VanoHub chỉ sửa mô tả, khoá / mở khoá.'
+        VanoHub chỉnh mô tả, deadline, khoá/mở.'
       properties:
         description:
           type: string
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
     Delivery:
       type: object
       description: Serializer biết organization hiện tại (view truyền vào context["project"]).
@@ -4279,6 +4476,20 @@ components:
           type: string
           format: date-time
           readOnly: true
+        reopened_at:
+          type: string
+          format: date-time
+          readOnly: true
+        reopened_by:
+          allOf:
+          - $ref: '#/components/schemas/UserBrief'
+          readOnly: true
+        reopen_reason:
+          type: string
+          readOnly: true
+        is_reopened:
+          type: boolean
+          readOnly: true
         job_count:
           type: integer
           readOnly: true
@@ -4291,7 +4502,26 @@ components:
       - delivered_by
       - id
       - is_on_time
+      - is_reopened
       - job_count
+      - reopen_reason
+      - reopened_at
+      - reopened_by
+    DeliveryReopenRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 2000
+        job_ids:
+          type: array
+          items:
+            type: integer
+            maximum: 2147483647
+            minimum: 1
+      required:
+      - reason
     DeliveryRequest:
       type: object
       description: Serializer biết organization hiện tại (view truyền vào context["project"]).
@@ -4586,6 +4816,11 @@ components:
           type: boolean
           readOnly: true
           description: True nếu CVAT job không còn tồn tại ở lần đồng bộ gần nhất
+        count_sync_pending:
+          type: boolean
+          readOnly: true
+          description: True nếu đếm cuboid từ CVAT lúc nộp bài bị lỗi và cần đồng
+            bộ bù ở lần sync tiếp theo
         cvat_url:
           type: string
           readOnly: true
@@ -4597,6 +4832,7 @@ components:
       - annotator
       - batch
       - batch_name
+      - count_sync_pending
       - cvat_job_id
       - cvat_stage
       - cvat_state
@@ -4790,6 +5026,11 @@ components:
           type: boolean
           readOnly: true
           description: True nếu CVAT job không còn tồn tại ở lần đồng bộ gần nhất
+        count_sync_pending:
+          type: boolean
+          readOnly: true
+          description: True nếu đếm cuboid từ CVAT lúc nộp bài bị lỗi và cần đồng
+            bộ bù ở lần sync tiếp theo
         cvat_url:
           type: string
           readOnly: true
@@ -4802,10 +5043,19 @@ components:
           items:
             $ref: '#/components/schemas/ActivityLog'
           readOnly: true
+        rework_durations:
+          type: array
+          items:
+            type: object
+            additionalProperties: {}
+          description: 'RW05: thời gian từng vòng rework (từ lúc bị trả sửa đến lần
+            nộp lại kế tiếp).'
+          readOnly: true
       required:
       - annotator
       - batch
       - batch_name
+      - count_sync_pending
       - cvat_job_id
       - cvat_stage
       - cvat_state
@@ -4834,6 +5084,7 @@ components:
       - progress_percent
       - qc1_reviewer
       - qc2
+      - rework_durations
       - rework_round
       - rework_scope
       - rework_scope_label
@@ -5153,10 +5404,14 @@ components:
     PatchedDatasetRequest:
       type: object
       description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
-        VanoHub chỉ sửa mô tả, khoá / mở khoá.'
+        VanoHub chỉnh mô tả, deadline, khoá/mở.'
       properties:
         description:
           type: string
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
     PatchedDeliveryRequest:
       type: object
       description: Serializer biết organization hiện tại (view truyền vào context["project"]).
@@ -5296,6 +5551,10 @@ components:
           maxLength: 200
         description:
           type: string
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
         max_rework_rounds:
           type: integer
           maximum: 32767
@@ -5354,6 +5613,16 @@ components:
           maxLength: 200
         description:
           type: string
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        is_overdue:
+          type: boolean
+          readOnly: true
+        due_state:
+          type: string
+          readOnly: true
         cvat_org_id:
           type: integer
           maximum: 2147483647
@@ -5446,9 +5715,12 @@ components:
       required:
       - created_at
       - cvat_synced_at
+      - deadline
       - done_count
+      - due_state
       - escalated_count
       - id
+      - is_overdue
       - job_count
       - member_counts
       - member_total
@@ -5470,6 +5742,16 @@ components:
           maxLength: 200
         description:
           type: string
+        deadline:
+          type: string
+          format: date-time
+          readOnly: true
+        is_overdue:
+          type: boolean
+          readOnly: true
+        due_state:
+          type: string
+          readOnly: true
         cvat_org_id:
           type: integer
           maximum: 2147483647
@@ -5520,9 +5802,12 @@ components:
       required:
       - created_at
       - cvat_synced_at
+      - deadline
       - done_count
+      - due_state
       - escalated_count
       - id
+      - is_overdue
       - job_count
       - my_roles
       - name
@@ -5612,6 +5897,10 @@ components:
           maxLength: 200
         description:
           type: string
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
         max_rework_rounds:
           type: integer
           maximum: 32767
@@ -5642,6 +5931,10 @@ components:
           maxLength: 200
         description:
           type: string
+        deadline:
+          type: string
+          format: date-time
+          nullable: true
         max_rework_rounds:
           type: integer
           maximum: 32767

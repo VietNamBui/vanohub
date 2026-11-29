@@ -7,7 +7,7 @@ from typing import Any
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from accounts.datetime_utils import app_timezone
+from accounts.datetime_utils import app_timezone, format_rfc3339_utc
 from accounts.models import Role, User
 from jobs.models import FirstQc1Result, Job, JobStatus
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Project
@@ -62,7 +62,7 @@ def _collect_cvat_metadata_updates(
         job.source_missing = False
         update_fields.append("source_missing")
     if _apply_object_count(job, object_count):
-        update_fields.extend(["object_count", "last_counted_objects", "round_credited_objects"])
+        update_fields.extend(["object_count", "last_counted_objects", "round_credited_objects", "count_sync_pending"])
     return update_fields
 
 
@@ -166,6 +166,7 @@ def _apply_status_side_effects(
         after_payload["event"] = "annotator.resubmit" if is_rw else "annotator.submit"
         after_payload["rework_round"] = job.rework_round
         after_payload["object_count"] = job.object_count
+        after_payload["deadline"] = format_rfc3339_utc(job.deadline)
     elif new_status == JobStatus.ANNOTATING:
         log_actor = job.annotator
 
@@ -237,6 +238,9 @@ def _apply_cvat_state(
         update_fields=update_fields,
     )
     if blocked:
+        job.cvat_stage = prev_stage
+        job.cvat_state = prev_state
+        update_fields = [f for f in update_fields if f not in ("cvat_stage", "cvat_state")]
         if update_fields:
             update_fields.append("updated_at")
             job.save(update_fields=list(dict.fromkeys(update_fields)))
@@ -324,17 +328,19 @@ def _finalize_new_synced_job(
     cvat_job: CvatJobPayload,
     actor: Any,
     note: str,
+    linked: dict[int, User] | None = None,
     object_count: int | None = None,
     issue_snapshot: CvatIssueSnapshot | None = None,
     issue_fetch_error: str | None = None,
 ) -> None:
     """Ingest prefetched CVAT issues & baseline object count on a newly created Job, promote if gate clears, and log."""
-    if _apply_object_count(job, object_count):
+    if _apply_object_count(job, object_count, credit_output=False):
         job.save(
             update_fields=[
                 "object_count",
                 "last_counted_objects",
                 "round_credited_objects",
+                "count_sync_pending",
                 "updated_at",
             ]
         )
@@ -348,12 +354,16 @@ def _finalize_new_synced_job(
                 job.submitted_at = timezone.now()
                 job.save(update_fields=["status", "submitted_at", "updated_at"])
             elif target_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2) and not acceptance_blocking_issues(job):
-                job.status = target_status
-                if job.total_rework_rounds == 0 and job.rework_round == 0:
-                    job.first_qc1_result = FirstQc1Result.PASS
-                job.cvat_stage = cvat_job.stage
-                job.cvat_state = cvat_job.state
-                job.save(update_fields=["status", "first_qc1_result", "cvat_stage", "cvat_state", "updated_at"])
+                assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
+                promo_fields: list[str] = ["status", "first_qc1_result", "cvat_stage", "cvat_state", "updated_at"]
+                _, blocked = _resolve_qc1_log_actor(job, target_status, assignee_id, linked, promo_fields, {})
+                if not blocked:
+                    job.status = target_status
+                    if job.total_rework_rounds == 0 and job.rework_round == 0:
+                        job.first_qc1_result = FirstQc1Result.PASS
+                    job.cvat_stage = cvat_job.stage
+                    job.cvat_state = cvat_job.state
+                    job.save(update_fields=list(dict.fromkeys(promo_fields)))
 
     ActivityLog.record(
         project=project,
@@ -435,6 +445,7 @@ def _sync_single_remote_job(
                 cvat_job=cvat_job,
                 actor=create_log_actor,
                 note=create_note,
+                linked=linked,
                 object_count=object_count,
                 issue_snapshot=issue_snapshot,
                 issue_fetch_error=issue_fetch_error,

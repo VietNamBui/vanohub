@@ -327,3 +327,64 @@ class MemberResetPasswordView(ProjectScopedViewMixin, APIView):
         response = Response({"username": user.username, "password": password, "status": "initial"})
         response["Cache-Control"] = "no-store"
         return response
+
+
+@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
+class MemberOffboardView(ProjectScopedViewMixin, APIView):
+    """POST /api/projects/{id}/members/{user_id}/offboard/ — gỡ thành viên khỏi organization (P4A)."""
+
+    required_capabilities = {"*": Cap.MANAGE_TEAM}
+
+    def post(self, request, project_id, user_id):
+        project = self.project
+        parsed_user_id = _parse_user_pk(user_id)
+        with transaction.atomic():
+            user = User.objects.select_for_update().filter(pk=parsed_user_id).first()
+            if user is None:
+                raise NotFound("Người này không thuộc organization.")
+            assignments = RoleAssignment.objects.filter(project=project, user=user)
+            current = set(assignments.values_list("role", flat=True))
+            if not current:
+                raise NotFound("Người này không thuộc organization.")
+            if user.pk == request.user.pk:
+                raise ValidationError("Không thể tự gỡ chính mình khỏi organization.")
+            if (user.is_superuser or user.is_staff) and not getattr(request.user, "is_superuser", False):
+                raise ValidationError("Không thể gỡ tài khoản quản trị hệ thống.")
+            if Role.PROJECT_MANAGER in current:
+                raise ValidationError(
+                    "Không thể gỡ thành viên đang giữ vai trò Project Manager — gỡ quyền PM trước."
+                )
+
+            for role in sorted(expand_roles(current)):
+                blocker = _role_removal_blocker(project, user, role)
+                if blocker:
+                    raise ValidationError(blocker)
+
+            removed_roles = sorted(current)
+            assignments.delete()
+            TeamMember.objects.filter(team__project=project, user=user).delete()
+
+            user.token_version += 1
+            deactivated_globally = False
+            if (
+                not user.is_staff
+                and not user.is_superuser
+                and not RoleAssignment.objects.filter(user=user).exists()
+            ):
+                user.is_active = False
+                deactivated_globally = True
+            user.save(update_fields=["token_version", "is_active"])
+            ActivityLog.record(
+                project=project,
+                actor=request.user,
+                action="member.offboard",
+                target=user,
+                before={"roles": removed_roles},
+                after={"deactivated_globally": deactivated_globally},
+            )
+        return Response({
+            "user": user.pk,
+            "username": user.username,
+            "removed_roles": removed_roles,
+            "deactivated_globally": deactivated_globally,
+        })

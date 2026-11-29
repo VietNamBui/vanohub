@@ -17,8 +17,12 @@ def test_cvat_redirects(self, requests):
     self.session.request("GET", "https://cvat/api/jobs", allow_redirects=True)
     # ruleid: vanohub.backend.cvat-request-missing-allow-redirects-false
     self.session.request("GET", "https://cvat/api/jobs", timeout=10)
+    # ruleid: vanohub.backend.cvat-request-missing-allow-redirects-false
+    self.session.get("https://cvat/api/jobs", timeout=10)
     # ok: vanohub.backend.cvat-request-missing-allow-redirects-false
     self.session.request("GET", "https://cvat/api/jobs", timeout=10, allow_redirects=False)
+    # ok: vanohub.backend.cvat-request-missing-allow-redirects-false
+    self.session.get("https://cvat/api/jobs", timeout=10, allow_redirects=False)
 
 
 def test_select_for_update(Job):
@@ -47,6 +51,8 @@ def test_raw_sql(cursor, user_id):
 from jobs.views import lock_job
 # ruleid: vanohub.backend.no-cross-app-views-import
 from projects.views import StandardPagination
+# ruleid: vanohub.backend.no-cross-app-views-import
+import quality.views
 # ok: vanohub.backend.no-cross-app-views-import
 from jobs.services import lock_job as lock_job_service
 # ok: vanohub.backend.no-cross-app-views-import

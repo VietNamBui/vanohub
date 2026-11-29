@@ -120,14 +120,15 @@ class Qc2ReviewTests(TestCase):
         self.assertIsNone(self.sample.checked_object_count)
 
     def test_reject_sends_job_to_rework_and_next_round_gets_new_sample(self) -> None:
+        sampled_frame = self.sample.frames[0]
         body = {
             "errors": [
                 {
                     "category": self.f.category.id,
-                    "frame_number": 3,
+                    "frame_number": sampled_frame,
                     "cvat_object_id": 7,
                     "verdict": ErrorVerdict.FAIL,
-                    "location": "frame 3",
+                    "location": f"frame {sampled_frame}",
                 }
             ],
             "comment": "x",
@@ -137,7 +138,7 @@ class Qc2ReviewTests(TestCase):
         job = Job.objects.get(pk=self.job.pk)
         self.assertEqual((job.status, job.rework_round, job.total_rework_rounds), (JobStatus.REWORK, 1, 1))
         err = ReviewError.objects.get(job=job, stage=ReviewStage.QC2)
-        self.assertEqual((err.frame_number, err.cvat_object_id, err.verdict, err.is_missing_object), (3, 7, "fail", False))
+        self.assertEqual((err.frame_number, err.cvat_object_id, err.verdict, err.is_missing_object), (sampled_frame, 7, "fail", False))
         # Sửa xong, qua QC1 lại → vào Chờ QC2 → lượt QC2 mới
         job.status = JobStatus.PENDING_QC2
         job.save(update_fields=["status"])
@@ -189,14 +190,15 @@ class Qc2ReviewTests(TestCase):
         )
         self.assertEqual(res_zero.status_code, 400)
 
-        # 4. Hợp lệ: is_missing_object=True, cvat_object_id=None, verdict="fail"
+        # 4. Hợp lệ: is_missing_object=True, cvat_object_id=None, verdict="fail" trên frame thuộc mẫu
+        sampled_frame = self.sample.frames[0]
         res_ok = self.qc2.post(
             self.f.url(f"audit-samples/{self.sample.id}/reject/"),
             {
                 "errors": [
                     {
                         "category": self.f.category.id,
-                        "frame_number": 4,
+                        "frame_number": sampled_frame,
                         "is_missing_object": True,
                         "verdict": ErrorVerdict.FAIL,
                     }
@@ -484,7 +486,7 @@ class Qc1WorkflowTests(TestCase):
         self.assertEqual(
             qc2.post(
                 self.f.url(f"audit-samples/{sample1.id}/reject/"),
-                {"errors": [{"category": self.f.category.id, "frame_number": 1}]},
+                {"errors": [{"category": self.f.category.id, "frame_number": sample1.frames[0]}]},
                 format="json",
             ).status_code,
             200,

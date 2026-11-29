@@ -10,7 +10,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from accounts.datetime_utils import PG_INT32_MAX, format_rfc3339_utc
 from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.client import CvatError
+from cvat_integration.client import CvatClient, CvatError
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import notify_assigned, notify_review_needed, project_users_with_roles
 from quality.issues import import_job_issues, submit_blocking_issues
@@ -187,11 +187,99 @@ class SubmitBlockedByIssuesError(ValidationError):
         super().__init__({"detail": message_text, "blocking_issue_ids": [str(i) for i in blocking_issue_ids]})
 
 
+def _prefetch_submit_cvat_state(
+    pre_job: Job,
+    *,
+    project: Any,
+    client: Any = None,
+) -> tuple[bool, int | None, bool]:
+    """Refresh CVAT issues (if issue gate enabled) and count CVAT objects outside DB transactions.
+
+    Both calls are strictly fail-open on CvatError to protect submitted_at / WIP / DH05 / DH06.
+    Returns `(issue_sync_warning, fetched_object_count, object_count_sync_warning)`.
+    """
+    if pre_job.cvat_job_id is None:
+        return False, None, False
+
+    issue_sync_warning = False
+    object_count_sync_warning = False
+    fetched_object_count: int | None = None
+
+    owned_client: Any = None
+    active_client = client
+    try:
+        if active_client is None:
+            try:
+                owned_client = CvatClient(
+                    organization=pre_job.project.cvat_org_slug or None,
+                    timeout=10,
+                    max_duration_seconds=12.0,
+                )
+                active_client = owned_client
+            except CvatError as exc:
+                logger.warning(
+                    "CVAT client unavailable during submit for job %s (cvat_job_id=%s): %s",
+                    pre_job.pk,
+                    pre_job.cvat_job_id,
+                    exc,
+                )
+                return bool(pre_job.project.issue_gate_enabled), None, True
+
+        if pre_job.project.issue_gate_enabled:
+            try:
+                import_job_issues(
+                    pre_job.pk,
+                    project=project,
+                    client=active_client,
+                    timeout=5.0,
+                    max_duration_seconds=10.0,
+                    fail_on_lock_busy=False,
+                    use_advisory_lock=False,
+                )
+            except CvatError as exc:
+                issue_sync_warning = True
+                logger.warning(
+                    "CVAT issue refresh failed before submit for job %s (cvat_job_id=%s): %s",
+                    pre_job.pk,
+                    pre_job.cvat_job_id,
+                    exc,
+                )
+
+        count_fn = getattr(active_client, "count_job_objects", None)
+        if callable(count_fn):
+            try:
+                if isinstance(CvatClient, type) and isinstance(active_client, CvatClient):
+                    raw_count = active_client.count_job_objects(
+                        pre_job.cvat_job_id,
+                        start_frame=pre_job.cvat_start_frame,
+                        allow_missing_meta=True,
+                    )
+                else:
+                    raw_count = count_fn(pre_job.cvat_job_id)
+                if not isinstance(raw_count, int) or isinstance(raw_count, bool) or raw_count < 0:
+                    raise CvatError(f"Số object trả về từ CVAT không hợp lệ: {raw_count!r}")
+                fetched_object_count = raw_count
+            except CvatError as exc:
+                object_count_sync_warning = True
+                logger.warning(
+                    "CVAT object count failed before submit for job %s (cvat_job_id=%s): %s",
+                    pre_job.pk,
+                    pre_job.cvat_job_id,
+                    exc,
+                )
+    finally:
+        if owned_client is not None:
+            owned_client.close()
+
+    return issue_sync_warning, fetched_object_count, object_count_sync_warning
+
+
 def submit_annotation(job_id, *, project, actor, note="", object_count=None, client=None):
     """Annotator nộp bài sang hàng chờ QC1: ANNOTATING -> PENDING_QC1.
 
-    Khi project.issue_gate_enabled=True và job có liên kết CVAT, làm mới CVAT issues
-    bên ngoài transaction (fail-open về cache cục bộ nếu CVAT lỗi) rồi kiểm tra Submit Gate
+    Với job gắn CVAT, hệ thống đọc số cuboid (và làm mới CVAT issues nếu bật issue_gate_enabled)
+    bên ngoài transaction (fail-open khi CVAT lỗi để không làm oan deadline DH05/DH06, đánh dấu
+    `count_sync_pending=True` để đồng bộ bù ở lần cvat-sync kế tiếp), rồi kiểm tra Submit Gate
     bên trong transaction.atomic().
     """
     _validate_submit_object_count(object_count)
@@ -211,26 +299,11 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
             f"Chỉ có thể nộp bài khi job ở trạng thái Đang annotate (hiện tại: {pre_job.get_status_display()})."
         )
 
-    issue_sync_warning = False
-    if pre_job.project.issue_gate_enabled and pre_job.cvat_job_id is not None:
-        try:
-            import_job_issues(
-                job_id,
-                project=project,
-                client=client,
-                timeout=5.0,
-                max_duration_seconds=10.0,
-                fail_on_lock_busy=False,
-                use_advisory_lock=False,
-            )
-        except CvatError as exc:
-            issue_sync_warning = True
-            logger.warning(
-                "CVAT issue refresh failed before submit for job %s (cvat_job_id=%s): %s",
-                job_id,
-                pre_job.cvat_job_id,
-                exc,
-            )
+    issue_sync_warning, cvat_fetched_count, object_count_sync_warning = _prefetch_submit_cvat_state(
+        pre_job,
+        project=project,
+        client=client,
+    )
 
     with transaction.atomic():
         job = lock_job(project, job_id)
@@ -259,13 +332,29 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
         prev_objects = job.object_count
         job.status = JobStatus.PENDING_QC1
         job.submitted_at = timezone.now()
-        update_fields = ["status", "submitted_at", "last_counted_objects", "round_credited_objects", "updated_at"]
+        update_fields = [
+            "status",
+            "submitted_at",
+            "last_counted_objects",
+            "round_credited_objects",
+            "count_sync_pending",
+            "updated_at",
+        ]
         manual_object_count_applied = False
-        if object_count is not None and job.cvat_job_id is None:
+        if job.cvat_job_id is not None:
             # Job liên kết CVAT dùng số đếm đồng bộ từ CVAT làm nguồn chuẩn (tránh ghi đè tay khi nộp).
-            job.object_count = object_count
-            update_fields.append("object_count")
-            manual_object_count_applied = True
+            if cvat_fetched_count is not None:
+                job.object_count = cvat_fetched_count
+                job.count_sync_pending = False
+                update_fields.append("object_count")
+            elif object_count_sync_warning:
+                job.count_sync_pending = True
+        else:
+            job.count_sync_pending = False
+            if object_count is not None:
+                job.object_count = object_count
+                update_fields.append("object_count")
+                manual_object_count_applied = True
 
         # Tính sản lượng cuboid ghi bổ sung vào DailyOutputRecord:
         # - Không cộng đúp phần đã ghi qua đồng bộ CVAT trước QC.
@@ -324,7 +413,9 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
             "credited_objects": credited,
             "deadline": _iso(job.deadline),
         }
-        if manual_object_count_applied and object_count != prev_objects:
+        if job.count_sync_pending:
+            after["count_sync_pending"] = True
+        if (manual_object_count_applied or cvat_fetched_count is not None) and job.object_count != prev_objects:
             before["object_count"] = prev_objects
 
         ActivityLog.record(
@@ -350,6 +441,7 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
             )
         schedule_assignee_push([job.pk])
         job._issue_sync_warning = issue_sync_warning
+        job._object_count_sync_warning = object_count_sync_warning
         return job
 
 

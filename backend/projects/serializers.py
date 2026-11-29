@@ -1,7 +1,9 @@
 from collections import Counter, defaultdict
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any, cast
 
+from django.utils import timezone
 from rest_framework import serializers
 
 from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
@@ -43,9 +45,25 @@ def _my_roles(project):
     return sorted(expand_roles(a.role for a in project.my_assignments))
 
 
+def _compute_due_state(deadline: Any, *, is_done: bool) -> tuple[bool, str]:
+    if not deadline:
+        return False, "none"
+    if is_done:
+        return False, "done"
+    now = timezone.now()
+    if deadline < now:
+        return True, "overdue"
+    if deadline <= now + timedelta(hours=24):
+        return False, "soon"
+    return False, "normal"
+
+
 class ProjectListSerializer(serializers.ModelSerializer):
     my_roles = serializers.SerializerMethodField()
     project_managers = serializers.SerializerMethodField()
+    deadline = RFC3339DateTimeField(read_only=True)
+    is_overdue = serializers.SerializerMethodField()
+    due_state = serializers.SerializerMethodField()
     cvat_synced_at = RFC3339DateTimeField(read_only=True)
     created_at = RFC3339DateTimeField(read_only=True)
     job_count = serializers.IntegerField(read_only=True, default=0)
@@ -60,6 +78,9 @@ class ProjectListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "deadline",
+            "is_overdue",
+            "due_state",
             "cvat_org_id",
             "cvat_org_slug",
             "cvat_synced_at",
@@ -72,6 +93,19 @@ class ProjectListSerializer(serializers.ModelSerializer):
             "escalated_count",
             "progress_percent",
         ]
+
+    def _is_done(self, project: Project) -> bool:
+        total = getattr(project, "job_count", 0) or 0
+        done = getattr(project, "done_count", 0) or 0
+        return total > 0 and done >= total
+
+    def get_is_overdue(self, project: Project) -> bool:
+        overdue, _ = _compute_due_state(project.deadline, is_done=self._is_done(project))
+        return overdue
+
+    def get_due_state(self, project: Project) -> str:
+        _, state = _compute_due_state(project.deadline, is_done=self._is_done(project))
+        return state
 
     def get_my_roles(self, project) -> list[str]:
         roles = [a.role for a in project.my_assignments]
@@ -134,6 +168,7 @@ class ProjectDetailSerializer(ProjectListSerializer):
 class ProjectWriteSerializer(serializers.ModelSerializer):
     """Project Manager tạo / sửa organization và gán danh sách PM phụ trách."""
 
+    deadline = RFC3339DateTimeField(allow_null=True, required=False)
     max_rework_rounds = serializers.IntegerField(min_value=1, max_value=32767, required=False)
     annotator_wip_limit = serializers.IntegerField(min_value=1, max_value=50, required=False)
     pm_ids = serializers.ListField(
@@ -150,6 +185,7 @@ class ProjectWriteSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "deadline",
             "max_rework_rounds",
             "escalation_policy",
             "annotator_wip_limit",
@@ -314,13 +350,20 @@ class CreateMemberSerializer(serializers.Serializer):
 
 
 class DatasetSerializer(ProjectScopedSerializer):
-    """"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT; VanoHub chỉ sửa mô tả, khoá / mở khoá."""
+    """"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT; VanoHub chỉnh mô tả, deadline, khoá/mở."""
 
+    deadline = RFC3339DateTimeField(allow_null=True, required=False)
+    is_overdue = serializers.SerializerMethodField()
+    due_state = serializers.SerializerMethodField()
     last_synced_at = RFC3339DateTimeField(read_only=True)
     created_at = RFC3339DateTimeField(read_only=True)
     task_count = serializers.IntegerField(read_only=True, default=0)
     job_count = serializers.IntegerField(read_only=True, default=0)
     done_count = serializers.IntegerField(read_only=True, default=0)
+    delivered_batch_count = serializers.IntegerField(read_only=True, default=0)
+    ready_batch_count = serializers.SerializerMethodField()
+    ready_for_delivery = serializers.SerializerMethodField()
+    delivery_status = serializers.SerializerMethodField()
 
     class Meta(ModelMetaBase):
         model = Dataset
@@ -329,14 +372,61 @@ class DatasetSerializer(ProjectScopedSerializer):
             "name",
             "description",
             "status",
+            "deadline",
+            "is_overdue",
+            "due_state",
             "cvat_project_id",
             "last_synced_at",
             "created_at",
             "task_count",
             "job_count",
             "done_count",
+            "delivered_batch_count",
+            "ready_batch_count",
+            "ready_for_delivery",
+            "delivery_status",
         ]
         read_only_fields = ["name", "status", "cvat_project_id", "last_synced_at"]
+
+    def _is_done(self, dataset: Dataset) -> bool:
+        total = getattr(dataset, "job_count", 0) or 0
+        done = getattr(dataset, "done_count", 0) or 0
+        return dataset.status == DataStatus.DELIVERED or (total > 0 and done >= total)
+
+    def get_is_overdue(self, dataset: Dataset) -> bool:
+        overdue, _ = _compute_due_state(dataset.deadline, is_done=self._is_done(dataset))
+        return overdue
+
+    def get_due_state(self, dataset: Dataset) -> str:
+        _, state = _compute_due_state(dataset.deadline, is_done=self._is_done(dataset))
+        return state
+
+    def get_ready_batch_count(self, dataset: Dataset) -> int:
+        if dataset.status != DataStatus.ACTIVE:
+            return 0
+        counts = self.context.get("ready_batch_counts")
+        if isinstance(counts, dict):
+            return int(counts.get(dataset.pk, 0))
+        return 0
+
+    def get_ready_for_delivery(self, dataset: Dataset) -> bool:
+        if dataset.status != DataStatus.ACTIVE:
+            return False
+        task_count = getattr(dataset, "task_count", 0) or 0
+        delivered = getattr(dataset, "delivered_batch_count", 0) or 0
+        ready = self.get_ready_batch_count(dataset)
+        return task_count > 0 and ready > 0 and (delivered + ready) == task_count
+
+    def get_delivery_status(self, dataset: Dataset) -> str:
+        task_count = getattr(dataset, "task_count", 0) or 0
+        if task_count == 0:
+            return "empty"
+        delivered = getattr(dataset, "delivered_batch_count", 0) or 0
+        if delivered >= task_count:
+            return "delivered"
+        if self.get_ready_for_delivery(dataset):
+            return "ready"
+        return "in_progress"
 
 
 class BatchSerializer(ProjectScopedSerializer):
@@ -446,6 +536,10 @@ class DeliverySerializer(ProjectScopedSerializer):
     is_on_time = serializers.SerializerMethodField()
     delivered_by = UserBriefSerializer(read_only=True)
     delivered_at = RFC3339DateTimeField(read_only=True)
+    reopened_at = RFC3339DateTimeField(read_only=True)
+    reopened_by = UserBriefSerializer(read_only=True)
+    reopen_reason = serializers.CharField(read_only=True)
+    is_reopened = serializers.SerializerMethodField()
     job_count = serializers.SerializerMethodField()
 
     def get_job_count(self, delivery: Delivery) -> int:
@@ -453,6 +547,9 @@ class DeliverySerializer(ProjectScopedSerializer):
         if isinstance(annotated, int):
             return annotated
         return delivery.batch.jobs.count()
+
+    def get_is_reopened(self, delivery: Delivery) -> bool:
+        return delivery.reopened_at is not None
 
     class Meta(ModelMetaBase):
         model = Delivery
@@ -469,6 +566,10 @@ class DeliverySerializer(ProjectScopedSerializer):
             "client_feedback",
             "delivered_by",
             "delivered_at",
+            "reopened_at",
+            "reopened_by",
+            "reopen_reason",
+            "is_reopened",
             "job_count",
         ]
 
@@ -629,3 +730,32 @@ class BatchNoteSerializer(serializers.Serializer):
 
 class SyncCvatSerializer(serializers.Serializer):
     count_objects = serializers.BooleanField(required=False, default=False)
+
+
+class DeliveryReopenSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=2000, allow_blank=False, trim_whitespace=True)
+    job_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
+        required=False,
+        allow_empty=False,
+    )
+
+    def validate_reason(self, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise serializers.ValidationError("Vui lòng nhập lý do mở lại bàn giao.")
+        return clean
+
+    def validate_job_ids(self, value: list[int]) -> list[int]:
+        return list(dict.fromkeys(value))
+
+
+class CvatOutboxRetrySerializer(serializers.Serializer):
+    outbox_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
+        required=False,
+        allow_empty=False,
+    )
+
+    def validate_outbox_ids(self, value: list[int]) -> list[int]:
+        return list(dict.fromkeys(value))

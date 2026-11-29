@@ -61,6 +61,7 @@ export interface Job {
   cvat_stage: string
   cvat_state: string
   source_missing?: boolean
+  count_sync_pending?: boolean
   cvat_url: string | null
   updated_at: string
 }

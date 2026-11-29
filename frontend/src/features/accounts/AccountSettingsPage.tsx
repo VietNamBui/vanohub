@@ -128,12 +128,13 @@ function ProfileTab({
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
-    if (!file.type.startsWith('image/')) {
-      setAvatarError('Chỉ chấp nhận tệp hình ảnh (PNG, JPG, WebP…).')
+    const allowedTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+    if (!allowedTypes.has(file.type)) {
+      setAvatarError('Chỉ chấp nhận ảnh PNG, JPG, WebP hoặc GIF.')
       return
     }
-    if (file.size > 2 * 1024 * 1024) {
-      setAvatarError('Ảnh đại diện tối đa 2 MB.')
+    if (file.size > 350 * 1024) {
+      setAvatarError('Ảnh đại diện tối đa 350 KB (để khớp giới hạn lưu trữ an toàn).')
       return
     }
     setAvatarError(null)

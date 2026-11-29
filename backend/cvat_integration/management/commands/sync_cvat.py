@@ -6,7 +6,8 @@
 
 from typing import Any
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
+from rest_framework.exceptions import ValidationError
 
 from cvat_integration.client import CvatError
 from cvat_integration.sync import sync_organization, sync_organizations
@@ -25,9 +26,13 @@ class Command(BaseCommand):
             f"Organization: tạo {len(result['created'])}, thêm PM {len(result['pm_added'])}, "
             f"chưa có PM {len(result['waiting'])}"
         )
+        failures: list[str] = []
         for project in Project.objects.filter(cvat_org_id__isnull=False):
             try:
                 summary = sync_organization(project, None, count_objects=count_objects, cooldown_seconds=0)
                 self.stdout.write(f"  {project.name}: {summary}")
-            except CvatError as exc:
+            except (CvatError, ValidationError) as exc:
                 self.stderr.write(f"  {project.name}: LỖI {exc}")
+                failures.append(f"{project.name}: {exc}")
+        if failures:
+            raise CommandError(f"Đồng bộ CVAT thất bại ở {len(failures)} organization.")

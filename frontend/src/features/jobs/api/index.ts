@@ -130,7 +130,7 @@ export const submitAnnotatorJob = async (
   data: { note?: string; object_count?: number | null } = {},
 ) =>
   (
-    await apiClient.post<JobDetail & { issue_sync_warning?: boolean }>(
+    await apiClient.post<JobDetail & { issue_sync_warning?: boolean; object_count_sync_warning?: boolean }>(
       p(projectId, `annotator/jobs/${jobId}/submit/`),
       data,
     )

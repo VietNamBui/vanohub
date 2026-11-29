@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from rest_framework.exceptions import NotFound, ValidationError
 
 from accounts.models import Role, RoleAssignment, User, expand_roles
@@ -66,10 +68,28 @@ def _project_pms(project: Project) -> list[User]:
     return out
 
 
-def _user_roles(project: Project, user: User) -> set[Role]:
-    roles = set(user.get_project_roles(project))
+def _preload_project_roles(project: Project, user_ids: Iterable[int]) -> dict[int, set[Role]]:
+    ids = sorted({uid for uid in user_ids if uid})
+    if not ids:
+        return {}
+    raw: dict[int, set[str]] = {uid: set() for uid in ids}
+    for uid, role in RoleAssignment.objects.filter(project=project, user_id__in=ids).values_list("user_id", "role"):
+        raw[uid].add(role)
+    return {uid: {Role(r) for r in expand_roles(rset)} for uid, rset in raw.items()}
+
+
+def _user_roles(
+    project: Project,
+    user: User,
+    *,
+    roles_by_user: dict[int, set[Role]] | None = None,
+) -> set[Role]:
+    if roles_by_user is not None and user.pk in roles_by_user:
+        roles = set(roles_by_user[user.pk])
+    else:
+        roles = set(user.get_project_roles(project))
     if getattr(user, "is_superuser", False):
-        roles |= expand_roles([Role.PROJECT_MANAGER])
+        roles |= {Role(r) for r in expand_roles([Role.PROJECT_MANAGER])}
     return roles
 
 

@@ -252,6 +252,7 @@ class AnnotatorJobViewSet(
         fresh = _base_job_queryset(self.project).get(pk=updated.pk)
         payload = dict(JobDetailSerializer(fresh, context=self.get_serializer_context()).data)
         payload["issue_sync_warning"] = bool(getattr(updated, "_issue_sync_warning", False))
+        payload["object_count_sync_warning"] = bool(getattr(updated, "_object_count_sync_warning", False))
         return Response(payload)
 
 

@@ -120,7 +120,14 @@ export function getAnnotatorDisputeBlockReason(
 export function getSelectForRejectBlockReason(
   issue: Pick<
     JobIssue,
-    'id' | 'authority_status' | 'status' | 'author_stage' | 'frame_number' | 'is_clarification' | 'ruled_at'
+    | 'id'
+    | 'authority_status'
+    | 'status'
+    | 'author_stage'
+    | 'frame_number'
+    | 'is_clarification'
+    | 'is_disputed'
+    | 'ruled_at'
   >,
   mode: 'qc1' | 'qc2',
   sampleFrames?: number[],
@@ -131,6 +138,9 @@ export function getSelectForRejectBlockReason(
   if (issue.status === 'not_an_issue') return 'Issue đã được chốt không phải lỗi.'
   if (issue.is_clarification && !issue.ruled_at) {
     return 'Yêu cầu làm rõ chưa có phán quyết PM — không thể đưa vào danh sách Reject.'
+  }
+  if (issue.is_disputed || issue.status === 'unclear') {
+    return 'Issue đang tranh chấp hoặc chờ PM phán quyết — không thể đưa vào danh sách Reject.'
   }
   if (mode === 'qc2') {
     if (issue.author_stage === 'qc1') return 'Không thể dùng issue QC1 cho lượt reject QC2.'

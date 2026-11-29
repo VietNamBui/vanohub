@@ -24,8 +24,10 @@ from drf_spectacular.generators import SchemaGenerator
 from drf_spectacular.renderers import OpenApiYamlRenderer
 from rest_framework.permissions import AllowAny, IsAuthenticated
 
+from accounts.models import Role
 from accounts.permissions import CAPABILITY_ROLES, Cap, HasProjectCapability, ProjectScopedViewMixin
 from config.schema import DOMAIN_TAG_MAP
+from projects.views.members import GRANTABLE_ROLES
 
 VALID_CAPS = set(CAPABILITY_ROLES.keys())
 WRITE_METHODS = {"post", "put", "patch", "delete"}
@@ -259,4 +261,36 @@ class ApiBoundaryEnforcementTests(SimpleTestCase):
             rendered,
             "docs/api/openapi.yaml drifted from live Django routes/serializers. "
             "Regenerate with: python manage.py spectacular --validate --fail-on-warn --file ../docs/api/openapi.yaml",
+        )
+
+    def test_frontend_capabilities_and_roles_match_backend(self) -> None:
+        repo_root = Path(settings.BASE_DIR).parent
+        caps_ts = (repo_root / "frontend" / "src" / "shared" / "types" / "capabilities.ts").read_text(encoding="utf-8")
+        roles_ts = (repo_root / "frontend" / "src" / "shared" / "types" / "roles.ts").read_text(encoding="utf-8")
+
+        cap_block = re.search(r"export type Capability\s*=\s*(.*?)\n\n", caps_ts, flags=re.DOTALL)
+        self.assertIsNotNone(cap_block, "Could not parse Capability union in capabilities.ts")
+        assert cap_block is not None
+        fe_caps = set(re.findall(r"'([a-z0-9_]+)'", cap_block.group(1)))
+        self.assertEqual(
+            fe_caps,
+            VALID_CAPS,
+            f"Frontend Capability union drifted from backend CAPABILITY_ROLES: "
+            f"only_fe={sorted(fe_caps - VALID_CAPS)}, only_be={sorted(VALID_CAPS - fe_caps)}",
+        )
+
+        role_match = re.search(r"export type Role\s*=\s*([^\n]+)", roles_ts)
+        self.assertIsNotNone(role_match, "Could not parse Role union in roles.ts")
+        assert role_match is not None
+        fe_roles = set(re.findall(r"'([a-z0-9_]+)'", role_match.group(1)))
+        self.assertEqual(fe_roles, set(Role.values), "Frontend Role union drifted from backend Role.")
+
+        grant_match = re.search(r"export const GRANTABLE_ROLES\s*:\s*Role\[\]\s*=\s*\[([^\]]+)\]", roles_ts)
+        self.assertIsNotNone(grant_match, "Could not parse GRANTABLE_ROLES in roles.ts")
+        assert grant_match is not None
+        fe_grantable = re.findall(r"'([a-z0-9_]+)'", grant_match.group(1))
+        self.assertEqual(
+            fe_grantable,
+            [str(r) for r in GRANTABLE_ROLES],
+            "Frontend GRANTABLE_ROLES drifted from backend GRANTABLE_ROLES.",
         )

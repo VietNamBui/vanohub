@@ -844,8 +844,8 @@ class JobHardeningAndSecurityTests(TestCase):
         )
         self.assertEqual(double.status_code, 400)
 
-    def test_resolve_escalation_blocks_post_qc1_statuses_even_without_annotator(self):
-        for st in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED):
+    def test_resolve_escalation_allows_clear_on_post_qc1_without_annotator_and_blocks_reassignment_or_delivered(self):
+        for st in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2, JobStatus.APPROVED):
             job = self.f.job(
                 status=st,
                 annotator=self.f.ann1,
@@ -853,8 +853,29 @@ class JobHardeningAndSecurityTests(TestCase):
                 total_rework_rounds=3,
                 is_escalated=True,
             )
-            res = self.pm.post(self.f.url(f"jobs/{job.id}/resolve-escalation/"), {}, format="json")
-            self.assertEqual(res.status_code, 400, f"Status {st} should block resolve-escalation")
+            blocked_reassign = self.pm.post(
+                self.f.url(f"jobs/{job.id}/resolve-escalation/"),
+                {"annotator": self.f.ann2.id},
+                format="json",
+            )
+            self.assertEqual(blocked_reassign.status_code, 400, f"Status {st} should block annotator reassignment")
+
+            cleared = self.pm.post(self.f.url(f"jobs/{job.id}/resolve-escalation/"), {}, format="json")
+            self.assertEqual(cleared.status_code, 200, f"Status {st} should allow clearing escalation without annotator")
+            job.refresh_from_db()
+            self.assertFalse(job.is_escalated)
+            self.assertEqual(job.annotator_id, self.f.ann1.id)
+            self.assertEqual(job.total_rework_rounds, 3)
+
+        delivered = self.f.job(
+            status=JobStatus.DELIVERED,
+            annotator=self.f.ann1,
+            rework_round=3,
+            total_rework_rounds=3,
+            is_escalated=True,
+        )
+        res_del = self.pm.post(self.f.url(f"jobs/{delivered.id}/resolve-escalation/"), {}, format="json")
+        self.assertEqual(res_del.status_code, 400, "DELIVERED should always block resolve-escalation")
 
     def test_assign_job_locks_user_and_rechecks_role_while_claim_reads_wip_and_team_inside_atomic(self):
         from rest_framework.exceptions import ValidationError as DrfValidationError
@@ -995,3 +1016,102 @@ class JobHardeningAndSecurityTests(TestCase):
         self.assertEqual(res_full.status_code, 200, res_full.data)
         rec = DailyOutputRecord.objects.get(job=full_job, user=self.f.ann1)
         self.assertEqual(rec.object_count, 15)
+
+    def test_submit_cvat_count_fail_open_auto_reconcile_rw05_and_confirmed_move_guard(self):
+        from datetime import timedelta
+        from unittest.mock import patch
+
+        from django.utils import timezone
+
+        from cvat_integration.client import CvatError
+        from cvat_integration.sync import sync_batch
+
+        # 1. P1A: submit fetches live CVAT count when cvat_job_id is set
+        job_ok = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=8801, object_count=0)
+
+        class _LiveCountClient:
+            def count_job_objects(self, job_id, **kwargs):
+                return 37
+
+            def close(self):
+                pass
+
+        with patch("jobs.services.CvatClient", return_value=_LiveCountClient()):
+            res_ok = self.ann1.post(self.f.url(f"annotator/jobs/{job_ok.id}/submit/"), {}, format="json")
+        self.assertEqual(res_ok.status_code, 200, res_ok.data)
+        self.assertFalse(res_ok.data["object_count_sync_warning"])
+        self.assertFalse(res_ok.data["count_sync_pending"])
+        self.assertEqual(res_ok.data["object_count"], 37)
+        self.assertEqual(DailyOutputRecord.objects.get(job=job_ok, user=self.f.ann1).object_count, 37)
+
+        # 2. P1A fail-open: CvatError on submit sets count_sync_pending=True, then sync_batch(count_objects=False)
+        #    reconciles even after job moved past SYNCABLE_STATUSES to QC1_PASSED
+        self.f.batch.cvat_task_id = 8800
+        self.f.batch.save(update_fields=["cvat_task_id"])
+        job_fail = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=8802, object_count=0)
+
+        class _ErrCountClient:
+            def count_job_objects(self, job_id, **kwargs):
+                raise CvatError("CVAT 503")
+
+            def close(self):
+                pass
+
+        with patch("jobs.services.CvatClient", return_value=_ErrCountClient()):
+            res_warn = self.ann1.post(self.f.url(f"annotator/jobs/{job_fail.id}/submit/"), {}, format="json")
+        self.assertEqual(res_warn.status_code, 200, res_warn.data)
+        self.assertTrue(res_warn.data["object_count_sync_warning"])
+        self.assertTrue(res_warn.data["count_sync_pending"])
+
+        job_fail.status = JobStatus.QC1_PASSED
+        job_fail.save(update_fields=["status"])
+
+        class _ReconcileBatchClient:
+            def list_task_jobs(self, task_id):
+                return [{"id": 8802, "type": "annotation", "stage": "validation", "state": "completed"}]
+
+            def count_job_objects(self, job_id, **kwargs):
+                return 42
+
+        sync_batch(self.f.batch, self.f.pm, client=_ReconcileBatchClient(), count_objects=False)
+        job_fail.refresh_from_db()
+        self.assertEqual(job_fail.object_count, 42)
+        self.assertFalse(job_fail.count_sync_pending)
+        self.assertEqual(DailyOutputRecord.objects.get(job=job_fail, user=self.f.ann1).object_count, 42)
+
+        # 3. RW05: JobDetailSerializer.rework_durations computes per-round reject->submit hours
+        now = timezone.now()
+        rw_job = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1, rework_round=2, total_rework_rounds=2)
+        l_r1 = ActivityLog.record(project=self.f.project, actor=self.f.qc1, action="qc1.reject", target=rw_job, job=rw_job)
+        l_s1 = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.ann1,
+            action="job.status",
+            target=rw_job,
+            job=rw_job,
+            after={"status": JobStatus.PENDING_QC1},
+        )
+        l_r2 = ActivityLog.record(project=self.f.project, actor=self.f.qc2, action="qc2.reject", target=rw_job, job=rw_job)
+        ActivityLog.objects.filter(pk=l_r1.pk).update(created_at=now - timedelta(hours=5))
+        ActivityLog.objects.filter(pk=l_s1.pk).update(created_at=now - timedelta(hours=3))
+        ActivityLog.objects.filter(pk=l_r2.pk).update(created_at=now - timedelta(hours=1))
+        detail = self.pm.get(self.f.url(f"jobs/{rw_job.id}/")).data
+        self.assertEqual(len(detail["rework_durations"]), 2)
+        self.assertEqual(detail["rework_durations"][0]["hours"], 2.0)
+        self.assertIsNone(detail["rework_durations"][1]["hours"])
+
+        # 4. Wave 1 bulk-move-batch blocks moving QC1_PASSED job into qc2_confirmed batch
+        confirmed_batch = Batch.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            name="Confirmed Batch",
+            qc2_confirmed_by=self.f.pm,
+            qc2_confirmed_at=now,
+        )
+        qc1_done = self.f.job(status=JobStatus.QC1_PASSED, annotator=self.f.ann1, cvat_job_id=None)
+        res_move = self.pm.post(
+            self.f.url("jobs/bulk-move-batch/"),
+            {"ids": [qc1_done.id], "batch": confirmed_batch.id, "note": "bad move"},
+            format="json",
+        )
+        self.assertEqual(res_move.status_code, 400)

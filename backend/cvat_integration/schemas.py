@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -194,8 +195,14 @@ class CvatAnnotationsPayload(BaseModel):
             if included_frames is not None
             else None
         )
-        if included_set is not None and not included_set:
-            return 0
+        sorted_included: list[int] | None = None
+        if included_set is not None:
+            sorted_included = sorted(
+                f for f in included_set if f not in deleted_set and (step == 1 or (f - base_frame) % step == 0)
+            )
+            if not sorted_included:
+                return 0
+        sorted_deleted = sorted(f for f in deleted_set if step == 1 or (f - base_frame) % step == 0)
 
         def _count_range(lo: int, hi: int) -> int:
             if start_frame is not None:
@@ -204,18 +211,16 @@ class CvatAnnotationsPayload(BaseModel):
                 hi = min(hi, stop_frame)
             if hi < lo:
                 return 0
-            if included_set is not None:
-                return sum(1 for f in included_set if lo <= f <= hi and f not in deleted_set)
+            if sorted_included is not None:
+                return bisect_right(sorted_included, hi) - bisect_left(sorted_included, lo)
             if step == 1:
-                deleted_in_range = sum(1 for f in deleted_set if lo <= f <= hi)
+                deleted_in_range = bisect_right(sorted_deleted, hi) - bisect_left(sorted_deleted, lo)
                 return (hi - lo + 1) - deleted_in_range
             first_valid = base_frame + math.ceil((lo - base_frame) / step) * step
             if first_valid > hi:
                 return 0
             total_stepped = ((hi - first_valid) // step) + 1
-            deleted_in_range = sum(
-                1 for f in deleted_set if first_valid <= f <= hi and (f - base_frame) % step == 0
-            )
+            deleted_in_range = bisect_right(sorted_deleted, hi) - bisect_left(sorted_deleted, first_valid)
             return total_stepped - deleted_in_range
 
         has_frame_constraints = (
@@ -236,7 +241,7 @@ class CvatAnnotationsPayload(BaseModel):
             elif not has_frame_constraints:
                 total += 1
 
-        max_included = max(included_set) if included_set else None
+        max_included = sorted_included[-1] if sorted_included else None
         for track in self.tracks:
             raw_kfs = track.get("shapes")
             if not isinstance(raw_kfs, list):

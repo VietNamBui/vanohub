@@ -16,6 +16,7 @@ from django.db.models import (
     Q,
     Sum,
 )
+from django.db.models.functions import Greatest
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -24,10 +25,13 @@ from rest_framework.views import APIView
 
 from accounts.datetime_utils import (
     format_local_datetime,
+    format_rfc3339_utc,
+    local_date,
 )
 from accounts.models import Role, RoleAssignment, User
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
+from cvat_integration.models import CvatAssigneeOutbox
 from jobs.models import (
     ACTIVE_ANNOTATOR_STATUSES,
     OPEN_STATUSES,
@@ -43,6 +47,15 @@ from quality.issues import acceptance_blocking_batch_ids
 from quality.models import Audit, AuditSample, JobIssue, ReviewError, ReviewStage
 from teams.models import Team, TeamMember
 
+from ..kpi import (
+    evaluate_batch_delivery_cl12,
+    full_flow_fpy,
+    member_kpi,
+    period_workdays,
+    quality_gate,
+    recent_completion_rate,
+    workflow_timings,
+)
 from ..metrics import (
     ACTIVE_QC1_STATUSES,
     BLOCKING_QC2_STATUSES,
@@ -89,8 +102,8 @@ def _pm_batch_delivery_summary(project: Any, now: datetime) -> dict[str, int]:
     )
     total_batches = len(batch_rows)
     delivered_batches = sum(1 for b in batch_rows if b["status"] == DataStatus.DELIVERED)
-    ready_batches = sum(
-        1
+    ready_candidates = [
+        b["id"]
         for b in batch_rows
         if b["status"] == DataStatus.ACTIVE
         and b["dataset__status"] == DataStatus.ACTIVE
@@ -99,7 +112,9 @@ def _pm_batch_delivery_summary(project: Any, now: datetime) -> dict[str, int]:
         and not b["has_pending_qc2_sample"]
         and not b["has_locked_job"]
         and b["id"] not in blocking_batch_ids
-    )
+    ]
+    cl12_by_batch = evaluate_batch_delivery_cl12(project, ready_candidates) if ready_candidates else {}
+    ready_batches = sum(1 for bid in ready_candidates if cl12_by_batch[bid]["status"] != "fail")
     batches_ready_for_qc2_confirm = sum(
         1
         for b in batch_rows
@@ -111,7 +126,9 @@ def _pm_batch_delivery_summary(project: Any, now: datetime) -> dict[str, int]:
         and b["id"] not in blocking_batch_ids
     )
     deliveries = list(
-        Delivery.objects.filter(project=project).values_list("batch_id", "delivered_at", "batch__deadline")
+        Delivery.objects.filter(project=project, reopened_at__isnull=True).values_list(
+            "batch_id", "delivered_at", "batch__deadline"
+        )
     )
     delivered_batch_ids = {batch_id for batch_id, _, _ in deliveries}
     due_delivered = [(delivered_at, dl) for _, delivered_at, dl in deliveries if dl is not None]
@@ -255,6 +272,7 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
             anno_passed=Count("id", filter=Q(status__in=SUBMITTED_OR_DONE_STATUSES)),
             qc1_passed=Count("id", filter=Q(status__in=REACHED_QC2)),
             reworked=Count("id", filter=_reworked_q()),
+            sum_rounds=Sum(Greatest("total_rework_rounds", "rework_round")),
             escalated=Count("id", filter=Q(is_escalated=True)),
             overdue=Count("id", filter=Q(deadline__lt=now, status__in=OPEN_STATUSES)),
         )
@@ -310,6 +328,26 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
             created_at__lte=until,
         ).count()
 
+        workdays = period_workdays(request, since, until)
+        kpi = member_kpi(project, since, until, workdays)
+        timings = workflow_timings(project, since, until)
+        last_sync = project.cvat_synced_at
+        if last_sync is None:
+            last_sync = (
+                Batch.objects.filter(project=project, last_synced_at__isnull=False)
+                .order_by("-last_synced_at")
+                .values_list("last_synced_at", flat=True)
+                .first()
+            )
+        rework_cycle = timings["rework_cycle"]
+        e2e = timings["end_to_end"]
+        dead_outbox_count = CvatAssigneeOutbox.objects.filter(
+            project=project, status=CvatAssigneeOutbox.Status.DEAD
+        ).count()
+        is_project_overdue = bool(
+            project.deadline and project.deadline < now and (total_jobs == 0 or done_jobs < total_jobs)
+        )
+
         return Response({
             "counts": {
                 "datasets": project.datasets.count(),
@@ -321,6 +359,8 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                 "remaining_jobs": remaining_jobs,
                 "escalated": escalated_jobs,
                 "overdue": totals["overdue"],
+                "project_deadline": format_rfc3339_utc(project.deadline),
+                "is_project_overdue": is_project_overdue,
             },
             "by_status": by_status,
             "by_stage": by_stage,
@@ -359,17 +399,36 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                     _pct(totals["reworked"] or 0, total_jobs),
                     formula="Job từng bị rework (total_rework_rounds > 0) ÷ tổng job (RW02)",
                 ),
+                "avg_rework_rounds": _metric(
+                    round((totals["sum_rounds"] or 0) / total_jobs, 2) if total_jobs else None,
+                    formula="Tổng lượt trả sửa ÷ số job (RW03)",
+                ),
+                "avg_rework_hours": _metric(
+                    rework_cycle["mean_hours"],
+                    formula="TB thời gian từ trả sửa đến nộp lại (RW06)",
+                    median_hours=rework_cycle["median_hours"],
+                    count=rework_cycle["count"],
+                ),
+                "end_to_end_cycle_hours": _metric(
+                    e2e["median_hours"],
+                    formula="Trung vị giờ từ lần giao đầu đến khi QC2 duyệt (NS08)",
+                    mean_hours=e2e["mean_hours"],
+                    count=e2e["count"],
+                ),
                 "first_pass_yield": _metric(
                     fpy["value"],
                     formula="Job đạt QC1 lần đầu ÷ job đã có kết quả QC1 lần đầu (CL01)",
                     passed=fpy["passed"],
                     total=fpy["total"],
                 ),
+                "full_flow_fpy": full_flow_fpy(jobs),
+                "recent_completion_rate": recent_completion_rate(project, now),
                 "qc2_pass_rate": _metric(
                     _pct(qc2["passed"], qc2["decided"]),
                     formula="Mẫu QC2 Pass ÷ mẫu đã audit (AU05)",
                 ),
                 "quality_cl": qc2_cl_metrics["quality_cl"],
+                "edge_rate": qc2_cl_metrics["edge_rate"],
                 "defect_error_rate": qc2_cl_metrics["defect_error_rate"],
                 "defect_rate_by_severity": qc2_cl_metrics["defect_rate_by_severity"],
                 "dispute_overturn_rate": _metric(
@@ -378,8 +437,20 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                     resolved=dispute_agg["resolved"] or 0,
                     total=dispute_agg["total"] or 0,
                 ),
+                "kpi_compliance_rate": kpi["kpi_compliance_rate"],
+                "under_threshold_rate": kpi["under_threshold_rate"],
                 "estimated_completion": _metric(
                     None, status="pending_definition", formula="Chưa chốt cách ước tính (DB02/DB03)"
+                ),
+                "qc_unit_progress": _metric(
+                    None,
+                    status="unavailable",
+                    formula="Chưa tách bộ đếm sản lượng đơn vị kiểm QC1/QC2 riêng (TD04).",
+                ),
+                "preprocessing_progress": _metric(
+                    None,
+                    status="unavailable",
+                    formula="Tiền xử lý dữ liệu nằm ngoài phạm vi VanoHub (TD12).",
                 ),
                 "submitted_in_period": _metric(submitted, formula="Số lần job chuyển sang Chờ QC1 trong kỳ"),
                 "active_members": _metric(
@@ -391,8 +462,41 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                 "quality_cl": _format_decimal(project.quality_cl_threshold),
                 "defect_error_rate": _format_decimal(project.defect_rate_threshold),
             },
+            "under_threshold_members": kpi["under_threshold_members"],
+            "kpi_targets": kpi["kpi_targets"],
+            "workflow_timings": timings,
+            "quality_gate": quality_gate(project, qc2_cl_metrics, critical_errors_qs=active_errors),
+            "freshness": {
+                "last_cvat_sync_at": format_rfc3339_utc(last_sync),
+                "dead_outbox_count": dead_outbox_count,
+            },
             "alerts": _pm_alerts(jobs, now),
         })
+
+
+def _period_output_context(project: Any, request: Any, user_ids: set[int]) -> tuple[str | None, int | None, dict[int, int]]:
+    """Đọc kỳ tùy chọn cho bảng xếp hạng/thành viên; trả về (None, None, {}) nếu không truyền."""
+    params = getattr(request, "query_params", {})
+    if not any(k in params for k in ("period", "date_from", "date_to")):
+        return None, None, {}
+    now = timezone.now()
+    since, until, _, _ = _period_window(request, now=now)
+    workdays = period_workdays(request, since, until)
+    period_label = str(params.get("period") or "custom")
+    period_outputs: dict[int, int] = {}
+    if user_ids:
+        period_outputs = {
+            int(r["user_id"]): int(r["total"] or 0)
+            for r in DailyOutputRecord.objects.filter(
+                project=project,
+                user_id__in=user_ids,
+                work_date__gte=local_date(since),
+                work_date__lte=local_date(until),
+            )
+            .values("user_id")
+            .annotate(total=Sum("object_count"))
+        }
+    return period_label, workdays, period_outputs
 
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
@@ -405,7 +509,9 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
         teams = list(Team.objects.filter(project=self.project))
         team_members: dict[int, set[int]] = defaultdict(set)
         all_member_ids: set[int] = set()
-        for team_id, user_id in TeamMember.objects.filter(team__project=self.project).values_list("team_id", "user_id"):
+        for team_id, user_id in TeamMember.objects.filter(
+            team__project=self.project, user__is_active=True
+        ).values_list("team_id", "user_id"):
             team_members[team_id].add(user_id)
             all_member_ids.add(user_id)
 
@@ -451,6 +557,15 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
                 .values_list("job__annotator_id", "n")
             )
 
+        period_label, workdays, period_outputs = _period_output_context(self.project, request, all_member_ids)
+        active_annotator_ids: set[int] = set()
+        if workdays is not None:
+            active_annotator_ids = set(
+                RoleAssignment.objects.filter(project=self.project, role=Role.ANNOTATOR, user__is_active=True)
+                .values_list("user_id", flat=True)
+            )
+        daily_target = self.project.kpi_annotation_target
+
         rows = []
         for team in teams:
             member_ids = team_members[team.id]
@@ -466,6 +581,17 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
             rw_objs = sum(output_by_user.get(uid, {}).get("rw", 0) for uid in member_ids)
             produced = fp_objs + rw_objs
             objects_done = produced + legacy_objs
+
+            if workdays is not None:
+                period_objs: int | None = sum(period_outputs.get(uid, 0) for uid in member_ids)
+                ann_count = len(member_ids & active_annotator_ids)
+                kpi_target = daily_target * workdays * ann_count if daily_target else None
+                kpi_pct = _pct(period_objs, kpi_target) if kpi_target else None
+            else:
+                period_objs = None
+                kpi_target = None
+                kpi_pct = None
+
             rows.append({
                 "team": {"id": team.id, "name": team.name},
                 "members": len(member_ids),
@@ -478,6 +604,9 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
                 "rework_rate": _pct(reworked, total),
                 "escalated": escalated,
                 "qc2_errors": qc2_errors,
+                "period_objects": period_objs,
+                "kpi_target": kpi_target,
+                "kpi_achievement_pct": kpi_pct,
             })
 
         # Team có sản lượng thực tế (> 0) luôn xếp trên team có objects_done == 0.
@@ -494,6 +623,8 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
             row["rank"] = rank
         return Response({
             "formula": "Sản lượng cuboid thực hiện (giảm dần), rồi tỷ lệ rework (tăng dần)",
+            "period": period_label,
+            "workdays": workdays,
             "rows": rows,
         })
 
@@ -536,6 +667,10 @@ class MemberPerformanceView(ProjectScopedViewMixin, APIView):
         )
         user_ids = set(job_stats) | set(output_stats) | active_annotator_ids
         users = {u.id: u for u in User.objects.filter(pk__in=user_ids)}
+        _, workdays, period_outputs = _period_output_context(self.project, request, user_ids)
+        daily_target = self.project.kpi_annotation_target
+        member_target = daily_target * workdays if (workdays is not None and daily_target) else None
+
         rows = []
         for uid in user_ids:
             if uid not in users:
@@ -547,6 +682,8 @@ class MemberPerformanceView(ProjectScopedViewMixin, APIView):
             produced = fp + rw
             objects_done = produced + int(js.get("legacy_objects") or 0)
             total_jobs = js.get("total", 0)
+            period_objs = period_outputs.get(uid, 0) if workdays is not None else None
+            kpi_pct = _pct(period_objs, member_target) if (period_objs is not None and member_target) else None
             rows.append({
                 "user": UserBriefSerializer(users[uid]).data,
                 "jobs": total_jobs,
@@ -556,6 +693,9 @@ class MemberPerformanceView(ProjectScopedViewMixin, APIView):
                 "rework_objects": rw,
                 "total_objects": produced,
                 "rework_rate": _pct(js.get("reworked", 0), total_jobs),
+                "period_objects": period_objs,
+                "kpi_target": member_target,
+                "kpi_achievement_pct": kpi_pct,
             })
         rows.sort(key=lambda r: (-r["objects_done"], r["user"]["username"]))
         return Response(rows)

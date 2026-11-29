@@ -3,7 +3,7 @@ from typing import Any
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
-from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
+from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField, format_rfc3339_utc
 from accounts.models import Role, User
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
 from projects.models import DataStatus
@@ -83,6 +83,7 @@ class JobSerializer(serializers.ModelSerializer):
             "cvat_stage",
             "cvat_state",
             "source_missing",
+            "count_sync_pending",
             "cvat_url",
             "updated_at",
         ]
@@ -163,14 +164,56 @@ class JobWithErrorsSerializer(JobSerializer):
 
 class JobDetailSerializer(JobSerializer):
     timeline = serializers.SerializerMethodField()
+    rework_durations = serializers.SerializerMethodField()
 
     class Meta(JobSerializer.Meta):
-        fields = JobSerializer.Meta.fields + ["timeline"]
+        fields = JobSerializer.Meta.fields + ["timeline", "rework_durations"]
         read_only_fields = fields
+
+    def _timeline_events(self, job: Job) -> list[Any]:
+        cached = getattr(job, "_cached_timeline_events", None)
+        if cached is None:
+            cached = list(job.events.select_related("actor").order_by("created_at", "id"))
+            job._cached_timeline_events = cached  # type: ignore[attr-defined]  # Per-instance cache avoids duplicate timeline query between timeline and rework_durations
+        return cached
 
     @extend_schema_field(ActivityLogSerializer(many=True))
     def get_timeline(self, job):
-        return ActivityLogSerializer(job.events.select_related("actor").order_by("created_at", "id"), many=True).data
+        return ActivityLogSerializer(self._timeline_events(job), many=True).data
+
+    def get_rework_durations(self, job) -> list[dict[str, Any]]:
+        """RW05: thời gian từng vòng rework (từ lúc bị trả sửa đến lần nộp lại kế tiếp)."""
+        events = self._timeline_events(job)
+        durations: list[dict[str, Any]] = []
+        open_rework_at = None
+        round_no = 0
+        for ev in events:
+            after = ev.after if isinstance(ev.after, dict) else {}
+            status_val = after.get("status")
+            is_rework = ev.action in ("qc1.reject", "qc2.reject") or (
+                ev.action == "job.status" and status_val == JobStatus.REWORK
+            )
+            is_submit = ev.action == "job.status" and status_val == JobStatus.PENDING_QC1
+            if is_rework and open_rework_at is None:
+                open_rework_at = ev.created_at
+                round_no += 1
+            elif is_submit and open_rework_at is not None:
+                hours = round(max(0.0, (ev.created_at - open_rework_at).total_seconds() / 3600.0), 2)
+                durations.append({
+                    "round": round_no,
+                    "started_at": format_rfc3339_utc(open_rework_at),
+                    "submitted_at": format_rfc3339_utc(ev.created_at),
+                    "hours": hours,
+                })
+                open_rework_at = None
+        if open_rework_at is not None:
+            durations.append({
+                "round": round_no,
+                "started_at": format_rfc3339_utc(open_rework_at),
+                "submitted_at": None,
+                "hours": None,
+            })
+        return durations
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

@@ -73,6 +73,7 @@ class Job(models.Model):
         annotator_requests: Any
         daily_outputs: Any
         _issue_sync_warning: bool
+        _object_count_sync_warning: bool
 
         def get_status_display(self) -> str: ...
         def get_rework_scope_display(self) -> str: ...
@@ -127,6 +128,10 @@ class Job(models.Model):
     cvat_state = models.CharField(max_length=30, blank=True)
     source_missing = models.BooleanField(
         default=False, help_text="True nếu CVAT job không còn tồn tại ở lần đồng bộ gần nhất"
+    )
+    count_sync_pending = models.BooleanField(
+        default=False,
+        help_text="True nếu đếm cuboid từ CVAT lúc nộp bài bị lỗi và cần đồng bộ bù ở lần sync tiếp theo",
     )
     # Assignee hiện tại bên CVAT (ID user CVAT) — để biết đã đồng bộ người giữ job sang CVAT chưa.
     cvat_assignee_id = models.PositiveIntegerField(null=True, blank=True)

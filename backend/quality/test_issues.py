@@ -1285,3 +1285,141 @@ class JobIssueWorkflowTests(TestCase):
         with patch("quality.views.issues.import_job_issues", side_effect=CvatError("cvat timeout")):
             res_502 = self.pm.post(self.f.url("issues/import/"), {"job": job_active.id}, format="json")
         self.assertEqual(res_502.status_code, 502)
+
+    def test_wave1_pm_qc1_self_rejection_cvat_comment_bypass_and_manual_qc2_frame_guard(self) -> None:
+        from accounts.models import Role, RoleAssignment
+        from cvat_integration.models import CvatAccount
+        from cvat_integration.schemas import CvatCommentPayload, CvatIssuePayload
+        from projects.models import EscalationPolicy
+        from quality.issues import CvatIssueSnapshot, upsert_job_issues
+        from quality.qc2 import ensure_qc2_sample
+
+        # 1. Dual PM + QC1 cannot self-reject annotator dispute via rule(decision="ruling") or request resolve(rejected)
+        RoleAssignment.objects.create(project=self.f.project, user=self.f.pm, role=Role.QC1)
+        job_disp = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1, qc1_reviewer=self.f.pm, cvat_job_id=9301)
+        ji_disp = JobIssue.objects.create(
+            project=self.f.project,
+            job=job_disp,
+            cvat_issue_id=93011,
+            defect_code="LBL-01",
+            severity="major",
+            frame_number=0,
+            author=self.f.pm,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            status=JobIssue.Status.OPEN,
+        )
+        res_disp = self.ann1.post(
+            self.f.url(f"issues/{ji_disp.id}/dispute/"),
+            {"reason": "Nhãn đúng theo guideline"},
+            format="json",
+        )
+        self.assertEqual(res_disp.status_code, 200, res_disp.data)
+        req_id = AnnotatorRequest.objects.get(job_issue=ji_disp, status=AnnotatorRequest.Status.PENDING_PM).pk
+
+        self.assertEqual(
+            self.pm.post(
+                self.f.url(f"issues/{ji_disp.id}/rule/"),
+                {"decision": "ruling", "ruling_label": "Car", "dispute_outcome": "rejected"},
+                format="json",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.pm.post(
+                self.f.url(f"annotator/requests/{req_id}/resolve/"),
+                {"status": "rejected", "resolution_note": "Self reject"},
+                format="json",
+            ).status_code,
+            403,
+        )
+
+        # Dual PM + QC1 also blocked from ruling on QC2-stage job
+        job_qc2_stage = self.f.job(
+            status=JobStatus.PENDING_QC2, annotator=self.f.ann1, qc1_reviewer=self.f.pm, cvat_job_id=9302
+        )
+        ji_qc2 = JobIssue.objects.create(
+            project=self.f.project,
+            job=job_qc2_stage,
+            cvat_issue_id=93021,
+            defect_code="LBL-02",
+            severity="major",
+            frame_number=0,
+            author=self.f.qc2,
+            author_stage=JobIssue.AuthorStage.QC2,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            status=JobIssue.Status.OPEN,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url(f"issues/{ji_qc2.id}/rule/"), {"decision": "resolved"}, format="json").status_code,
+            403,
+        )
+
+        # 2. CVAT [RESOLVED]/[REOPENED] cannot bypass PM ruling on disputed UNCLEAR issue, and BLOCK escalation blocks annotator comments
+        CvatAccount.objects.get_or_create(user=self.f.qc1, defaults={"cvat_user_id": 701, "cvat_username": "qc1_c"})
+        CvatAccount.objects.get_or_create(user=self.f.ann1, defaults={"cvat_user_id": 702, "cvat_username": "ann1_c"})
+        job_cm = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=9303,
+            is_escalated=True,
+        )
+        self.f.project.escalation_policy = EscalationPolicy.BLOCK
+        self.f.project.save(update_fields=["escalation_policy"])
+        ji_cm = JobIssue.objects.create(
+            project=self.f.project,
+            job=job_cm,
+            cvat_issue_id=93031,
+            first_comment_id=1,
+            defect_code="LBL-01",
+            severity="major",
+            frame_number=0,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            status=JobIssue.Status.UNCLEAR,
+            is_disputed=True,
+        )
+        snap = CvatIssueSnapshot(
+            issues=[
+                CvatIssuePayload.model_validate(
+                    {"id": 93031, "job": 9303, "frame": 0, "position": [0.0, 0.0], "owner": {"id": 701, "username": "qc1_c"}}
+                ),
+                CvatIssuePayload.model_validate(
+                    {"id": 93032, "job": 9303, "frame": 0, "position": [0.0, 0.0], "owner": {"id": 702, "username": "ann1_c"}}
+                ),
+            ],
+            comments=[
+                CvatCommentPayload.model_validate({"id": 1, "issue": 93031, "message": "[E1:LBL-01][MAJOR] Sai", "owner": {"id": 701}}),
+                CvatCommentPayload.model_validate({"id": 2, "issue": 93031, "message": "[RESOLVED] bypass", "owner": {"id": 701}}),
+                CvatCommentPayload.model_validate({"id": 3, "issue": 93032, "message": "[E2:CLS-UNK] blocked clar", "owner": {"id": 702}}),
+            ],
+            fetched_at=timezone.now(),
+        )
+        upsert_job_issues(job_cm.pk, self.f.project, snap)
+        ji_cm.refresh_from_db()
+        self.assertEqual(ji_cm.status, JobIssue.Status.UNCLEAR)
+        clar_blocked = JobIssue.objects.get(job=job_cm, cvat_issue_id=93032)
+        self.assertEqual(clar_blocked.authority_status, JobIssue.AuthorityStatus.REJECTED_AUTHOR)
+
+        # 3. Manual QC2 ReviewError (job_issue=None) outside AuditSample.frames returns 400
+        job_s = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10, cvat_job_id=9304)
+        sample = ensure_qc2_sample(job_s)
+        assert sample is not None
+        out_of_sample = next(f for f in range(10) if f not in set(sample.frames))
+        res_bad_frame = self.qc2.post(
+            self.f.url(f"audit-samples/{sample.id}/reject/"),
+            {
+                "errors": [
+                    {
+                        "category": self.f.category.id,
+                        "frame_number": out_of_sample,
+                        "cvat_object_id": 5,
+                        "verdict": "fail",
+                    }
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(res_bad_frame.status_code, 400)

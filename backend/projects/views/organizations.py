@@ -10,11 +10,14 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.datetime_utils import parse_int_param
+from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
 from accounts.models import Role, RoleAssignment, User
 from accounts.permissions import CAPABILITY_ROLES, Cap, ProjectScopedViewMixin
+from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
+from cvat_integration.assignee import drain_cvat_outbox_quietly
 from cvat_integration.client import CvatError, sanitize_cvat_gateway_error
+from cvat_integration.models import CvatAssigneeOutbox
 from cvat_integration.sync import sync_organization
 from jobs.models import OPEN_STATUSES, JobStatus
 
@@ -23,12 +26,14 @@ from ..models import (
     Project,
 )
 from ..serializers import (
+    CvatOutboxRetrySerializer,
     ProjectDetailSerializer,
     ProjectListSerializer,
     ProjectSettingsSerializer,
     ProjectWriteSerializer,
     SyncCvatSerializer,
 )
+from .members import _role_removal_blocker
 
 
 class ProjectViewSet(
@@ -139,6 +144,21 @@ class ProjectViewSet(
         to_remove = sorted(current_ids - set(target_ids))
         to_add = [uid for uid in target_ids if uid not in current_ids]
         if to_remove:
+            direct_qc2_ids = set(
+                RoleAssignment.objects.filter(
+                    project=project,
+                    role=Role.QC2,
+                    user_id__in=to_remove,
+                ).values_list("user_id", flat=True)
+            )
+            for uid in to_remove:
+                if uid in direct_qc2_ids:
+                    continue
+                user_obj = locked_users.get(uid)
+                if user_obj is not None:
+                    blocker = _role_removal_blocker(project, user_obj, Role.QC2)
+                    if blocker:
+                        raise ValidationError({"pm_ids": f"{user_obj.username}: {blocker}"})
             RoleAssignment.objects.filter(
                 project=project, role=Role.PROJECT_MANAGER, user_id__in=to_remove
             ).delete()
@@ -167,7 +187,11 @@ class ProjectViewSet(
                     actor=request.user,
                     action="project.create",
                     target=project,
-                    after={"name": project.name, "pm_ids": pm_ids},
+                    after={
+                        "name": project.name,
+                        "deadline": format_rfc3339_utc(project.deadline),
+                        "pm_ids": pm_ids,
+                    },
                 )
         except IntegrityError as exc:
             raise ValidationError("Không thể tạo organization do xung đột dữ liệu.") from exc
@@ -198,7 +222,11 @@ class ProjectViewSet(
                     actor=request.user,
                     action="project.update",
                     target=project,
-                    after={"name": project.name, **({"pm_ids": pm_ids} if pm_ids is not None else {})},
+                    after={
+                        "name": project.name,
+                        "deadline": format_rfc3339_utc(project.deadline),
+                        **({"pm_ids": pm_ids} if pm_ids is not None else {}),
+                    },
                 )
         except IntegrityError as exc:
             raise ValidationError("Không thể cập nhật organization do xung đột dữ liệu.") from exc
@@ -214,7 +242,7 @@ class ProjectViewSet(
 class ProjectSettingsView(ProjectScopedViewMixin, APIView):
     """GET/PATCH /api/projects/{id}/settings/ — cấu hình Rework, Sampling, ngưỡng KPI."""
 
-    required_capabilities = {"get": Cap.VIEW_PROJECT, "patch": Cap.MANAGE_SETTINGS}
+    required_capabilities = {"get": Cap.VIEW_PROJECT, "patch": Cap.MANAGE_SETTINGS, "*": Cap.VIEW_PROJECT}
 
     def get(self, request, project_id):
         return Response(ProjectSettingsSerializer(self.project).data)
@@ -268,3 +296,116 @@ class ProjectCvatSyncView(ProjectScopedViewMixin, APIView):
         except CvatError as exc:
             return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(result)
+
+
+@extend_schema(responses={200: OpenApiTypes.OBJECT})
+class ProjectCvatOutboxView(ProjectScopedViewMixin, APIView):
+    """GET /api/projects/{id}/cvat-outbox/ — tình trạng hàng đợi đẩy assignee CVAT (pending/dead)."""
+
+    required_capabilities = {"*": Cap.MANAGE_DATA}
+
+    def get(self, request, project_id):
+        base_qs = CvatAssigneeOutbox.objects.filter(project=self.project)
+        raw_counts = dict(base_qs.values_list("status").annotate(n=Count("id")))
+        counts = {
+            CvatAssigneeOutbox.Status.PENDING.value: raw_counts.get(CvatAssigneeOutbox.Status.PENDING.value, 0),
+            CvatAssigneeOutbox.Status.PROCESSING.value: raw_counts.get(CvatAssigneeOutbox.Status.PROCESSING.value, 0),
+            CvatAssigneeOutbox.Status.DONE.value: raw_counts.get(CvatAssigneeOutbox.Status.DONE.value, 0),
+            CvatAssigneeOutbox.Status.DEAD.value: raw_counts.get(CvatAssigneeOutbox.Status.DEAD.value, 0),
+        }
+        status_param = request.query_params.get("status")
+        items_qs = base_qs.select_related("job", "target_holder")
+        if status_param in set(CvatAssigneeOutbox.Status.values):
+            items_qs = items_qs.filter(status=status_param)
+        else:
+            items_qs = items_qs.exclude(status=CvatAssigneeOutbox.Status.DONE)
+        items = list(items_qs.order_by("-updated_at", "-id")[:50])
+        return Response({
+            "counts": counts,
+            "dead_count": counts[CvatAssigneeOutbox.Status.DEAD.value],
+            "pending_count": counts[CvatAssigneeOutbox.Status.PENDING.value],
+            "items": [
+                {
+                    "id": row.pk,
+                    "job": row.job_id,
+                    "job_name": row.job.name,
+                    "cvat_job_id": row.cvat_job_id,
+                    "target_holder": UserBriefSerializer(row.target_holder).data if row.target_holder else None,
+                    "target_cvat_user_id": row.target_cvat_user_id,
+                    "status": row.status,
+                    "attempts": row.attempts,
+                    "next_retry_at": format_rfc3339_utc(row.next_retry_at),
+                    "last_error": row.last_error,
+                    "updated_at": format_rfc3339_utc(row.updated_at),
+                }
+                for row in items
+            ],
+        })
+
+
+@extend_schema(request=CvatOutboxRetrySerializer, responses={200: OpenApiTypes.OBJECT})
+class ProjectCvatOutboxRetryView(ProjectScopedViewMixin, APIView):
+    """POST /api/projects/{id}/cvat-outbox/retry/ — đưa các mục DEAD về PENDING và kích hoạt đẩy lại."""
+
+    required_capabilities = {"*": Cap.MANAGE_DATA}
+
+    def post(self, request, project_id):
+        data = validated_dict(CvatOutboxRetrySerializer(data=request.data))
+        outbox_ids: list[int] | None = data.get("outbox_ids")
+        now = timezone.now()
+        retried_ids: list[int] = []
+        retry_job_ids: list[int] = []
+
+        with transaction.atomic():
+            dead_qs = CvatAssigneeOutbox.objects.select_for_update().filter(
+                project=self.project,
+                status=CvatAssigneeOutbox.Status.DEAD,
+            )
+            if outbox_ids is not None:
+                dead_qs = dead_qs.filter(pk__in=outbox_ids)
+            dead_rows = list(dead_qs.order_by("id"))
+            if dead_rows:
+                job_ids = sorted({row.job_id for row in dead_rows})
+                pending_by_job = {
+                    row.job_id: row
+                    for row in CvatAssigneeOutbox.objects.select_for_update()
+                    .filter(job_id__in=job_ids, status=CvatAssigneeOutbox.Status.PENDING)
+                    .order_by("id")
+                }
+                for row in dead_rows:
+                    existing_pending = pending_by_job.get(row.job_id)
+                    if existing_pending is not None:
+                        row.status = CvatAssigneeOutbox.Status.DONE
+                        row.last_error = "Superseded by pending retry"
+                        row.save(update_fields=["status", "last_error", "updated_at"])
+                        existing_pending.next_retry_at = now
+                        existing_pending.save(update_fields=["next_retry_at", "updated_at"])
+                    else:
+                        row.status = CvatAssigneeOutbox.Status.PENDING
+                        row.attempts = 0
+                        row.next_retry_at = now
+                        row.last_error = ""
+                        row.save(update_fields=["status", "attempts", "next_retry_at", "last_error", "updated_at"])
+                        pending_by_job[row.job_id] = row
+                    retried_ids.append(row.pk)
+                    if row.job_id not in retry_job_ids:
+                        retry_job_ids.append(row.job_id)
+
+                ActivityLog.record(
+                    project=self.project,
+                    actor=request.user,
+                    action="cvat.outbox_retry",
+                    target=self.project,
+                    after={"retried": len(retried_ids), "job_ids": retry_job_ids},
+                )
+                on_commit_jobs = list(retry_job_ids[:20])
+                transaction.on_commit(
+                    lambda: drain_cvat_outbox_quietly(
+                        job_ids=on_commit_jobs,
+                        batch_limit=20,
+                        timeout=5,
+                        max_duration_seconds=3.0,
+                    )
+                )
+
+        return Response({"retried": len(retried_ids), "outbox_ids": retried_ids, "job_ids": retry_job_ids})

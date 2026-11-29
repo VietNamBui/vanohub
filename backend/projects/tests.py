@@ -1318,3 +1318,267 @@ class Phase1HardeningAndP2Tests(TestCase):
         self.assertEqual(mark_hidden.data["updated"], 0)
         team_qc.delete()
         self.assertFalse(Announcement.objects.filter(pk=hidden_ann.pk).exists())
+
+    def test_delivery_retrieve_reopen_redeliver_and_dh07_single_count(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from jobs.models import JobStatus
+        from projects.models import Delivery, UserNotification
+
+        now = timezone.now()
+        self.f.batch.deadline = now + timedelta(days=2)
+        self.f.batch.qc2_confirmed_by = self.f.pm
+        self.f.batch.qc2_confirmed_at = now
+        self.f.batch.save(update_fields=["deadline", "qc2_confirmed_by", "qc2_confirmed_at"])
+        j1 = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann1, qc1_reviewer=self.f.qc1, object_count=40)
+        j2 = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann2, qc1_reviewer=self.f.qc1, object_count=30)
+
+        created = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": self.f.batch.id, "recipient": "Client A", "output_path": "s3://out/v1"},
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        d1_id = created.data["id"]
+
+        # GET /deliveries/{pk}/ works for PM/QC2, 403 for annotator, 404 for outsider
+        detail = self.pm.get(self.f.url(f"deliveries/{d1_id}/"))
+        self.assertEqual(detail.status_code, 200)
+        self.assertFalse(detail.data["is_reopened"])
+        self.assertEqual(self.f.client(self.f.ann1).get(self.f.url(f"deliveries/{d1_id}/")).status_code, 403)
+        self.assertEqual(self.f.client(make_user("del_outsider")).get(self.f.url(f"deliveries/{d1_id}/")).status_code, 404)
+
+        # Partial reopen: only j1 returns to REWORK, j2 returns to APPROVED so batch can re-deliver
+        other_batch = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="Other")
+        foreign_job = self.f.job(batch=other_batch, status=JobStatus.APPROVED, annotator=self.f.ann1)
+        bad_reopen = self.pm.post(
+            self.f.url(f"deliveries/{d1_id}/reopen/"),
+            {"reason": "Fix box", "job_ids": [foreign_job.id]},
+            format="json",
+        )
+        self.assertEqual(bad_reopen.status_code, 400)
+
+        reopened = self.pm.post(
+            self.f.url(f"deliveries/{d1_id}/reopen/"),
+            {"reason": "Khách hàng báo lệch khung", "job_ids": [j1.id]},
+            format="json",
+        )
+        self.assertEqual(reopened.status_code, 200, reopened.data)
+        self.assertTrue(reopened.data["is_reopened"])
+        self.assertEqual(reopened.data["reopen_reason"], "Khách hàng báo lệch khung")
+        self.f.batch.refresh_from_db()
+        j1.refresh_from_db()
+        j2.refresh_from_db()
+        self.assertEqual(self.f.batch.status, DataStatus.ACTIVE)
+        self.assertIsNotNone(self.f.batch.qc2_confirmed_at)
+        self.assertEqual((j1.status, j1.rework_round, j1.total_rework_rounds), (JobStatus.REWORK, 1, 1))
+        self.assertEqual(j2.status, JobStatus.APPROVED)
+        self.assertTrue(ActivityLog.objects.filter(project=self.f.project, action="delivery.reopen").exists())
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.ann1, job=j1, category=UserNotification.Category.REWORK
+            ).exists()
+        )
+
+        # Double reopen blocked
+        self.assertEqual(
+            self.pm.post(self.f.url(f"deliveries/{d1_id}/reopen/"), {"reason": "Again"}, format="json").status_code,
+            400,
+        )
+
+        # Re-deliver once j1 is approved again (partial unique index permits second delivery row)
+        j1.status = JobStatus.APPROVED
+        j1.save(update_fields=["status"])
+        d2 = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": self.f.batch.id, "recipient": "Client A", "output_path": "s3://out/v2"},
+            format="json",
+        )
+        self.assertEqual(d2.status_code, 201, d2.data)
+        self.assertEqual(Delivery.objects.filter(batch=self.f.batch).count(), 2)
+        self.assertEqual(Delivery.objects.filter(batch=self.f.batch, reopened_at__isnull=True).count(), 1)
+
+        # DH07 counts active delivery only once (not double-counted by historical reopened delivery)
+        ov = self.pm.get(self.f.url("overview/")).data
+        self.assertEqual(ov["metrics"]["delivery_on_time_rate"]["due_deliveries"], 1)
+        self.assertEqual(ov["metrics"]["delivery_on_time_rate"]["on_time_deliveries"], 1)
+
+    def test_member_offboard_blocks_open_work_and_deactivates_only_when_no_other_orgs(self):
+        from accounts.models import Role, RoleAssignment
+        from jobs.models import JobStatus
+        from quality.qc2 import ensure_qc2_sample
+        from teams.models import TeamMember
+
+        team = Team.objects.create(project=self.f.project, name="Offboard Team")
+        TeamMember.objects.create(team=team, user=self.f.ann1)
+        open_job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
+
+        # Blocked when holding open annotation job, self-offboard, or PM
+        self.assertEqual(self.pm.post(self.f.url(f"members/{self.f.ann1.id}/offboard/"), {}, format="json").status_code, 400)
+        self.assertEqual(self.pm.post(self.f.url(f"members/{self.f.pm.id}/offboard/"), {}, format="json").status_code, 400)
+
+        # Clear open job -> single-org member offboarded and globally deactivated
+        open_job.status = JobStatus.APPROVED
+        open_job.save(update_fields=["status"])
+        prev_ver = self.f.ann1.token_version
+        res_single = self.pm.post(self.f.url(f"members/{self.f.ann1.id}/offboard/"), {}, format="json")
+        self.assertEqual(res_single.status_code, 200, res_single.data)
+        self.assertTrue(res_single.data["deactivated_globally"])
+        self.f.ann1.refresh_from_db()
+        self.assertFalse(self.f.ann1.is_active)
+        self.assertEqual(self.f.ann1.token_version, prev_ver + 1)
+        self.assertFalse(RoleAssignment.objects.filter(project=self.f.project, user=self.f.ann1).exists())
+        self.assertFalse(TeamMember.objects.filter(team__project=self.f.project, user=self.f.ann1).exists())
+        self.assertTrue(ActivityLog.objects.filter(project=self.f.project, action="member.offboard").exists())
+
+        # Multi-org member stays active globally after offboarding from project 1
+        other_project = Project.objects.create(name="Org 2", created_by=self.f.pm)
+        RoleAssignment.objects.create(project=other_project, user=self.f.ann2, role=Role.ANNOTATOR)
+        res_multi = self.pm.post(self.f.url(f"members/{self.f.ann2.id}/offboard/"), {}, format="json")
+        self.assertEqual(res_multi.status_code, 200, res_multi.data)
+        self.assertFalse(res_multi.data["deactivated_globally"])
+        self.f.ann2.refresh_from_db()
+        self.assertTrue(self.f.ann2.is_active)
+
+        # Removing PM via pm_ids is blocked when PM holds pending QC2 sample without direct Role.QC2
+        pm2 = make_user("pm_with_qc2", Role.PROJECT_MANAGER, project=self.f.project)
+        qc2_job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5)
+        sample = ensure_qc2_sample(qc2_job)
+        assert sample is not None
+        sample.auditor = pm2
+        sample.save(update_fields=["auditor"])
+        res_pm_rm = self.pm.patch(f"/api/projects/{self.f.project.id}/", {"pm_ids": [self.f.pm.id]}, format="json")
+        self.assertEqual(res_pm_rm.status_code, 400)
+
+    def test_cl12_delivery_gate_deadlines_dataset_readiness_batch_unlock_and_outbox_retry(self):
+        from datetime import timedelta
+        from decimal import Decimal
+
+        from django.utils import timezone
+
+        from cvat_integration.models import CvatAssigneeOutbox
+        from jobs.models import JobStatus
+        from quality.models import AuditSample, ErrorVerdict, ReviewError, ReviewStage, Severity
+        from quality.qc2 import ensure_qc2_sample
+
+        now = timezone.now()
+        # Project & Dataset deadlines + overdue status
+        past = (now - timedelta(hours=4)).isoformat().replace("+00:00", "Z")
+        res_proj = self.pm.patch(f"/api/projects/{self.f.project.id}/", {"deadline": past}, format="json")
+        self.assertEqual(res_proj.status_code, 200, res_proj.data)
+        self.assertTrue(res_proj.data["is_overdue"])
+        self.assertEqual(res_proj.data["due_state"], "overdue")
+
+        res_ds = self.pm.patch(self.f.url(f"datasets/{self.f.dataset.id}/"), {"deadline": past}, format="json")
+        self.assertEqual(res_ds.status_code, 200, res_ds.data)
+        self.assertTrue(res_ds.data["is_overdue"])
+
+        # Wave 1: unlocking Batch under LOCKED Dataset returns 400
+        self.f.batch.status = DataStatus.LOCKED
+        self.f.batch.save(update_fields=["status"])
+        self.f.dataset.status = DataStatus.LOCKED
+        self.f.dataset.save(update_fields=["status"])
+        self.assertEqual(self.pm.post(self.f.url(f"batches/{self.f.batch.id}/unlock/"), {}, format="json").status_code, 400)
+        self.f.dataset.status = DataStatus.ACTIVE
+        self.f.dataset.save(update_fields=["status"])
+        self.assertEqual(self.pm.post(self.f.url(f"batches/{self.f.batch.id}/unlock/"), {}, format="json").status_code, 200)
+
+        # CL12 delivery gate: latest AuditSample breaches threshold -> blocks delivery and Dataset ready_for_delivery
+        self.f.project.quality_cl_threshold = Decimal("95.00")
+        self.f.project.defect_rate_threshold = Decimal("5.00")
+        self.f.project.save(update_fields=["quality_cl_threshold", "defect_rate_threshold"])
+
+        job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10, cvat_job_id=9510)
+        s0 = ensure_qc2_sample(job)
+        assert s0 is not None
+        s0.result = AuditSample.Result.REJECT
+        s0.checked_object_count = 10
+        s0.reviewed_by = self.f.qc2
+        s0.reviewed_at = now
+        s0.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+        ReviewError.objects.create(
+            job=job,
+            audit_sample=s0,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s0.frames[0],
+            cvat_object_id=1,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+        )
+        job.status = JobStatus.APPROVED
+        job.save(update_fields=["status"])
+
+        cands_fail = self.pm.get(self.f.url("deliveries/candidates/")).data
+        row_fail = next(r for r in cands_fail if r["batch"] == self.f.batch.id)
+        self.assertEqual(row_fail["cl12_status"], "fail")
+        self.assertFalse(row_fail["ready"])
+        self.assertEqual(
+            self.pm.post(
+                self.f.url("deliveries/"),
+                {"batch": self.f.batch.id, "recipient": "Client", "output_path": "s3://x"},
+                format="json",
+            ).status_code,
+            400,
+        )
+        ds_not_ready = self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/")).data
+        self.assertFalse(ds_not_ready["ready_for_delivery"])
+        self.assertEqual(ds_not_ready["delivery_status"], "in_progress")
+
+        # After rework round 1 passes with 10/10 clean objects, latest sample passes CL12 -> delivery succeeds!
+        job.rework_round = 1
+        job.total_rework_rounds = 1
+        job.status = JobStatus.PENDING_QC2
+        job.save(update_fields=["rework_round", "total_rework_rounds", "status"])
+        s1 = ensure_qc2_sample(job)
+        assert s1 is not None
+        s1.result = AuditSample.Result.PASS
+        s1.checked_object_count = 10
+        s1.reviewed_by = self.f.qc2
+        s1.reviewed_at = now + timedelta(minutes=5)
+        s1.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+        job.status = JobStatus.APPROVED
+        job.save(update_fields=["status"])
+
+        ds_ready = self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/")).data
+        self.assertTrue(ds_ready["ready_for_delivery"])
+        self.assertEqual(ds_ready["delivery_status"], "ready")
+        res_del = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": self.f.batch.id, "recipient": "Client", "output_path": "s3://ok"},
+            format="json",
+        )
+        self.assertEqual(res_del.status_code, 201, res_del.data)
+        self.assertEqual(
+            self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/")).data["delivery_status"],
+            "delivered",
+        )
+
+        # PM CVAT outbox dead-letter view & retry (including when job already has a PENDING row)
+        dead_row = CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=job,
+            cvat_job_id=9510,
+            target_holder=self.f.ann1,
+            target_cvat_user_id=101,
+            status=CvatAssigneeOutbox.Status.DEAD,
+            attempts=10,
+            last_error="503 timeout",
+        )
+        outbox_get = self.pm.get(self.f.url("cvat-outbox/"))
+        self.assertEqual(outbox_get.status_code, 200)
+        self.assertEqual(outbox_get.data["dead_count"], 1)
+        ov = self.pm.get(self.f.url("overview/")).data
+        self.assertEqual(ov["freshness"]["dead_outbox_count"], 1)
+        self.assertEqual(ov["metrics"]["qc_unit_progress"]["status"], "unavailable")
+        self.assertEqual(ov["metrics"]["preprocessing_progress"]["status"], "unavailable")
+
+        with patch("projects.views.organizations.drain_cvat_outbox_quietly"):
+            retry_res = self.pm.post(self.f.url("cvat-outbox/retry/"), {}, format="json")
+        self.assertEqual(retry_res.status_code, 200, retry_res.data)
+        self.assertEqual(retry_res.data["retried"], 1)
+        dead_row.refresh_from_db()
+        self.assertEqual((dead_row.status, dead_row.attempts), (CvatAssigneeOutbox.Status.PENDING, 0))

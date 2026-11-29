@@ -304,9 +304,10 @@ def _persist_push_success(
         fresh_holder = current_holder(fresh_job)
         fresh_target = _cvat_user_id(fresh_holder)
         if fresh_target != pushed_target:
-            # Trong lúc gọi HTTP, VanoHub đã đổi người giữ job → không ghi đè cvat_assignee_id
-            # (hoặc nếu đích mới là None, ghi nhận target hiện tại trên CVAT để outbox sau không bỏ sót).
-            if fresh_target is None and fresh_job.cvat_assignee_id != pushed_target:
+            # Trong lúc gọi HTTP, VanoHub đã đổi người giữ job → chỉ cập nhật cvat_assignee_id khi
+            # giá trị lưu cũ đang trùng fresh_target (VD: None→U1→None hoặc U2→U1→U2) để lần drain
+            # kế tiếp không bỏ qua việc đẩy lại fresh_target lên CVAT.
+            if fresh_job.cvat_assignee_id == fresh_target and fresh_job.cvat_assignee_id != pushed_target:
                 fresh_job.cvat_assignee_id = pushed_target
                 fresh_job.save(update_fields=["cvat_assignee_id", "updated_at"])
             if outbox_row is not None:

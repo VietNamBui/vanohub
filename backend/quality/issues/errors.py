@@ -59,6 +59,11 @@ def materialize_reject_errors(
     for item in errors:
         issue_pk = item.get("job_issue")
         if issue_pk is None:
+            raw_frame = item.get("frame_number")
+            if allowed_frames and raw_frame is not None and raw_frame not in allowed_frames:
+                raise ValidationError(
+                    {"errors": f"Frame {raw_frame} không thuộc danh sách frame mẫu AuditSample.frames."}
+                )
             to_create.append(
                 ReviewError(
                     job=job,
@@ -68,7 +73,7 @@ def materialize_reject_errors(
                     category=item["category"],
                     severity=item.get("severity") or item["category"].severity,
                     verdict=item.get("verdict") or ErrorVerdict.FAIL,
-                    frame_number=item.get("frame_number"),
+                    frame_number=raw_frame,
                     cvat_object_id=item.get("cvat_object_id"),
                     is_missing_object=bool(item.get("is_missing_object", False)),
                     location=item["location"],

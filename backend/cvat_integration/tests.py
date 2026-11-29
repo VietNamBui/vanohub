@@ -1672,6 +1672,8 @@ class Phase1CvatHardeningRegressionTests(TestCase):
         self.assertIn("CVAT unreachable", res_err.data["detail"])
 
     def test_sync_cvat_management_command_handles_count_objects_and_cvat_errors(self) -> None:
+        from django.core.management.base import CommandError
+
         stdout = io.StringIO()
         stderr = io.StringIO()
         with (
@@ -1683,6 +1685,7 @@ class Phase1CvatHardeningRegressionTests(TestCase):
                 "cvat_integration.management.commands.sync_cvat.sync_organization",
                 side_effect=CvatError("boom"),
             ) as mock_org,
+            self.assertRaises(CommandError),
         ):
             call_command("sync_cvat", "--count-objects", stdout=stdout, stderr=stderr)
         mock_orgs.assert_called_once_with()
@@ -1773,3 +1776,131 @@ class Phase1CvatHardeningRegressionTests(TestCase):
         sample.refresh_from_db()
         self.assertTrue(sample.frames)
         self.assertEqual(sample.checked_object_count, len(sample.frames) * 2)
+
+    def test_wave1_import_non_credit_stale_u2_u1_u2_four_eyes_rollback_schemas_and_cli_exit(self) -> None:
+        from django.core.management.base import CommandError
+
+        from jobs.models import DailyOutputRecord
+        from quality.models import Audit, AuditSample
+
+        from .schemas import CvatAnnotationsPayload
+        from .sync.objects import _sync_checked_sample_counts
+
+        # 1. P1A: newly synced job records object_count/last_counted_objects baseline WITHOUT crediting DailyOutputRecord
+        CvatAccount.objects.get_or_create(user=self.f.ann1, defaults={"cvat_user_id": 11, "cvat_username": "a1"})
+        CvatAccount.objects.get_or_create(user=self.f.ann2, defaults={"cvat_user_id": 12, "cvat_username": "a2"})
+        client_import = _FakeSyncClient(
+            [{"id": 9701, "stage": "annotation", "state": "in progress", "assignee": {"id": 11}}],
+            counts_by_job={9701: 30},
+        )
+        sync.sync_organization(self.f.project, self.f.pm, client=client_import, count_objects=True, cooldown_seconds=0)
+        imported = Job.objects.get(cvat_job_id=9701)
+        self.assertEqual((imported.object_count, imported.last_counted_objects), (30, 30))
+        self.assertEqual(DailyOutputRecord.objects.filter(job=imported).count(), 0)
+
+        # 2. Wave 1 U2 -> U1 -> U2 stale-write recovery
+        j_race = self.f.job(
+            status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=9702, cvat_assignee_id=12
+        )
+        enqueue_assignee_push([j_race.pk])
+
+        ann2_user = self.f.ann2
+
+        class _RevertRaceClient:
+            def __init__(self) -> None:
+                self.pushed: list[tuple[int, int | None]] = []
+
+            def list_memberships(self, org_id: int) -> list[dict]:
+                return [{"user": {"id": 11}, "is_active": True}, {"user": {"id": 12}, "is_active": True}]
+
+            def set_job_assignee(self, cvat_job_id: int, cvat_user_id: int | None) -> None:
+                self.pushed.append((cvat_job_id, cvat_user_id))
+                if cvat_job_id == 9702 and cvat_user_id == 11:
+                    Job.objects.filter(pk=j_race.pk).update(annotator=ann2_user)
+
+        rc = _RevertRaceClient()
+        drain_cvat_outbox(job_ids=[j_race.pk], client=rc)
+        j_race.refresh_from_db()
+        # cvat_assignee_id updated to 11 (what actually landed on CVAT) so next drain pushes 12 back!
+        self.assertEqual(j_race.cvat_assignee_id, 11)
+        drain_cvat_outbox(job_ids=[j_race.pk], client=rc)
+        self.assertEqual(rc.pushed, [(9702, 11), (9702, 12)])
+        j_race.refresh_from_db()
+        self.assertEqual(j_race.cvat_assignee_id, 12)
+
+        # 3. Wave 1 four-eyes sync block rolls back cvat_stage/cvat_state
+        j_fe = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=None,
+            cvat_job_id=9703,
+            cvat_stage="validation",
+            cvat_state="in progress",
+        )
+        fe_client = _FakeSyncClient(
+            [{"id": 9703, "stage": "validation", "state": "completed", "assignee": {"id": 11}}]
+        )
+        sync.sync_organization(self.f.project, self.f.pm, client=fe_client, cooldown_seconds=0)
+        j_fe.refresh_from_db()
+        self.assertEqual(j_fe.status, JobStatus.QC1_REVIEWING)
+        self.assertEqual((j_fe.cvat_stage, j_fe.cvat_state), ("validation", "in progress"))
+
+        # 4. Wave 1 schemas.py included_frames respects frame_step modulo alignment
+        ann_payload = CvatAnnotationsPayload.model_validate(
+            {"tracks": [{"shapes": [{"frame": 10, "outside": False}]}]}
+        )
+        self.assertEqual(
+            ann_payload.count_object_frames(
+                start_frame=10,
+                stop_frame=16,
+                frame_step=2,
+                included_frames=[10, 11, 12, 13, 14],
+            ),
+            3,  # 10, 12, 14 only (11 and 13 excluded by step=2)
+        )
+
+        # 5. Wave 1 _sync_checked_sample_counts fetches annotations/meta once per distinct CvatClient job
+        j_multi = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, cvat_job_id=9704, frame_count=10)
+        audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=20,
+            seed=1,
+            eligible_count=1,
+            status=Audit.Status.IN_PROGRESS,
+        )
+        s_a = AuditSample.objects.create(audit=audit, job=j_multi, rework_round=0, frames=[0, 1])
+        s_b = AuditSample.objects.create(audit=audit, job=j_multi, rework_round=1, frames=[2, 3], result=AuditSample.Result.PASS)
+        real_client = CvatClient(base_url="http://cvat.local", token="tok")
+        fetch_calls: list[int] = []
+        with patch.object(
+            real_client,
+            "fetch_job_annotation_context",
+            side_effect=lambda jid, **kw: (
+                fetch_calls.append(jid) or CvatAnnotationsPayload.model_validate({"shapes": [{"frame": 0}, {"frame": 2}]}),
+                None,
+            ),
+        ):
+            from .schemas import CvatJobPayload
+
+            _sync_checked_sample_counts(
+                real_client,
+                {9704: CvatJobPayload.model_validate({"id": 9704, "start_frame": 0, "stop_frame": 9})},
+                project=self.f.project,
+            )
+        real_client.close()
+        self.assertEqual(fetch_calls, [9704])  # fetched once for both samples!
+        s_a.refresh_from_db()
+        s_b.refresh_from_db()
+        self.assertEqual((s_a.checked_object_count, s_b.checked_object_count), (1, 1))
+
+        # 6. Wave 1 drain_cvat_outbox CLI raises CommandError when failed > 0 or dead > 0
+        with (
+            patch(
+                "cvat_integration.management.commands.drain_cvat_outbox.drain_cvat_outbox",
+                return_value={"claimed": 1, "pushed": 0, "failed": 1, "dead": 0, "skipped": 0, "locked": False},
+            ),
+            self.assertRaises(CommandError),
+        ):
+            call_command("drain_cvat_outbox", stdout=io.StringIO())

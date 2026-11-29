@@ -10,6 +10,7 @@ from .deliveries import DeliveryViewSet
 from .members import (
     GRANTABLE_ROLES,
     MemberCredentialView,
+    MemberOffboardView,
     MemberResetPasswordView,
     ProjectMemberRoleDetailView,
     ProjectMemberRolesView,
@@ -17,6 +18,8 @@ from .members import (
 )
 from .organizations import (
     PermissionMatrixView,
+    ProjectCvatOutboxRetryView,
+    ProjectCvatOutboxView,
     ProjectCvatSyncView,
     ProjectSettingsView,
     ProjectViewSet,
@@ -33,8 +36,11 @@ __all__ = [
     "GuidelineViewSet",
     "MarkNotificationsReadView",
     "MemberCredentialView",
+    "MemberOffboardView",
     "MemberResetPasswordView",
     "PermissionMatrixView",
+    "ProjectCvatOutboxRetryView",
+    "ProjectCvatOutboxView",
     "ProjectCvatSyncView",
     "ProjectMemberRoleDetailView",
     "ProjectMemberRolesView",

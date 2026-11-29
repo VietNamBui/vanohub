@@ -228,6 +228,9 @@ def _fetch_remote_org_tree(
     _check_deadline()
     cvat_projects = client.list_org_projects(project.cvat_org_id)
     issue_gate = bool(project.issue_gate_enabled)
+    pending_count_cvat_ids = set(
+        project.jobs.filter(count_sync_pending=True, cvat_job_id__isnull=False).values_list("cvat_job_id", flat=True)
+    )
     existing_jobs_by_cvat = (
         {
             j.cvat_job_id: j
@@ -275,7 +278,7 @@ def _fetch_remote_org_tree(
                 if not _is_annotation_job(cvat_job):
                     continue  # bỏ Ground Truth / consensus job
                 obj_count: int | None = None
-                if count_objects:
+                if count_objects or cvat_job.id in pending_count_cvat_ids:
                     _check_deadline()
                     try:
                         obj_count = _count_job_objects_safe(client, cvat_job)

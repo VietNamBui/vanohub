@@ -20,11 +20,13 @@ def is_authorized_qc_actor(
     project: Project,
     user: User | None,
     stage_history: tuple[set[int], set[int], set[int]] | None = None,
+    *,
+    roles_by_user: dict[int, set[Role]] | None = None,
 ) -> bool:
     if user is None or not user.is_active:
         return False
     ann_ids, qc1_ids, qc2_ids = stage_history if stage_history is not None else get_stage_history(job)
-    roles = _user_roles(project, user)
+    roles = _user_roles(project, user, roles_by_user=roles_by_user)
     if Role.QC2 in roles and user.pk not in (ann_ids | qc1_ids):
         return True
     return bool(Role.QC1 in roles and user.pk not in (ann_ids | qc2_ids))
@@ -38,6 +40,7 @@ def _evaluate_issue_authority(
     is_clarification: bool,
     cvat_user_map: dict[int, User],
     stage_history: tuple[set[int], set[int], set[int]],
+    roles_by_user: dict[int, set[Role]] | None = None,
 ) -> tuple[User | None, str, str]:
     if owner_cvat_id is None or owner_cvat_id not in cvat_user_map:
         return None, JobIssue.AuthorStage.NONE, JobIssue.AuthorityStatus.REJECTED_AUTHOR
@@ -46,8 +49,14 @@ def _evaluate_issue_authority(
         return user, JobIssue.AuthorStage.NONE, JobIssue.AuthorityStatus.REJECTED_AUTHOR
 
     ann_ids, qc1_ids, qc2_ids = stage_history
-    roles = _user_roles(project, user)
-    if is_clarification and (user.pk in ann_ids or user.pk == job.annotator_id):
+    roles = _user_roles(project, user, roles_by_user=roles_by_user)
+    if (
+        is_clarification
+        and Role.ANNOTATOR in roles
+        and (user.pk in ann_ids or user.pk == job.annotator_id)
+        and not (job.is_escalated and project.escalation_policy == EscalationPolicy.BLOCK)
+        and job.status not in (JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED)
+    ):
         return user, JobIssue.AuthorStage.ANNOTATOR, JobIssue.AuthorityStatus.VALID
     if (
         Role.QC2 in roles
@@ -150,12 +159,13 @@ def _check_qc_issue_action_access(
     can_manage_jobs: bool,
     can_audit: bool,
     stage_history: tuple[set[int], set[int], set[int]] | None = None,
+    roles_by_user: dict[int, set[Role]] | None = None,
 ) -> None:
     history = stage_history if stage_history is not None else get_stage_history(job)
     ann_ids, qc1_ids, qc2_ids = history
-    if not is_authorized_qc_actor(job, project, actor, history):
+    if not is_authorized_qc_actor(job, project, actor, history, roles_by_user=roles_by_user):
         raise PermissionDenied("Luật bốn mắt / phân quyền: bạn không được xử lý issue trên job này.")
-    roles = _user_roles(project, actor)
+    roles = _user_roles(project, actor, roles_by_user=roles_by_user)
     can_act_qc2 = can_audit and actor.pk not in (ann_ids | qc1_ids)
     # Dual PM+QC1 who is conflicted on QC2 must still obey the PENDING_QC2 / APPROVED stage boundary.
     if not can_act_qc2 and job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED):
@@ -192,10 +202,11 @@ def _can_actor_apply_qc_comment(
     issue: JobIssue,
     stage_history: tuple[set[int], set[int], set[int]],
     is_resolve: bool,
+    roles_by_user: dict[int, set[Role]] | None = None,
 ) -> bool:
     if actor is None or not actor.is_active:
         return False
-    roles = _user_roles(project, actor)
+    roles = _user_roles(project, actor, roles_by_user=roles_by_user)
     can_manage_jobs = Role.PROJECT_MANAGER in roles
     can_audit = Role.QC2 in roles
     if is_resolve and issue.is_clarification and issue.ruled_at is None and not can_manage_jobs:
@@ -211,6 +222,7 @@ def _can_actor_apply_qc_comment(
             can_manage_jobs=can_manage_jobs,
             can_audit=can_audit,
             stage_history=stage_history,
+            roles_by_user=roles_by_user,
         )
     except PermissionDenied:
         return False

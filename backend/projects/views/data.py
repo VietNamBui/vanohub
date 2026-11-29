@@ -13,6 +13,7 @@ from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
 from accounts.models import Role
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
+from analytics.kpi import evaluate_batch_delivery_cl12
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatError, sanitize_cvat_gateway_error
 from cvat_integration.sync import dataset_labels
@@ -77,6 +78,11 @@ class DatasetViewSet(
     def _base_queryset(self):
         return Dataset.objects.filter(project=self.project).annotate(
             task_count=Count("batches", distinct=True),
+            delivered_batch_count=Count(
+                "batches",
+                filter=Q(batches__status=DataStatus.DELIVERED),
+                distinct=True,
+            ),
             job_count=Count("jobs", distinct=True),
             done_count=Count(
                 "jobs",
@@ -84,6 +90,38 @@ class DatasetViewSet(
                 distinct=True,
             ),
         )
+
+    def get_serializer_context(self) -> dict[str, Any]:
+        context = super().get_serializer_context()
+        blocked_batches = acceptance_blocking_batch_ids(self.project) if self.project.issue_gate_enabled else set()
+        ready_by_dataset: dict[int, int] = {}
+        active_batches = (
+            Batch.objects.filter(project=self.project, status=DataStatus.ACTIVE, dataset__status=DataStatus.ACTIVE)
+            .annotate(
+                job_count=_batch_job_count_sq(),
+                approved_count=_batch_job_count_sq(Q(status=JobStatus.APPROVED)),
+                locked_jobs=_batch_job_count_sq(Q(is_locked=True)),
+                pending_qc2_samples=_batch_pending_sample_count_sq(),
+            )
+            .only("id", "dataset_id")
+        )
+        ready_candidates = [
+            batch
+            for batch in active_batches
+            if batch.job_count > 0
+            and batch.approved_count == batch.job_count
+            and batch.locked_jobs == 0
+            and batch.pending_qc2_samples == 0
+            and batch.pk not in blocked_batches
+        ]
+        cl12_by_batch = (
+            evaluate_batch_delivery_cl12(self.project, [b.pk for b in ready_candidates]) if ready_candidates else {}
+        )
+        for batch in ready_candidates:
+            if cl12_by_batch[batch.pk]["status"] != "fail":
+                ready_by_dataset[batch.dataset_id] = ready_by_dataset.get(batch.dataset_id, 0) + 1
+        context["ready_batch_counts"] = ready_by_dataset
+        return context
 
     def get_queryset(self) -> Any:
         queryset = self._base_queryset()
@@ -125,16 +163,25 @@ class DatasetViewSet(
             if locked.status != DataStatus.ACTIVE:
                 raise ValidationError("Project đã khoá hoặc đã bàn giao, không thể chỉnh sửa.")
             before_desc = locked.description
+            before_deadline = locked.deadline
             serializer.instance = locked
             dataset = cast(Dataset, serializer.save())
+            before_changes: dict[str, Any] = {}
+            after_changes: dict[str, Any] = {}
             if dataset.description != before_desc:
+                before_changes["description"] = before_desc
+                after_changes["description"] = dataset.description
+            if dataset.deadline != before_deadline:
+                before_changes["deadline"] = format_rfc3339_utc(before_deadline)
+                after_changes["deadline"] = format_rfc3339_utc(dataset.deadline)
+            if after_changes:
                 ActivityLog.record(
                     project=self.project,
                     actor=self.request.user,
                     action="dataset.update",
                     target=dataset,
-                    before={"description": before_desc},
-                    after={"description": dataset.description},
+                    before=before_changes,
+                    after=after_changes,
                 )
 
     @action(detail=True)
@@ -333,13 +380,27 @@ class BatchViewSet(
         except ValidationError as exc:
             raise NotFound("Không tìm thấy task trong organization.") from exc
         with transaction.atomic():
+            dataset_id = (
+                Batch.objects.filter(pk=batch_pk, project=self.project)
+                .values_list("dataset_id", flat=True)
+                .first()
+            )
+            if dataset_id is None:
+                raise NotFound("Không tìm thấy task trong organization.")
+            dataset = (
+                Dataset.objects.select_for_update(of=("self",))
+                .filter(pk=dataset_id, project=self.project)
+                .first()
+            )
             batch = (
                 Batch.objects.select_for_update(of=("self",))
                 .filter(pk=batch_pk, project=self.project)
                 .first()
             )
-            if batch is None:
+            if batch is None or dataset is None or batch.dataset_id != dataset.id:
                 raise NotFound("Không tìm thấy task trong organization.")
+            if new_status == DataStatus.ACTIVE and dataset.status != DataStatus.ACTIVE:
+                raise ValidationError("Project của task đang bị khoá hoặc đã bàn giao — mở khoá Project trước.")
             _set_status(batch, new_status, project=self.project, actor=request.user, action=action_name, note=note)
         fresh = self._base_queryset().get(pk=batch.pk)
         return Response(self.get_serializer(fresh).data)

@@ -15,11 +15,12 @@ from jobs.models import Job, JobStatus
 from projects.models import Batch, Dataset, DataStatus
 from quality.issues import CvatIssueSnapshot
 
-from ..assignee import _close_quietly
+from ..assignee import _close_quietly, schedule_assignee_push
 from ..client import CvatNotFoundError
 from ..schemas import CvatImportResult, CvatJobPayload, CvatSyncResult
 from .common import (
     _DEFAULT_SYNC_TIMEOUT_SECONDS,
+    _SYNC_ORG_LOCK_NS,
     _is_annotation_job,
     _linked_users,
     _mark_batch_source_missing,
@@ -65,6 +66,9 @@ def import_task_jobs(batch: Batch, task_id: int, actor: Any, client: Any = None)
 
     pkg = _sync_pkg()
     project = batch.dataset.project
+    if not pkg._try_advisory_lock(_SYNC_ORG_LOCK_NS, project.pk):
+        raise ValidationError({"detail": "Organization này đang được đồng bộ từ CVAT, vui lòng đợi giây lát."})
+
     owned_client: Any = None
     try:
         if client is None:
@@ -180,6 +184,7 @@ def import_task_jobs(batch: Batch, task_id: int, actor: Any, client: Any = None)
     finally:
         if owned_client is not None:
             _close_quietly(owned_client)
+        pkg._release_advisory_lock(_SYNC_ORG_LOCK_NS, project.pk)
 
 
 def sync_batch(
@@ -196,6 +201,9 @@ def sync_batch(
 
     pkg = _sync_pkg()
     project = batch.dataset.project
+    if not pkg._try_advisory_lock(_SYNC_ORG_LOCK_NS, project.pk):
+        raise ValidationError({"detail": "Organization này đang được đồng bộ từ CVAT, vui lòng đợi giây lát."})
+
     owned_client: Any = None
     try:
         if client is None:
@@ -224,17 +232,17 @@ def sync_batch(
         # Thực hiện toàn bộ HTTP I/O đếm object NGOÀI transaction.atomic(); 404 theo từng job không làm vỡ cả batch.
         fetched_counts: dict[int, int] = {}
         missing_job_ids: set[int] = set()
-        if count_objects:
-            existing_cvat_ids = list(
-                batch.jobs.filter(cvat_job_id__isnull=False).values_list("cvat_job_id", flat=True)
-            )
-            for cjid in existing_cvat_ids:
-                if cjid not in by_id:
-                    continue
-                try:
-                    fetched_counts[cjid] = _count_job_objects_safe(client, by_id[cjid])
-                except CvatNotFoundError:
-                    missing_job_ids.add(cjid)
+        count_qs = batch.jobs.filter(cvat_job_id__isnull=False)
+        if not count_objects:
+            count_qs = count_qs.filter(count_sync_pending=True)
+        target_cvat_ids = list(count_qs.values_list("cvat_job_id", flat=True))
+        for cjid in target_cvat_ids:
+            if cjid not in by_id:
+                continue
+            try:
+                fetched_counts[cjid] = _count_job_objects_safe(client, by_id[cjid])
+            except CvatNotFoundError:
+                missing_job_ids.add(cjid)
 
         prefetched_issues: dict[int, tuple[CvatIssueSnapshot | None, str | None]] = (
             _prefetch_batch_issues(
@@ -263,6 +271,7 @@ def sync_batch(
                 .order_by("id")
             )
             qc1_passed_entered = False
+            status_changed_ids: list[int] = []
             for job in jobs:
                 assert job.cvat_job_id is not None
                 cvat_job = by_id.get(job.cvat_job_id)
@@ -273,7 +282,7 @@ def sync_batch(
                         updated += 1
                     continue
 
-                obj_count = fetched_counts.get(job.cvat_job_id) if count_objects else None
+                obj_count = fetched_counts.get(job.cvat_job_id)
                 issue_snap, issue_err = prefetched_issues.get(job.cvat_job_id, (None, None))
                 prev_status = job.status
                 if _apply_cvat_state(
@@ -286,6 +295,8 @@ def sync_batch(
                     issue_fetch_error=issue_err,
                 ):
                     updated += 1
+                    if job.status != prev_status:
+                        status_changed_ids.append(job.pk)
                     if prev_status != JobStatus.QC1_PASSED and job.status == JobStatus.QC1_PASSED:
                         qc1_passed_entered = True
 
@@ -301,6 +312,8 @@ def sync_batch(
             locked_batch.save(
                 update_fields=["source_missing", "last_synced_at", "last_sync_status", "last_sync_error"]
             )
+            if status_changed_ids:
+                schedule_assignee_push(status_changed_ids)
 
         if count_objects:
             present_by_id = {cjid: payload for cjid, payload in by_id.items() if cjid not in missing_job_ids}
@@ -314,6 +327,7 @@ def sync_batch(
     finally:
         if owned_client is not None:
             _close_quietly(owned_client)
+        pkg._release_advisory_lock(_SYNC_ORG_LOCK_NS, project.pk)
 
 
 def dataset_labels(dataset: Dataset, client: Any = None) -> list[dict[str, Any]]:

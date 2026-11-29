@@ -45,13 +45,19 @@ rules:
     patterns:
       - pattern-either:
           - pattern: self.session.request(...)
+          - pattern: self.session.get(...)
+          - pattern: self.session.post(...)
+          - pattern: self.session.put(...)
+          - pattern: self.session.patch(...)
+          - pattern: self.session.delete(...)
+          - pattern: requests.request(...)
           - pattern: requests.get(...)
           - pattern: requests.post(...)
           - pattern: requests.put(...)
           - pattern: requests.patch(...)
           - pattern: requests.delete(...)
-      - pattern-not: self.session.request(..., allow_redirects=False, ...)
-      - pattern-not: self.session.request(..., allow_redirects=True, ...)
+      - pattern-not: self.session.$M(..., allow_redirects=False, ...)
+      - pattern-not: self.session.$M(..., allow_redirects=True, ...)
       - pattern-not: requests.$M(..., allow_redirects=False, ...)
       - pattern-not: requests.$M(..., allow_redirects=True, ...)
 
@@ -133,7 +139,7 @@ rules:
 
   - id: vanohub.frontend.no-dangerously-set-inner-html
     languages: [typescript, javascript]
-    severity: WARNING
+    severity: ERROR
     message: "Usage of dangerouslySetInnerHTML introduces XSS risk unless sanitized with DOMPurify."
     metadata:
       category: security
@@ -163,4 +169,4 @@ rules:
         - "**/tests.py"
         - "**/test_*.py"
         - "**/*_test.py"
-    pattern-regex: "^\\s*from\\s+(?:accounts|analytics|cvat_integration|jobs|projects|quality|teams)\\.views\\b"
+    pattern-regex: "^\\s*(?:from|import)\\s+(?:accounts|analytics|cvat_integration|jobs|projects|quality|teams)\\.views\\b"

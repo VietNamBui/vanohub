@@ -11,7 +11,7 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from accounts.models import User
-from jobs.models import AnnotatorRequest, Job
+from jobs.models import AnnotatorRequest, Job, JobStatus
 from projects.models import ActivityLog, Project, UserNotification
 
 from ..models import JobIssue, ReviewError
@@ -120,7 +120,21 @@ def _apply_pm_issue_ruling_locked(
         decision in ("not_an_issue", "resolved") or issue.is_disputed or bool(pending_reqs) or issue.is_clarification
     ):
         raise PermissionDenied("Luật bốn mắt: không thể tự phán quyết / xóa lỗi trên job do chính mình annotate.")
-    if issue.is_disputed and decision == "resolved" and actor.pk in (qc1_ids | qc2_ids):
+    if actor.pk in qc1_ids and (
+        job.status in (JobStatus.PENDING_QC2, JobStatus.APPROVED)
+        or issue.author_stage == JobIssue.AuthorStage.QC2
+    ):
+        raise PermissionDenied("Luật bốn mắt: QC1 của job không thể phán quyết issue ở giai đoạn QC2/Đã duyệt.")
+    if actor.pk in (qc1_ids | qc2_ids) and (
+        (
+            decision == "resolved"
+            and (issue.is_disputed or bool(pending_reqs) or issue.status == JobIssue.Status.UNCLEAR)
+        )
+        or (
+            decision == "ruling"
+            and (dispute_outcome == "rejected" or issue.is_disputed or bool(pending_reqs))
+        )
+    ):
         raise PermissionDenied("Luật bốn mắt: không thể tự bác bỏ phản hồi lỗi trên job mình đã kiểm tra.")
 
     now = timezone.now()
@@ -332,12 +346,15 @@ def resolve_annotator_request_atomic(
 
         if req.request_type == AnnotatorRequest.RequestType.ERROR_DISPUTE:
             _ensure_not_delivered(job)
-            if new_status == AnnotatorRequest.Status.RESOLVED:
-                ann_ids, _, _ = get_stage_history(job)
-                if actor.pk in ann_ids:
-                    raise PermissionDenied(
-                        "Luật bốn mắt: không thể tự chấp nhận phản hồi để gỡ lỗi trên job do chính mình annotate."
-                    )
+            ann_ids, qc1_ids, qc2_ids = get_stage_history(job)
+            if new_status == AnnotatorRequest.Status.RESOLVED and actor.pk in ann_ids:
+                raise PermissionDenied(
+                    "Luật bốn mắt: không thể tự chấp nhận phản hồi để gỡ lỗi trên job do chính mình annotate."
+                )
+            if new_status == AnnotatorRequest.Status.REJECTED and actor.pk in (qc1_ids | qc2_ids):
+                raise PermissionDenied(
+                    "Luật bốn mắt: không thể tự bác bỏ phản hồi lỗi trên job do chính mình đã kiểm tra."
+                )
 
         if req.request_type == AnnotatorRequest.RequestType.ERROR_DISPUTE and issue is not None:
             pending_reqs = [

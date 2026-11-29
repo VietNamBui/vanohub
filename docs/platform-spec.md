@@ -243,21 +243,21 @@
 | **KPI02** | Tỷ lệ đạt KPI *(đã gộp KPI07)* | Sản lượng đủ điều kiện ÷ chỉ tiêu cùng kỳ × 100% (chỉ tính khối lượng cuboid 3D / object 2D / job, không liên quan tiền bạc) | ✓ | ✓ | ✓ | ✓ | Thẻ % + thực tế/chỉ tiêu; thanh tiến độ | P1 | Đã có |
 | **KPI03** | Sản lượng còn thiếu | `max(0, chỉ tiêu − sản lượng thực tế)` | ✓ | ✓ | ✓ | ✓ | Số phụ trong thẻ KPI | P1 | Đã có |
 | **KPI04** | Sản lượng vượt chỉ tiêu | `max(0, sản lượng thực tế − chỉ tiêu)` | ✓ | ✓ | ✓ | ✓ | Số phụ khi đã đạt KPI | P1 | Đã có |
-| **KPI05** | Tỷ lệ thành viên đạt KPI | Thành viên đạt chỉ tiêu ÷ thành viên đủ điều kiện đánh giá × 100% | ✓ | — | — | — | Thẻ % + số người đạt/tổng | P1 | Chưa làm |
-| **KPI06** | Thành viên dưới ngưỡng KPI | Thành viên dưới ngưỡng X ÷ thành viên được đánh giá × 100%; đề xuất X = 50% | ✓ | — | — | — | Danh sách cần hỗ trợ + số đếm | P1 | Chưa làm |
+| **KPI05** | Tỷ lệ thành viên đạt KPI | Thành viên đạt chỉ tiêu ÷ thành viên đủ điều kiện đánh giá × 100% | ✓ | — | — | — | Thẻ % + số người đạt/tổng | P1 | Đã có API *(chưa hiển thị UI)* |
+| **KPI06** | Thành viên dưới ngưỡng KPI | Thành viên dưới ngưỡng X ÷ thành viên được đánh giá × 100%; đề xuất X = 50% | ✓ | — | — | — | Danh sách cần hỗ trợ + số đếm | P1 | Đã có API *(chưa hiển thị UI)* |
 | **KPI07** | *(Gộp vào KPI02)* | Đã gộp vào `KPI02` (khối lượng cuboid 3D / object 2D / job theo `Project.kpi_*_target`; không có nghiệp vụ tiền bạc/khoán riêng trong MVP) | — | — | — | — | Gộp chung trong `KPI02` | — | Gộp vào KPI02 |
 | **KPI08** | Chênh lệch hai kỳ | Giá trị kỳ này − giá trị kỳ trước (`kpi.comparison.*.delta`) | ✓ | ✓ | ✓ | ✓ | Số tăng/giảm cạnh chỉ số chính | P1 | Đã có *(QC1/QC2)* |
 | **KPI09** | Tỷ lệ tăng/giảm hai kỳ | `(Kỳ này − kỳ trước) ÷ kỳ trước × 100%` (`kpi.comparison.*.pct_change`); kỳ trước = 0 thì trả `null` | ✓ | ✓ | ✓ | ✓ | Nhãn tăng/giảm, ghi rõ kỳ so sánh | P1 | Đã có *(QC1/QC2)* |
 | **KPI10** | Xếp hạng sản lượng | Sắp giảm dần theo sản lượng `DailyOutputRecord` cùng kỳ trong cùng vai trò & dự án; cá nhân chỉ thấy hạng mình | ✓ | ✓ | ✓ | ✓ | PM xem bảng; cá nhân chỉ thấy hạng mình | P2 | Đã có *(Anno & Team)* |
-| **KPI11** | Chỉ tiêu dự án / nhóm | Tổng chỉ tiêu thành viên trong phạm vi, cùng đơn vị và kỳ | ✓ | — | — | — | Đường chỉ tiêu cạnh SL05 | P1 | Chưa làm |
+| **KPI11** | Chỉ tiêu dự án / nhóm | Tổng chỉ tiêu thành viên trong phạm vi, cùng đơn vị và kỳ | ✓ | — | — | — | Đường chỉ tiêu cạnh SL05 | P1 | Đã có API *(chưa hiển thị UI)* |
 | **NS01** | Thời gian làm thực tế | Tổng thời lượng phiên làm hợp lệ (`ANNOTATING → PENDING_QC1` lọc theo đúng `actor`) | ✓ | ✓ | ✓ | ✓ | Thẻ giờ trong tab năng suất | P2 | Tạm tính *(Anno)* |
 | **NS02** | Thời gian chờ/tạm dừng | Tổng thời lượng chờ/tạm dừng đã ghi nhận, phân theo nguyên nhân | ✓ | ✓ | ✓ | ✓ | Thanh ngang theo nguyên nhân; timeline job | P2 | Chưa làm |
 | **NS03** | Năng suất Anno | Sản lượng Anno hợp lệ ÷ giờ làm thực tế; tách riêng giờ làm đầu (`first_pass_per_hour`) và giờ rework (`rework_per_hour`) | ✓ | — | — | ✓ | Đường xu hướng object-frame/giờ | P2 | Tạm tính |
 | **NS04** | Năng suất QC | Lượt kiểm job hoàn tất ÷ giờ kiểm thực tế; tách kiểm đầu/kiểm lại | ✓ | ✓ | ✓ | — | Đường xu hướng job/giờ | P2 | Chờ chốt |
 | **NS05** | Thời gian trung bình/đơn vị | Giờ làm thực tế ÷ số đơn vị hoàn thành tương ứng | ✓ | ✓ | ✓ | ✓ | Thẻ phụ; bảng theo loại công việc | P2 | Chưa làm |
 | **NS06** | Sản lượng trung bình/ngày công | Tổng sản lượng ÷ số ngày công có hoạt động | ✓ | ✓ | ✓ | ✓ | Thẻ trung bình trong tab năng suất | P1 | Đã có *(Anno)* |
-| **NS07** | Thời gian chờ giữa hai bước | Thời điểm bắt đầu bước sau − thời điểm sẵn sàng chuyển bước | ✓ | ✓ | ✓ | ✓ | Thanh ngang trung vị theo bước; danh sách chờ lâu | P1 | Chưa làm |
-| **NS08** | Thời gian hoàn tất toàn luồng | Thời điểm PM chấp nhận − thời điểm lần đầu giao Anno | ✓ | — | — | — | Xu hướng trung vị theo kỳ; chi tiết từng job | P1 | Chưa làm |
+| **NS07** | Thời gian chờ giữa hai bước | Thời điểm bắt đầu bước sau − thời điểm sẵn sàng chuyển bước | ✓ | ✓ | ✓ | ✓ | Thanh ngang trung vị theo bước; danh sách chờ lâu | P1 | Đã có API *(ActivityLog 90 ngày; chưa hiển thị UI)* |
+| **NS08** | Thời gian hoàn tất toàn luồng | Thời điểm PM chấp nhận − thời điểm lần đầu giao Anno | ✓ | — | — | — | Xu hướng trung vị theo kỳ; chi tiết từng job | P1 | Đã có API *(ActivityLog 90 ngày; chưa hiển thị UI)* |
 | **NS09** | Tỷ lệ công QA / Annotation *(đề xuất)* | Tổng giờ (hoặc ngày công) QC1 + QC2 ÷ tổng giờ (hoặc ngày công) Annotation trong kỳ (`qa_to_annotation_ratio`); `≥ 1.0` cảnh báo nghẽn QA (`QA days > Annotation days`) | ✓ | ✓ | — | — | Thẻ tỷ lệ + xu hướng theo batch/kỳ | P2 | Chờ chốt |
 | **NS10** | End-to-End Throughput *(đề xuất Phase 2)* | `approved_cuboids / (annotation_days + qa_days)` ở cấp Task/Project để đo thông lượng toàn quy trình và phát hiện nghẽn `qa_days > annotation_days` (không phạt cá nhân) | ✓ | — | — | — | Thẻ thông lượng + xu hướng cấp Task/Project | P2 | Chờ chốt *(Đề xuất Phase 2)* |
 | **CL01** | FPY tại QC1 | Job Pass ở lần QC1 đầu ÷ job có kết quả QC1 đầu × 100% (`Job.first_qc1_result`) | ✓ | — | ✓ | ✓ | Thẻ % + đạt/tổng; đường xu hướng tuần | P1 | Đã có |
@@ -270,15 +270,15 @@
 | **CL08** | Tỷ lệ lỗi QC2 bỏ sót | Object-frame có lỗi QC2 bỏ sót xác nhận ÷ object-frame tái kiểm × 100% | ✓ | ✓ | — | — | Thẻ % + bảng kết luận tái kiểm độc lập | P2 | Chưa làm |
 | **CL09** | Tỷ lệ kết luận lỗi bị hủy | `error_dispute` có `status=resolved` ÷ (`resolved` + `rejected`) × 100% (`dispute_overturn_rate`) | ✓ | ✓ | ✓ | — | Bảng phân xử; chỉ số phụ | P2 | Đã có |
 | **CL10** | Batch được chấp nhận lần đầu | Batch được PM `accept` ở đợt audit đầu ÷ batch có đợt audit đầu đã chốt × 100% | ✓ | ✓ | — | — | Thẻ % + đường xu hướng | P1 | Chưa làm *(hoặc N/A theo mô hình frame QC2)* |
-| **CL11** | Quality CL *(đã gộp CL03)* | `(Cuboid Pass + Cuboid Edge) ÷ (N_checked + N_missing) × 100% = 100% − CL02` (`verdict=edge` độc lập + cột phụ `Edge %`); *giả định phân mức 3 cấp chờ chốt:* Xanh `≥ 95%`, Vàng `90%–<95%`, Đỏ `< 90%` | ✓ | ✓ | ✓ | ✓ | Thẻ % kèm cỡ mẫu, cột `Edge %` & nhãn màu 3 mức | P1 | Chờ chốt *(`pending_definition` chờ `checked_object_count` theo frame QC2)* |
-| **CL12** | Điều kiện đạt/chặn chất lượng | Áp ngưỡng dự án; lỗi nghiêm trọng chưa xử lý thì chặn chấp nhận/bàn giao | ✓ | ✓ | ✓ | ✓ | Nhãn Đạt/Chưa đạt + lý do chặn | P1 | Chưa làm |
-| **CL13** | FPY toàn luồng | Job được PM chấp nhận không qua rework ÷ job đã được PM chấp nhận × 100% | ✓ | — | — | — | Thẻ phụ có số job còn mở; không thay CL01 | P2 | Chưa làm |
+| **CL11** | Quality CL *(đã gộp CL03)* | `(Cuboid Pass + Cuboid Edge) ÷ (N_checked + N_missing) × 100% = 100% − CL02` (`verdict=edge` độc lập + cột phụ `Edge %`); *giả định phân mức 3 cấp chờ chốt:* Xanh `≥ 95%`, Vàng `90%–<95%`, Đỏ `< 90%` | ✓ | ✓ | ✓ | ✓ | Thẻ % kèm cỡ mẫu, cột `Edge %` & nhãn màu 3 mức | P1 | Chờ chốt *(`pending_definition` chờ `checked_object_count` theo frame QC2; Edge tính là đạt; có `edge_rate`)* |
+| **CL12** | Điều kiện đạt/chặn chất lượng | Áp ngưỡng dự án; lỗi nghiêm trọng chưa xử lý thì chặn chấp nhận/bàn giao | ✓ | ✓ | ✓ | ✓ | Nhãn Đạt/Chưa đạt + lý do chặn | P1 | Đã có API *(cảnh báo, không chặn; chưa hiển thị UI)* |
+| **CL13** | FPY toàn luồng | Job được PM chấp nhận không qua rework ÷ job đã được PM chấp nhận × 100% | ✓ | — | — | — | Thẻ phụ có số job còn mở; không thay CL01 | P2 | Đã có API *(chưa hiển thị UI)* |
 | **RW01** | Số vòng rework | Đếm quyết định trả về `rework` (`Job.rework_round` hiện tại & `Job.total_rework_rounds` bất biến) | ✓ | ✓ | ✓ | ✓ | Nhãn số vòng trên job + timeline | P1 | Đã có |
 | **RW02** | Tỷ lệ job bị rework | Job duy nhất có `total_rework_rounds > 0` ÷ tổng job trong nhóm đánh giá × 100% | ✓ | ✓ | ✓ | ✓ | Thẻ % + xu hướng; lọc ra danh sách job | P1 | Đã có |
-| **RW03** | Lượt trả trung bình/job | Tổng lượt trả sửa ÷ số job trong nhóm đánh giá | ✓ | ✓ | ✓ | ✓ | Chỉ số phụ, đơn vị lượt/job | P1 | Chưa làm |
+| **RW03** | Lượt trả trung bình/job | Tổng lượt trả sửa ÷ số job trong nhóm đánh giá | ✓ | ✓ | ✓ | ✓ | Chỉ số phụ, đơn vị lượt/job | P1 | Đã có API *(chưa hiển thị UI)* |
 | **RW04** | Khối lượng đang chờ sửa | Tổng `ReviewError` chưa void thuộc vòng rework hiện tại trên job đang ở `rework` | ✓ | ✓ | ✓ | ✓ | Thẻ khối lượng + danh sách sửa | P1 | Đã có |
-| **RW05** | Thời gian một vòng sửa | Thời điểm nộp lại − thời điểm trả sửa | ✓ | ✓ | ✓ | ✓ | Timeline từng vòng | P1 | Chưa làm |
-| **RW06** | Thời gian sửa trung bình | Tổng thời gian vòng sửa hoàn tất ÷ số vòng sửa hoàn tất | ✓ | ✓ | ✓ | ✓ | Thẻ phụ + xu hướng | P1 | Chưa làm |
+| **RW05** | Thời gian một vòng sửa | Thời điểm nộp lại − thời điểm trả sửa | ✓ | ✓ | ✓ | ✓ | Timeline từng vòng | P1 | Đã có API *(ActivityLog 90 ngày; chưa hiển thị UI)* |
+| **RW06** | Thời gian sửa trung bình | Tổng thời gian vòng sửa hoàn tất ÷ số vòng sửa hoàn tất | ✓ | ✓ | ✓ | ✓ | Thẻ phụ + xu hướng | P1 | Đã có API *(ActivityLog 90 ngày; chưa hiển thị UI)* |
 | **RW07** | Vượt giới hạn rework | `rework_round > max_rework_rounds` → `is_escalated = True`, báo PM (`block` hoặc `warn_only`) | ✓ | ✓ | ✓ | ✓ | Thẻ số job vượt vòng + danh sách ưu tiên | P1 | Đã có |
 | **AU01** | Cỡ mẫu QC2 *(cấp frame)* | Mỗi job vào `pending_qc2` lấy ngẫu nhiên cố định theo `(job.pk, rework_round)`: $k = \min(F, \max(1, \lceil F \cdot r / 100 \rceil))$ frame ($F = \max(\text{frame\_count}, 1)$, $r = \text{sampling\_rate}$%, mặc định `20%`) | ✓ | ✓ | — | — | Số frame kiểm / tổng frame trong `AuditSample` và `AuditStrategyPage` | P1 | Đã có *(cấp frame)* |
 | **AU02** | Tỷ lệ lấy mẫu thực tế *(cấp frame)* | `len(sample.frames) ÷ job.frame_count × 100%` trên từng lượt `AuditSample` | ✓ | ✓ | — | — | Nhãn `frames.length / frame_count` trên QC2 Work & Audits | P1 | Đã có *(cấp frame)* |
@@ -307,7 +307,7 @@
 | **DH05** | Kết quả đúng hạn | Thời điểm nộp/hoàn tất `≤ deadline` (`is_on_time`) | ✓ | ✓ | ✓ | ✓ | Nhãn Đúng hạn/Trễ | P1 | Đã có |
 | **DH06** | Tỷ lệ hoàn tất bước đúng hạn | Lượt nộp đúng hạn ÷ tổng lượt nộp có deadline × 100% (`on_time_pct`, tính trên lịch sử nộp) | ✓ | ✓ | ✓ | ✓ | Thẻ % + đúng hạn/tổng; xu hướng | P1 | Đã có *(Anno)* |
 | **DH07** | Tỷ lệ bàn giao đúng hạn | Batch/Dataset giao đúng hạn ÷ đơn vị đến hạn trong kỳ × 100% | ✓ | — | — | — | Thẻ %; danh sách đến hạn chưa giao | P1 | Chưa làm |
-| **DB01** | Tốc độ hoàn tất gần đây | Job hoàn tất hợp lệ trong 14 ngày ÷ số ngày làm việc | ✓ | — | — | — | Chỉ số cơ sở trong chi tiết dự báo | P2 | Chưa làm |
+| **DB01** | Tốc độ hoàn tất gần đây | Job hoàn tất hợp lệ trong 14 ngày ÷ số ngày làm việc | ✓ | — | — | — | Chỉ số cơ sở trong chi tiết dự báo | P2 | Đã có API *(chưa hiển thị UI)* |
 | **DB02** | Thời gian dự kiến còn lại | Khối lượng còn lại ÷ tốc độ nhóm việc tương đồng | ✓ | ✓ | ✓ | ✓ | Số ngày/giờ dự kiến, ghi rõ ước tính | P2 | Chờ chốt |
 | **DB03** | Thời điểm dự kiến hoàn tất — ETA | Hiện tại + thời gian dự kiến còn lại theo lịch làm việc | ✓ | ✓ | ✓ | ✓ | Cột ETA cạnh deadline | P2 | Chờ chốt |
 | **DB04** | Độ trễ dự kiến | `max(0, ETA − deadline)` | ✓ | ✓ | ✓ | ✓ | Cột “Trễ dự kiến” | P2 | Chờ chốt |

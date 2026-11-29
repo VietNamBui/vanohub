@@ -107,6 +107,12 @@ export default function AnnotatorJobDetailPage() {
           7,
         )
       }
+      if (submitted.object_count_sync_warning) {
+        toast.warning(
+          'Không đếm được số object từ CVAT lúc nộp bài — sản lượng sẽ được đồng bộ bù ở lần đồng bộ CVAT tiếp theo.',
+          7,
+        )
+      }
       setSubmitModalOpen(false)
       reload()
     }

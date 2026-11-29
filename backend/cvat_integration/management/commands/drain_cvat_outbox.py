@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from cvat_integration.assignee import drain_cvat_outbox
 
@@ -31,3 +31,7 @@ class Command(BaseCommand):
             f"Outbox: claimed={stats['claimed']}, pushed={stats['pushed']}, "
             f"failed={stats['failed']}, dead={stats['dead']}, skipped={stats['skipped']}"
         )
+        if stats["failed"] > 0 or stats["dead"] > 0:
+            raise CommandError(
+                f"Outbox đẩy assignee còn lỗi: failed={stats['failed']}, dead={stats['dead']}."
+            )

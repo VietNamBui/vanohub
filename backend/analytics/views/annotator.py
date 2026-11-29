@@ -48,6 +48,7 @@ from projects.models import ActivityLog, Batch
 from quality.models import Audit, AuditSample, ReviewError
 from teams.models import TeamMember
 
+from ..kpi import workflow_timings
 from ..metrics import (
     DONE,
     _count_unique_error_targets,
@@ -142,15 +143,28 @@ def _annotator_on_time_stats(
             after__status=JobStatus.PENDING_QC1,
         )
         .select_related("job")
-        .only("created_at", "after", "job__deadline")
+        .only("job_id", "created_at", "after", "job__deadline")
     )
     dated_events: list[tuple[datetime, datetime]] = []
+    logged_job_ids: set[int] = set()
     for ev in sub_events:
+        if ev.job_id is not None:
+            logged_job_ids.add(ev.job_id)
         dl = _extract_log_deadline(ev)
         if dl is not None:
             dated_events.append((ev.created_at, dl))
     if dated_events:
-        return sum(1 for created_at, dl in dated_events if created_at <= dl), len(dated_events) + active_overdue_count
+        on_time = sum(1 for created_at, dl in dated_events if created_at <= dl)
+        evaluated = len(dated_events) + active_overdue_count
+        # Bổ sung các job cũ / import sẵn có submitted_at nhưng chưa có dòng ActivityLog PENDING_QC1.
+        legacy_sub = jobs.filter(deadline__isnull=False, submitted_at__isnull=False).exclude(
+            pk__in=logged_job_ids
+        ).exclude(status__in=ACTIVE_ANNOTATOR_STATUSES)
+        legacy_agg = legacy_sub.aggregate(
+            evaluated=Count("id"),
+            on_time=Count("id", filter=Q(submitted_at__lte=F("deadline"))),
+        )
+        return on_time + int(legacy_agg["on_time"] or 0), evaluated + int(legacy_agg["evaluated"] or 0)
 
     active_overdue_q = Q(status__in=ACTIVE_ANNOTATOR_STATUSES, deadline__lt=now)
     on_time_agg = jobs.filter(deadline__isnull=False).aggregate(
@@ -196,6 +210,7 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
             done=Count("id", filter=Q(status__in=DONE)),
             objects_done=Sum("object_count", filter=Q(status__in=DONE)),
             reworked=Count("id", filter=_reworked_q()),
+            sum_rounds=Sum(Greatest("total_rework_rounds", "rework_round")),
             overdue=Count("id", filter=Q(deadline__lt=now, status__in=ACTIVE_ANNOTATOR_STATUSES)),
             due_soon_only=Count(
                 "id",
@@ -346,6 +361,10 @@ class AnnotatorDashboardView(ProjectScopedViewMixin, APIView):
                 _pct(totals["reworked"], totals["total"]),
                 formula="Job từng bị trả rework (total_rework_rounds > 0) ÷ tổng job được giao (RW02)",
             ),
+            "avg_rework_rounds": _metric(
+                round((totals["sum_rounds"] or 0) / totals["total"], 2) if totals["total"] else None,
+                formula="Tổng lượt trả sửa ÷ tổng job được giao (RW03)",
+            ),
             "first_pass_yield": _metric(
                 fpy["value"],
                 formula="Job qua QC1 ngay lần đầu ÷ tổng job đã có kết quả QC1 lần đầu (CL01)",
@@ -428,10 +447,10 @@ def _collect_session_intervals(
 ) -> tuple[
     dict[date, list[tuple[datetime, datetime]]],
     dict[date, list[tuple[datetime, datetime]]],
-    dict[date, set[int]],
-    dict[date, set[int]],
+    dict[date, dict[tuple[date, int], float]],
+    dict[date, dict[tuple[date, int], float]],
 ]:
-    """Collect clamped per-day session intervals for first-pass and rework submissions (NS01, NS03)."""
+    """Collect clamped per-day session intervals and cross-day proration weights (NS01, NS03)."""
     logs = list(
         ActivityLog.objects.filter(
             project=project,
@@ -439,6 +458,7 @@ def _collect_session_intervals(
             action="job.status",
             after__status=JobStatus.PENDING_QC1,
             created_at__gte=start_dt,
+            created_at__lte=now,
         )
         .select_related("job")
         .order_by("created_at")
@@ -464,8 +484,9 @@ def _collect_session_intervals(
 
     day_fp_intervals: dict[date, list[tuple[datetime, datetime]]] = defaultdict(list)
     day_rw_intervals: dict[date, list[tuple[datetime, datetime]]] = defaultdict(list)
-    measured_fp_jobs: dict[date, set[int]] = defaultdict(set)
-    measured_rw_jobs: dict[date, set[int]] = defaultdict(set)
+    # Tổng thời lượng phiên theo (submit_day, job_id) để phân bổ tỷ lệ khi phiên vắt qua nửa đêm.
+    fp_job_day_secs: dict[tuple[date, int], dict[date, float]] = defaultdict(lambda: defaultdict(float))
+    rw_job_day_secs: dict[tuple[date, int], dict[date, float]] = defaultdict(lambda: defaultdict(float))
 
     for log in logs:
         after = log.after or {}
@@ -491,32 +512,52 @@ def _collect_session_intervals(
                 session_start + timedelta(minutes=15),
                 min(log.created_at, session_start + timedelta(hours=10)),
             )
+            submit_day = local_date(log.created_at)
             cur = session_start
             while cur < clamped_end:
                 cur_day = local_date(cur)
                 next_midnight = _local_day_start(cur_day + timedelta(days=1))
                 seg_end = min(clamped_end, next_midnight)
-                if start_date <= cur_day <= today and seg_end > cur:
-                    interval = (cur, seg_end)
-                    if is_rw:
-                        day_rw_intervals[cur_day].append(interval)
-                        if log.job_id is not None:
-                            measured_rw_jobs[cur_day].add(log.job_id)
-                    else:
-                        day_fp_intervals[cur_day].append(interval)
-                        if log.job_id is not None:
-                            measured_fp_jobs[cur_day].add(log.job_id)
+                seg_secs = (seg_end - cur).total_seconds()
+                if seg_secs > 0:
+                    if log.job_id is not None:
+                        target_map = rw_job_day_secs if is_rw else fp_job_day_secs
+                        target_map[(submit_day, log.job_id)][cur_day] += seg_secs
+                    if start_date <= cur_day <= today:
+                        interval = (cur, seg_end)
+                        if is_rw:
+                            day_rw_intervals[cur_day].append(interval)
+                        else:
+                            day_fp_intervals[cur_day].append(interval)
                 cur = seg_end
 
-    return day_fp_intervals, day_rw_intervals, measured_fp_jobs, measured_rw_jobs
+    def _to_day_shares(
+        job_day_secs: dict[tuple[date, int], dict[date, float]],
+    ) -> dict[date, dict[tuple[date, int], float]]:
+        shares_by_day: dict[date, dict[tuple[date, int], float]] = defaultdict(dict)
+        for src_key, per_day in job_day_secs.items():
+            total_s = sum(per_day.values())
+            if total_s <= 0:
+                continue
+            for cur_day, secs in per_day.items():
+                if start_date <= cur_day <= today:
+                    shares_by_day[cur_day][src_key] = secs / total_s
+        return shares_by_day
+
+    return (
+        day_fp_intervals,
+        day_rw_intervals,
+        _to_day_shares(fp_job_day_secs),
+        _to_day_shares(rw_job_day_secs),
+    )
 
 
 def _build_daily_productivity(
     out: dict[str, Any],
     day_fp_intervals: dict[date, list[tuple[datetime, datetime]]],
     day_rw_intervals: dict[date, list[tuple[datetime, datetime]]],
-    measured_fp_jobs: dict[date, set[int]],
-    measured_rw_jobs: dict[date, set[int]],
+    measured_fp_shares: dict[date, dict[tuple[date, int], float]],
+    measured_rw_shares: dict[date, dict[tuple[date, int], float]],
     start_date: date,
     days: int,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
@@ -524,7 +565,7 @@ def _build_daily_productivity(
     total_objects = 0
     total_submitted = 0
     total_unsubmitted_cvat = 0
-    measured_objects = 0
+    measured_objects_exact = 0.0
     total_hours = 0.0
     active_days = 0
     for i in range(days):
@@ -544,10 +585,12 @@ def _build_daily_productivity(
         hrs = min(24.0, _merged_hours(fp_iv + rw_iv))
 
         fp_measured = sum(
-            cnt for jid, cnt in out["fp_by_job"].get(d, {}).items() if jid in measured_fp_jobs.get(d, set())
+            out["fp_by_job"].get(src_day, {}).get(jid, 0) * share
+            for (src_day, jid), share in measured_fp_shares.get(d, {}).items()
         )
         rw_measured = sum(
-            cnt for jid, cnt in out["rw_by_job"].get(d, {}).items() if jid in measured_rw_jobs.get(d, set())
+            out["rw_by_job"].get(src_day, {}).get(jid, 0) * share
+            for (src_day, jid), share in measured_rw_shares.get(d, {}).items()
         )
 
         if day_total > 0:
@@ -558,11 +601,11 @@ def _build_daily_productivity(
         if hrs > 0:
             total_hours += hrs
             if fp_hrs > 0:
-                measured_objects += fp_measured
+                measured_objects_exact += fp_measured
             if rw_hrs > 0:
-                measured_objects += rw_measured
+                measured_objects_exact += rw_measured
 
-        day_measured = (fp_measured if fp_hrs > 0 else 0) + (rw_measured if rw_hrs > 0 else 0)
+        day_measured = round((fp_measured if fp_hrs > 0 else 0.0) + (rw_measured if rw_hrs > 0 else 0.0))
         daily_productivity.append({
             "date": d.isoformat(),
             "label": d.strftime("%d/%m"),
@@ -581,7 +624,7 @@ def _build_daily_productivity(
         "total_objects": total_objects,
         "total_submitted": total_submitted,
         "total_unsubmitted_cvat": total_unsubmitted_cvat,
-        "measured_objects": measured_objects,
+        "measured_objects": round(measured_objects_exact),
         "total_hours": total_hours,
         "active_days": active_days,
     }
@@ -703,6 +746,13 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
         current_rank, previous_rank, total_annotators = _compute_annotator_ranks(
             project, user, start_date, today, prev_start_date
         )
+        timings = workflow_timings(project, start_dt, now, submit_actor=user)
+        rc = timings["rework_cycle"]
+        rework_cycle = {
+            "median_hours": rc["median_hours"],
+            "mean_hours": rc["mean_hours"],
+            "count": rc["count"],
+        }
 
         return Response({
             "range": range_key,
@@ -743,6 +793,7 @@ class AnnotatorAnalyticsView(ProjectScopedViewMixin, APIView):
                 "total_annotators": total_annotators,
                 "previous_rank": previous_rank,
             },
+            "rework_cycle": rework_cycle,
             "daily_productivity": daily_productivity,
             "weekly_forecast_series": weekly_series,
         })

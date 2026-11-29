@@ -48,7 +48,7 @@ extraPaths = ["backend"]
 typeCheckingMode = "standard"
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py314"
 line-length = 120
 src = ["backend", "e2e"]
 extend-exclude = ["**/migrations"]
