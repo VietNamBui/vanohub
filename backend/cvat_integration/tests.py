@@ -1722,3 +1722,54 @@ class Phase1CvatHardeningRegressionTests(TestCase):
         self.assertEqual(labels, fake_labels)
         mock_cls.assert_called_once_with(organization=self.f.project.cvat_org_slug)
         mock_client.list_project_labels.assert_called_once_with(self.f.dataset.cvat_project_id)
+
+    def test_sync_batch_populates_checked_object_count_for_sample_frames_only(self) -> None:
+        from quality.models import AuditSample
+        from quality.qc2 import ensure_qc2_sample
+
+        self.f.batch.cvat_task_id = 5500
+        self.f.batch.qc2_confirmed_by = self.f.pm
+        self.f.batch.qc2_confirmed_at = timezone.now()
+        self.f.batch.save(update_fields=["cvat_task_id", "qc2_confirmed_by", "qc2_confirmed_at"])
+
+        job = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=5501,
+            frame_count=10,
+            total_rework_rounds=1,
+            rework_round=1,
+        )
+
+        class FrameAwareClient(CvatClient):
+            def __init__(self) -> None:
+                pass
+
+            def list_task_jobs(self, task_id: int) -> list[dict]:
+                return [
+                    {
+                        "id": 5501,
+                        "type": "annotation",
+                        "stage": "acceptance",
+                        "state": "in progress",
+                        "start_frame": 0,
+                        "stop_frame": 9,
+                        "assignee": {"id": 999},
+                    }
+                ]
+
+            def count_job_objects(self, job_id: int, *, start_frame=None, stop_frame=None, included_frames=None, allow_missing_meta=False) -> int:
+                if included_frames is None:
+                    return 25
+                return len(list(included_frames)) * 2
+
+        sync.sync_batch(self.f.batch, self.f.pm, client=FrameAwareClient(), count_objects=True)
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.PENDING_QC2)
+        self.assertEqual(job.first_qc1_result, "")
+        sample = AuditSample.objects.filter(job=job).first() or ensure_qc2_sample(job)
+        assert sample is not None
+        sample.refresh_from_db()
+        self.assertTrue(sample.frames)
+        self.assertEqual(sample.checked_object_count, len(sample.frames) * 2)

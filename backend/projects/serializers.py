@@ -446,7 +446,13 @@ class DeliverySerializer(ProjectScopedSerializer):
     is_on_time = serializers.SerializerMethodField()
     delivered_by = UserBriefSerializer(read_only=True)
     delivered_at = RFC3339DateTimeField(read_only=True)
-    job_count = serializers.IntegerField(source="batch.jobs.count", read_only=True)
+    job_count = serializers.SerializerMethodField()
+
+    def get_job_count(self, delivery: Delivery) -> int:
+        annotated = getattr(delivery, "job_count", None)
+        if isinstance(annotated, int):
+            return annotated
+        return delivery.batch.jobs.count()
 
     class Meta(ModelMetaBase):
         model = Delivery

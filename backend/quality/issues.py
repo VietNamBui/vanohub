@@ -451,9 +451,18 @@ def upsert_job_issues(
     for comment in snapshot.comments:
         comments_by_issue[comment.issue].append(comment)
 
-    cvat_user_map: dict[int, User] = {
-        acc.cvat_user_id: acc.user for acc in CvatAccount.objects.select_related("user")
+    needed_cvat_ids = {
+        *(ci.owner.id for ci in snapshot.issues if ci.owner is not None),
+        *(c.owner.id for c in snapshot.comments if c.owner is not None),
     }
+    cvat_user_map: dict[int, User] = (
+        {
+            acc.cvat_user_id: acc.user
+            for acc in CvatAccount.objects.select_related("user").filter(cvat_user_id__in=needed_cvat_ids)
+        }
+        if needed_cvat_ids
+        else {}
+    )
     ann_ids, qc1_ids, qc2_ids = get_stage_history(job)
     stage_history = (ann_ids, qc1_ids, qc2_ids)
 

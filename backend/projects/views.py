@@ -4,7 +4,8 @@ from datetime import timedelta
 from typing import Any, cast
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Max, Prefetch, Q
+from django.db.models import Count, F, IntegerField, Max, OuterRef, Prefetch, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
@@ -20,7 +21,7 @@ from accounts.permissions import CAPABILITY_ROLES, Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.client import CvatError
+from cvat_integration.client import CvatError, sanitize_cvat_gateway_error
 from cvat_integration.sync import dataset_labels, sync_organization
 from jobs.models import ACTIVE_ANNOTATOR_STATUSES, OPEN_STATUSES, STAGE_STATUSES, Job, JobStatus
 from quality.issues import acceptance_blocking_batch_ids, acceptance_blocking_issues_for_jobs
@@ -692,7 +693,7 @@ class DatasetViewSet(
         try:
             return Response({"labels": dataset_labels(dataset)})
         except CvatError as exc:
-            return Response({"labels": [], "detail": str(exc)})
+            return Response({"labels": [], "detail": sanitize_cvat_gateway_error(exc)})
 
     def _set_dataset_status(self, request, pk, new_status, action_name):
         try:
@@ -730,8 +731,28 @@ class ProjectCvatSyncView(ProjectScopedViewMixin, APIView):
         try:
             result = sync_organization(self.project, actor=request.user, count_objects=count_objects)
         except CvatError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+            return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(result)
+
+
+def _batch_job_count_sq(extra_filter: Q | None = None) -> Coalesce:
+    qs = Job.objects.filter(batch_id=OuterRef("pk"))
+    if extra_filter is not None:
+        qs = qs.filter(extra_filter)
+    return Coalesce(
+        Subquery(qs.order_by().values("batch_id").annotate(c=Count("id")).values("c")[:1]),
+        Value(0),
+        output_field=IntegerField(),
+    )
+
+
+def _batch_pending_sample_count_sq() -> Coalesce:
+    qs = AuditSample.objects.filter(audit__batch_id=OuterRef("pk"), result=AuditSample.Result.PENDING)
+    return Coalesce(
+        Subquery(qs.order_by().values("audit__batch_id").annotate(c=Count("id")).values("c")[:1]),
+        Value(0),
+        output_field=IntegerField(),
+    )
 
 
 class BatchViewSet(
@@ -757,18 +778,14 @@ class BatchViewSet(
             Batch.objects.filter(project=self.project)
             .select_related("team", "dataset", "qc2_confirmed_by")
             .annotate(
-                job_count=Count("jobs", distinct=True),
-                done_count=Count("jobs", filter=Q(jobs__status__in=done), distinct=True),
-                qc1_passed_count=Count("jobs", filter=Q(jobs__status=JobStatus.QC1_PASSED), distinct=True),
-                blocking_qc2_count=Count("jobs", filter=Q(jobs__status__in=BLOCKING_QC2_STATUSES), distinct=True),
-                pending_qc2_count=Count("jobs", filter=Q(jobs__status=JobStatus.PENDING_QC2), distinct=True),
-                escalated_count=Count("jobs", filter=Q(jobs__is_escalated=True), distinct=True),
-                locked_jobs=Count("jobs", filter=Q(jobs__is_locked=True), distinct=True),
-                pending_qc2_samples=Count(
-                    "audits__samples",
-                    filter=Q(audits__samples__result=AuditSample.Result.PENDING),
-                    distinct=True,
-                ),
+                job_count=_batch_job_count_sq(),
+                done_count=_batch_job_count_sq(Q(status__in=done)),
+                qc1_passed_count=_batch_job_count_sq(Q(status=JobStatus.QC1_PASSED)),
+                blocking_qc2_count=_batch_job_count_sq(Q(status__in=BLOCKING_QC2_STATUSES)),
+                pending_qc2_count=_batch_job_count_sq(Q(status=JobStatus.PENDING_QC2)),
+                escalated_count=_batch_job_count_sq(Q(is_escalated=True)),
+                locked_jobs=_batch_job_count_sq(Q(is_locked=True)),
+                pending_qc2_samples=_batch_pending_sample_count_sq(),
             )
             .order_by("dataset__name", "name")
         )
@@ -1022,7 +1039,22 @@ class DeliveryViewSet(
     }
 
     def get_queryset(self) -> Any:
-        return Delivery.objects.filter(project=self.project).select_related("batch__dataset", "delivered_by")
+        job_count_sq = Coalesce(
+            Subquery(
+                Job.objects.filter(batch_id=OuterRef("batch_id"))
+                .order_by()
+                .values("batch_id")
+                .annotate(c=Count("id"))
+                .values("c")[:1]
+            ),
+            Value(0),
+            output_field=IntegerField(),
+        )
+        return (
+            Delivery.objects.filter(project=self.project)
+            .select_related("batch__dataset", "delivered_by")
+            .annotate(job_count=job_count_sq)
+        )
 
     def get_object(self) -> Any:
         lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
@@ -1037,24 +1069,27 @@ class DeliveryViewSet(
         """Các task chưa bàn giao + mức độ sẵn sàng + trạng thái hạn bàn giao (DH07)."""
         now = timezone.now()
         soon_cutoff = now + timedelta(hours=24)
+        in_progress_audits_sq = Coalesce(
+            Subquery(
+                Audit.objects.filter(batch_id=OuterRef("pk"), status=Audit.Status.IN_PROGRESS)
+                .order_by()
+                .values("batch_id")
+                .annotate(c=Count("id"))
+                .values("c")[:1]
+            ),
+            Value(0),
+            output_field=IntegerField(),
+        )
         batches = list(
             Batch.objects.filter(project=self.project)
             .exclude(status=DataStatus.DELIVERED)
             .select_related("dataset")
             .annotate(
-                job_count=Count("jobs", distinct=True),
-                approved_count=Count("jobs", filter=Q(jobs__status=JobStatus.APPROVED), distinct=True),
-                locked_jobs=Count("jobs", filter=Q(jobs__is_locked=True), distinct=True),
-                pending_qc2_samples=Count(
-                    "audits__samples",
-                    filter=Q(audits__samples__result=AuditSample.Result.PENDING),
-                    distinct=True,
-                ),
-                in_progress_audits=Count(
-                    "audits",
-                    filter=Q(audits__status=Audit.Status.IN_PROGRESS),
-                    distinct=True,
-                ),
+                job_count=_batch_job_count_sq(),
+                approved_count=_batch_job_count_sq(Q(status=JobStatus.APPROVED)),
+                locked_jobs=_batch_job_count_sq(Q(is_locked=True)),
+                pending_qc2_samples=_batch_pending_sample_count_sq(),
+                in_progress_audits=in_progress_audits_sq,
             )
         )
         blocking_by_batch: dict[int, int] = defaultdict(int)

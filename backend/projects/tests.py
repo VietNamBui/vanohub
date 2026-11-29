@@ -1276,3 +1276,45 @@ class Phase1HardeningAndP2Tests(TestCase):
                 note="Tạm dừng kiểm tra dữ liệu",
             ).exists()
         )
+
+    def test_permission_matrix_dataset_retrieve_cvat_sync_and_viewset_guards(self):
+        ann1_client = self.f.client(self.f.ann1)
+        outsider = self.f.client(make_user("matrix_outsider"))
+        # PermissionMatrixView: project members allowed (Cap.VIEW_PROJECT), outsiders get 404
+        self.assertEqual(self.pm.get(self.f.url("permission-matrix/")).status_code, 200)
+        self.assertEqual(ann1_client.get(self.f.url("permission-matrix/")).status_code, 200)
+        self.assertEqual(outsider.get(self.f.url("permission-matrix/")).status_code, 404)
+
+        # DatasetViewSet.retrieve + invalid pk -> 404
+        self.assertEqual(self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/")).status_code, 200)
+        self.assertEqual(self.pm.patch(self.f.url("deliveries/not-an-id/"), {}, format="json").status_code, 404)
+        self.assertEqual(self.pm.get(self.f.url("activity/not-an-id/")).status_code, 404)
+
+        # ProjectCvatSyncView sanitizes internal CVAT URL on 502 and blocks non-PM
+        self.assertEqual(ann1_client.post(self.f.url("cvat-sync/"), {}, format="json").status_code, 403)
+        from cvat_integration.client import CvatError
+
+        with patch("projects.views.sync_organization", side_effect=CvatError("Loi tai http://10.88.1.9:8080/api token=abc123")):
+            err_res = self.pm.post(self.f.url("cvat-sync/"), {"count_objects": False}, format="json")
+        self.assertEqual(err_res.status_code, 502)
+        self.assertNotIn("10.88.1.9", err_res.data["detail"])
+        self.assertNotIn("abc123", err_res.data["detail"])
+
+        # MarkNotificationsReadView rejects non-mapping JSON and hides non-visible team announcements
+        self.assertEqual(ann1_client.post(self.f.url("notifications/mark-read/"), ["bad"], format="json").status_code, 400)
+        team_qc = Team.objects.create(project=self.f.project, name="Team QC")
+        hidden_ann = Announcement.objects.create(
+            project=self.f.project,
+            sender=self.f.pm,
+            target_team=team_qc,
+            content="Noi bo QC",
+        )
+        mark_hidden = ann1_client.post(
+            self.f.url("notifications/mark-read/"),
+            {"notification_id": f"ann-{hidden_ann.id}"},
+            format="json",
+        )
+        self.assertEqual(mark_hidden.status_code, 200)
+        self.assertEqual(mark_hidden.data["updated"], 0)
+        team_qc.delete()
+        self.assertFalse(Announcement.objects.filter(pk=hidden_ann.pk).exists())

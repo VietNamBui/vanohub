@@ -943,3 +943,50 @@ class AnalyticsBugFixTests(TestCase):
             self.pm.get(self.f.url("overview/?date_from=2026-11-27&date_to=2026-11-20")).status_code,
             400,
         )
+
+    def test_analytics_permissions_live_cl_metrics_qc1_missed_fail_only_and_kpi_scaling(self) -> None:
+        # 403 RBAC isolation checks
+        self.assertEqual(self.ann1.get(self.f.url("team-ranking/")).status_code, 403)
+        self.assertEqual(self.ann1.get(self.f.url("member-performance/")).status_code, 403)
+        self.assertEqual(self.ann1.get(self.f.url("qc2-summary/")).status_code, 403)
+
+        # Scaling kpi_qc1_target & kpi_qc2_target by active reviewer count when scope=project
+        self.f.project.kpi_qc1_target = 5
+        self.f.project.kpi_qc2_target = 3
+        self.f.project.save(update_fields=["kpi_qc1_target", "kpi_qc2_target"])
+        make_user("qc1_extra", Role.QC1, project=self.f.project)
+        make_user("qc2_extra", Role.QC2, project=self.f.project)
+        self.assertEqual(self.pm.get(self.f.url("qc1-summary/?scope=project")).data["kpi_target"], 10)
+        self.assertEqual(self.pm.get(self.f.url("qc2-summary/?scope=project")).data["kpi_target"], 6)
+
+        # CL02 / CL05 / CL11 live computation from AuditSample.checked_object_count and FAIL-only qc1_missed_errors
+        job_cvat = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10, cvat_job_id=8801)
+        sample = ensure_qc2_sample(job_cvat)
+        assert sample is not None
+        self.assertEqual(
+            self.qc2.post(
+                self.f.url(f"audit-samples/{sample.id}/reject/"),
+                {
+                    "errors": [
+                        {"category": self.f.category.id, "frame_number": 1, "cvat_object_id": 11, "severity": "major", "verdict": "fail"},
+                        {"category": self.f.category.id, "frame_number": 2, "cvat_object_id": 12, "severity": "minor", "verdict": "edge"},
+                    ]
+                },
+                format="json",
+            ).status_code,
+            200,
+        )
+        AuditSample.objects.filter(pk=sample.pk).update(checked_object_count=10)
+
+        qc2_sum = self.qc2.get(self.f.url("qc2-summary/?scope=mine")).data
+        self.assertEqual(qc2_sum["qc1_missed_errors"], 1)
+        self.assertEqual(qc2_sum["quality_cl"]["status"], "ok")
+        self.assertEqual(qc2_sum["quality_cl"]["value"], 80.0)
+        self.assertEqual(qc2_sum["defect_error_rate"]["value"], 10.0)
+        self.assertEqual(qc2_sum["defect_rate_by_severity"]["value"]["major"], 10.0)
+        self.assertEqual(qc2_sum["defect_rate_by_severity"]["value"]["minor"], 0.0)
+
+        ov = self.pm.get(self.f.url("overview/")).data
+        self.assertEqual(ov["metrics"]["quality_cl"]["status"], "ok")
+        self.assertEqual(ov["metrics"]["quality_cl"]["value"], 80.0)
+        self.assertEqual(ov["metrics"]["defect_error_rate"]["value"], 10.0)

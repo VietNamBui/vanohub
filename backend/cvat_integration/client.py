@@ -24,6 +24,8 @@ from django.conf import settings
 from pydantic import BaseModel
 from pydantic import ValidationError as PydanticValidationError
 
+from config.settings import redact_secrets
+
 from .schemas import (
     CvatAboutPayload,
     CvatAnnotationsPayload,
@@ -51,6 +53,15 @@ class CvatError(Exception):
 
 class CvatNotFoundError(CvatError):
     """Tài nguyên không còn tồn tại trên CVAT (HTTP 404)."""
+
+
+_URL_RE = re.compile(r"https?://[^\s,;:]+")
+
+
+def sanitize_cvat_gateway_error(exc: CvatError) -> str:
+    """Redact secrets and internal CVAT URLs before returning a 502 error detail to API callers."""
+    redacted = redact_secrets(str(exc))
+    return _URL_RE.sub("[CVAT]", redacted)
 
 
 def _validate_model[ModelT: BaseModel](model_cls: type[ModelT], payload: Any, label: str) -> ModelT:

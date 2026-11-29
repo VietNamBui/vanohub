@@ -4,6 +4,7 @@ from typing import Any, cast
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.views.decorators.debug import sensitive_post_parameters
 from rest_framework import status as http_status
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -14,7 +15,7 @@ from accounts.models import User
 from projects.models import ActivityLog, Project
 
 from .assignee import _close_quietly, jobs_held_by, push_assignees
-from .client import CvatClient, CvatError
+from .client import CvatClient, CvatError, sanitize_cvat_gateway_error
 from .models import CvatAccount
 from .sync import sync_organizations, sync_organizations_quietly
 
@@ -81,6 +82,7 @@ def _log(user: User, action: str, **extra: Any) -> None:
         ActivityLog.record(project=project, actor=user, action=action, target=user, after=extra or None)
 
 
+@sensitive_post_parameters("token")
 @api_view(["GET", "POST", "DELETE"])
 def link(request: Request) -> Response:
     """/api/cvat/link/ — liên kết tài khoản CVAT của CHÍNH người đang đăng nhập.
@@ -201,4 +203,5 @@ def sync_organizations_view(request: Request) -> Response:
         result = sync_organizations(user)
         return Response(_filter_sync_result_for_user(user, result))
     except CvatError as exc:
-        return Response({"detail": str(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
+        logger.warning("CVAT org sync failed: %s", exc)
+        return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)

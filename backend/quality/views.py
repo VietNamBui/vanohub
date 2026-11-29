@@ -17,7 +17,7 @@ from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.client import CvatError
+from cvat_integration.client import CvatError, sanitize_cvat_gateway_error
 from jobs.models import (
     ACTIVE_ANNOTATOR_STATUSES,
     OPEN_STATUSES,
@@ -1037,7 +1037,7 @@ class JobIssueViewSet(
                 max_duration_seconds=30.0,
             )
         except CvatError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+            return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(
             {
                 "job": result["job"],

@@ -210,6 +210,9 @@ class AuditSample(models.Model):
 
     class Meta:
         ordering = ["id"]
+        indexes = [
+            models.Index(fields=["auditor", "result"]),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["job"],
@@ -469,6 +472,9 @@ class ReviewError(models.Model):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["job", "is_voided", "stage"]),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(verdict__in=["fail", "edge"]),

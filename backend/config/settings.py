@@ -266,7 +266,7 @@ _JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{
 _KV_SECRET_RE = re.compile(
     r'(?i)([\'"]?\b(?:password|current_password|new_password|initial_password_encrypted|'
     r'secret_key|django_secret_key|cvat_access_token|cvat_password|postgres_password|'
-    r'credential_encryption_keys|access_token|refresh_token)\b[\'"]?\s*[:=]\s*)'
+    r'credential_encryption_keys|access_token|refresh_token|token)\b[\'"]?\s*[:=]\s*)'
     r'(\'[^\']*\'|"[^"]*"|[^\s,;}\]]+)'
 )
 

@@ -8,6 +8,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from config.settings import redact_secrets
 from cvat_integration.models import CvatAccount
 from projects.models import Project
 
@@ -360,3 +361,28 @@ class SecurityAndBoundaryTests(TestCase):
         self.assertEqual(down.status_code, 503)
         self.assertEqual(down.json(), {"status": "error", "database": "unavailable"})
         self.assertEqual(down["Cache-Control"], "no-store")
+
+    def test_token_refresh_and_logout_revoke_session_and_redact_token_kv(self):
+        client = APIClient()
+        self.pm.set_password("PmStrong#123")
+        self.pm.save(update_fields=["password"])
+        login_res = client.post(
+            reverse("token_obtain_pair"),
+            {"username": self.pm.username, "password": "PmStrong#123"},
+            format="json",
+        )
+        self.assertEqual(login_res.status_code, 200)
+        refresh_res = client.post(
+            reverse("token_refresh"),
+            {"refresh": login_res.json()["refresh"]},
+            format="json",
+        )
+        self.assertEqual(refresh_res.status_code, 200)
+        access_tok = refresh_res.json()["access"]
+
+        auth_client = APIClient()
+        auth_client.credentials(HTTP_AUTHORIZATION=f"Bearer {access_tok}")
+        logout_res = auth_client.post(reverse("logout"), {}, format="json")
+        self.assertEqual(logout_res.status_code, 204)
+        self.assertEqual(auth_client.get(reverse("me")).status_code, 401)
+        self.assertNotIn("secret-pat-val", redact_secrets("token=secret-pat-val"))

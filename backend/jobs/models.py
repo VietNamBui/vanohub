@@ -317,11 +317,13 @@ class DailyOutputRecord(models.Model):
         id: int
         project_id: int
         job_id: int
-        user_id: int
+        user_id: int | None
 
     project = models.ForeignKey("projects.Project", on_delete=models.CASCADE, related_name="daily_outputs")
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="daily_outputs")
-    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="daily_outputs")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="daily_outputs"
+    )
     work_date = models.DateField(help_text="Ngày làm việc theo múi giờ nghiệp vụ Việt Nam")
     is_rework = models.BooleanField(default=False)
     rework_round = models.PositiveSmallIntegerField(default=0)

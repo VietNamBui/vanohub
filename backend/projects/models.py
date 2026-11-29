@@ -248,7 +248,7 @@ class Delivery(models.Model):
         delivered_by_id: int | None
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="deliveries")
-    batch = models.ForeignKey(Batch, on_delete=models.PROTECT, related_name="deliveries")
+    batch = models.ForeignKey(Batch, on_delete=models.RESTRICT, related_name="deliveries")
     recipient = models.CharField(max_length=200, blank=True, default="", help_text="Người nhận / khách hàng")
     output_path = models.CharField(max_length=500, blank=True, default="", help_text="Đường dẫn đầu ra / link bàn giao")
     note = models.TextField(blank=True)
@@ -294,6 +294,7 @@ class ActivityLog(models.Model):
         indexes = [
             models.Index(fields=["project", "-created_at"]),
             models.Index(fields=["project", "action", "created_at"]),
+            models.Index(fields=["job", "action"]),
         ]
 
     def __str__(self):
@@ -327,7 +328,7 @@ class Announcement(models.Model):
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="announcements")
     sender = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     target_roles = models.JSONField(default=list, blank=True, help_text="Rỗng = mọi vai trò")
-    target_team = models.ForeignKey("teams.Team", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    target_team = models.ForeignKey("teams.Team", on_delete=models.CASCADE, null=True, blank=True, related_name="+")
     content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -421,7 +422,10 @@ class UserNotification(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-id"]
-        indexes = [models.Index(fields=["recipient", "project", "is_read"])]
+        indexes = [
+            models.Index(fields=["recipient", "project", "is_read"]),
+            models.Index(fields=["recipient", "project", "is_pinned_pending", "-created_at"]),
+        ]
 
     def __str__(self):
         return f"{self.recipient} · {self.title}"
