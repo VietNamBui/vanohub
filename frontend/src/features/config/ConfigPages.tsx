@@ -8,10 +8,10 @@ import {
   Badge, Button, CancelButton, Card, EmptyRow, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Person, Segmented, Select, Table, Td, Th, Toggle,
 } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
-import { listOrgMembers } from '../people/api'
+import { listOrgMembers, updateOrgMember } from '../people/api'
 import { PositionBadges } from '../people/components'
 import {
-  addMemberRole, getCvatStatus, getSettings, listCvatOutbox, listProjects, retryCvatOutbox, syncProjectWithCvat,
+  getCvatStatus, getSettings, listCvatOutbox, listProjects, retryCvatOutbox, syncProjectWithCvat,
   updateProject, updateSettings,
 } from '../projects/api'
 import { useProject } from '../projects/projectContext'
@@ -201,6 +201,46 @@ export function KpiPage() {
                 <NumberField label='Audit "Không đạt" khi tỉ lệ lỗi >' unit="%" max={100} value={v.audit_fail_error_rate ?? 0} onChange={(n) => s.set('audit_fail_error_rate', n)} />
                 <NumberField label="Cảnh báo khi bị trả về ≥" unit="lần/job" min={1} value={v.max_rework_rounds} onChange={(n) => s.set('max_rework_rounds', n)} />
                 <NumberField label="Quá tải khi giữ ≥" unit="job" min={1} value={v.overload_job_threshold ?? 1} onChange={(n) => s.set('overload_job_threshold', n)} />
+              </div>
+            </Card>
+            <Card title="Ngưỡng cổng bàn giao (CL12)">
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field
+                  label={<span className="font-normal">Ngưỡng Quality CL tối thiểu (%)</span>}
+                  hint="Bắt buộc đạt (CL11 ≥ ngưỡng) khi bàn giao task; để trống nếu không giới hạn (0–100)."
+                >
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    placeholder="VD: 95.00"
+                    value={v.quality_cl_threshold ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim()
+                      s.set('quality_cl_threshold', raw === '' ? null : raw)
+                    }}
+                    className="bg-[#F4F3F4]"
+                  />
+                </Field>
+                <Field
+                  label={<span className="font-normal">Ngưỡng Defect error rate tối đa (%)</span>}
+                  hint="Bắt buộc đạt (CL02 ≤ ngưỡng) khi bàn giao task; để trống nếu không giới hạn (0–100)."
+                >
+                  <Input
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    placeholder="VD: 5.00"
+                    value={v.defect_rate_threshold ?? ''}
+                    onChange={(e) => {
+                      const raw = e.target.value.trim()
+                      s.set('defect_rate_threshold', raw === '' ? null : raw)
+                    }}
+                    className="bg-[#F4F3F4]"
+                  />
+                </Field>
               </div>
             </Card>
             <Card title="Giới hạn WIP &amp; Phân bổ tự động">
@@ -501,7 +541,15 @@ export function CvatIntegrationPage() {
                           <PositionBadges roles={m.direct_roles} />
                           {missing.length > 0 && !m.direct_roles.includes('project_manager') && (
                             <select aria-label="Thêm vai trò" value="" className="h-6 w-6 cursor-pointer appearance-none rounded-md border border-[#E3E2E3] bg-white text-center text-sm"
-                                    onChange={async (e) => { await run(() => addMemberRole(orgId, m.user.id, e.target.value as 'qc1'), 'Đã thêm vai trò'); members.retry() }}>
+                                    onChange={async (e) => {
+                                      const nextRole = e.target.value as 'annotator' | 'qc1' | 'qc2'
+                                      if (!nextRole) return
+                                      await run(
+                                        () => updateOrgMember(orgId, m.user.id, { roles: [...new Set([...m.direct_roles, nextRole])] }),
+                                        'Đã thêm vai trò',
+                                      )
+                                      members.retry()
+                                    }}>
                               <option value="">+</option>
                               {missing.map((r) => <option key={r} value={r}>{r === 'annotator' ? 'Anno' : r.toUpperCase()}</option>)}
                             </select>

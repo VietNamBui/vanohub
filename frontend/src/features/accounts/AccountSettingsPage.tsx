@@ -12,7 +12,7 @@ import type { Role } from '../../shared/types/roles'
 import { changePassword, updateCurrentUser } from '../auth/api'
 import type { CurrentUser, UserProjectScope } from '../auth/types'
 import { useAuth } from '../auth/useAuth'
-import AnnotatorBreadcrumb from '../jobs/components/AnnotatorBreadcrumb'
+import ProjectBreadcrumb from '../../shared/components/ui/ProjectBreadcrumb'
 
 type SettingsTab = 'profile' | 'security' | 'notifications'
 
@@ -59,7 +59,7 @@ export default function AccountSettingsPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-290 flex-col gap-6 px-6 py-7">
-      <AnnotatorBreadcrumb projectId={projectId} items={[{ label: 'Cài đặt tài khoản' }]} />
+      <ProjectBreadcrumb projectId={projectId} items={[{ label: 'Cài đặt tài khoản' }]} />
 
       <header>
         <h1 className="text-display-xs font-semibold text-primary">Cài đặt tài khoản</h1>

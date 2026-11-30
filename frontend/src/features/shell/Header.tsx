@@ -23,9 +23,17 @@ import { ago, initials } from '../../shared/ui/format'
 import { POPOVER_ANIM } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
 import { useAuth } from '../auth/useAuth'
-import { listProjects } from '../projects/api'
+import { listProjects, markProjectNotificationsRead } from '../projects/api'
 import type { ProjectDetail } from '../projects/types'
-import { alertPath, listAlerts, searchOrg, type AlertKind, type SearchResult } from './api'
+import {
+  alertPath,
+  isAlertRead,
+  listAlerts,
+  parsePersistedNotificationId,
+  searchOrg,
+  type AlertKind,
+  type SearchResult,
+} from './api'
 
 const POPOVER = `rounded-2xl border border-[#ECEBEC] bg-white shadow-lg outline-none ${POPOVER_ANIM}`
 /** Phản hồi khi rê / bấm nút trên thanh trên cùng: nổi nhẹ, lún khi bấm, vòng sáng khi menu đang mở. */
@@ -201,7 +209,7 @@ export function AlertsBell({ orgId }: { orgId: number }) {
   }, [])
 
   const alerts = useMemo(() => data ?? [], [data])
-  const unread = alerts.filter((a) => !read.has(a.key))
+  const unread = alerts.filter((a) => !isAlertRead(a, read))
   const save = (next: Set<string>) => {
     setRead(next)
     try {
@@ -222,7 +230,14 @@ export function AlertsBell({ orgId }: { orgId: number }) {
             <>
               <div className="flex items-center justify-between px-5 pt-4">
                 <h3 className="text-xl font-bold">Thông báo</h3>
-                <button type="button" className="text-sm font-semibold text-[#1570EF]" onClick={() => save(new Set([...read, ...alerts.map((a) => a.key)]))}>
+                <button
+                  type="button"
+                  className="text-sm font-semibold text-[#1570EF]"
+                  onClick={() => {
+                    save(new Set([...read, ...alerts.map((a) => a.key)]))
+                    void markProjectNotificationsRead(orgId).catch(() => {})
+                  }}
+                >
                   Đánh dấu đã đọc
                 </button>
               </div>
@@ -239,9 +254,18 @@ export function AlertsBell({ orgId }: { orgId: number }) {
                 {shown.length === 0 && <p className="p-6 text-center text-sm text-[#6B6B6B]">Không có thông báo.</p>}
                 {shown.map((alert) => {
                   const style = ALERT_STYLE[alert.kind] ?? FALLBACK_ALERT_STYLE
+                  const alertRead = isAlertRead(alert, read)
                   return (
                     <button key={alert.key} type="button"
-                            onClick={() => { save(new Set([...read, alert.key])); close(); navigate(`/projects/${orgId}/${alertPath(alert)}`) }}
+                            onClick={() => {
+                              save(new Set([...read, alert.key]))
+                              const persistedId = parsePersistedNotificationId(alert.key)
+                              if (persistedId != null && !alert.is_read) {
+                                void markProjectNotificationsRead(orgId, persistedId).catch(() => {})
+                              }
+                              close()
+                              navigate(`/projects/${orgId}/${alertPath(alert)}`)
+                            }}
                             className="flex w-full items-start gap-3 border-b border-[#F1F0F1] px-5 py-3.5 text-left hover:bg-[#FAFAFA]">
                       <span className={cx('flex size-10 shrink-0 items-center justify-center rounded-full', style.tone)}>{style.icon}</span>
                       <span className="min-w-0 flex-1">
@@ -251,7 +275,7 @@ export function AlertsBell({ orgId }: { orgId: number }) {
                           <span className="shrink-0">{ago(alert.at)}</span>
                         </span>
                       </span>
-                      {!read.has(alert.key) && <span className="mt-2 size-2 shrink-0 rounded-full bg-[#1570EF]" />}
+                      {!alertRead && <span className="mt-2 size-2 shrink-0 rounded-full bg-[#1570EF]" />}
                     </button>
                   )
                 })}

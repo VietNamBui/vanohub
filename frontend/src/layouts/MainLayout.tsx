@@ -1,16 +1,14 @@
 import { ChevronDown, Folder, HelpCircle, Key01, Link03, LogOut01, SearchLg, Settings01, User01 } from '@untitledui/icons'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link, Outlet, useMatch, useNavigate } from 'react-router'
+import { Link, Outlet, useNavigate } from 'react-router'
 import ChangePasswordDialog from '../features/auth/ChangePasswordDialog'
 import { useAuth } from '../features/auth/useAuth'
 import { listProjects } from '../features/projects/api'
-import ProjectSwitcher from '../features/projects/components/ProjectSwitcher'
 import RoleBadges from '../shared/components/RoleBadges'
 import { useRequest } from '../shared/hooks/useRequest'
 import { ROLE_LABELS, type Role } from '../shared/types/roles'
 import NotificationBell from './NotificationBell'
 import QuickSearchModal from './QuickSearchModal'
-import { ShellContext, type ProjectCapabilitiesState } from './ShellContext'
 import SupportCenterDrawer from './SupportCenterDrawer'
 
 function getInitials(name?: string) {
@@ -21,28 +19,21 @@ function getInitials(name?: string) {
 }
 
 /**
- * Khung chung sau khi đăng nhập (72px topbar + Quick Search ⌘K + Thông báo Drawer + User Menu).
+ * Khung chung ngoài organization (72px topbar + Quick Search ⌘K + Thông báo Drawer + User Menu).
  */
 export default function MainLayout() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
-  const projectMatch = useMatch('/projects/:projectId/*')
-  const projectId = projectMatch ? Number(projectMatch.params.projectId) : null
   const { data: projects } = useRequest(
-    `header-projects:${user?.id ?? 0}:${user?.projects?.length ?? user?.role_assignments.length ?? 0}:${projectId ?? 'all'}`,
+    `header-projects:${user?.id ?? 0}:${user?.projects?.length ?? user?.role_assignments.length ?? 0}`,
     listProjects,
   )
-  const scopedProjects = useMemo(
-    () => (projects ?? []).filter((p) => projectId === null || p.id === projectId),
-    [projects, projectId],
-  )
-  const currentProject = (projects ?? []).find((p) => p.id === projectId) ?? null
+  const scopedProjects = useMemo(() => projects ?? [], [projects])
 
   const [searchOpen, setSearchOpen] = useState(false)
   const [supportOpen, setSupportOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [changingPassword, setChangingPassword] = useState(false)
-  const [projectCapabilities, setProjectCapabilities] = useState<ProjectCapabilitiesState | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
   const displayName =
@@ -60,8 +51,8 @@ export default function MainLayout() {
     return scopedRoles.map((r) => ROLE_LABELS[r]).slice(0, 2).join(' · ')
   }, [scopedRoles])
 
-  const settingsPath = projectId ? `/projects/${projectId}/account/settings` : '/account/settings'
-  const cvatLinkPath = projectId ? `/projects/${projectId}/cvat-link` : '/cvat-link'
+  const settingsPath = '/account/settings'
+  const cvatLinkPath = '/cvat-link'
 
   // Phím tắt toàn cục: ⌘K / Ctrl+K mở tìm kiếm nhanh; Alt+Shift+Q đăng xuất (bỏ qua khi đang gõ).
   useEffect(() => {
@@ -106,20 +97,8 @@ export default function MainLayout() {
     }
   }, [menuOpen])
 
-  const shellValue = useMemo(
-    () => ({
-      projectId,
-      projectCapabilities,
-      setProjectCapabilities,
-      openSearch: () => setSearchOpen(true),
-      openSupport: () => setSupportOpen(true),
-    }),
-    [projectId, projectCapabilities],
-  )
-
   return (
-    <ShellContext.Provider value={shellValue}>
-      <div className="flex min-h-screen flex-col bg-secondary">
+    <div className="flex min-h-screen flex-col bg-secondary">
         <header className="sticky top-0 z-30 flex h-18 items-center gap-4 border-b border-secondary bg-primary px-6">
           <Link to="/projects" className="flex shrink-0 items-center gap-2.5">
             <svg viewBox="0 0 32 32" className="size-8 rounded-lg bg-brand-solid shadow-xs" aria-hidden>
@@ -128,12 +107,6 @@ export default function MainLayout() {
             </svg>
             <span className="text-lg font-semibold tracking-tight text-primary">VanoHub</span>
           </Link>
-
-          {projectId !== null && (
-            <div className="hidden sm:block">
-              <ProjectSwitcher currentProjectId={projectId} />
-            </div>
-          )}
 
           <div className="ml-auto flex items-center gap-3">
             <button
@@ -291,18 +264,15 @@ export default function MainLayout() {
 
         <QuickSearchModal
           open={searchOpen}
-          projectId={projectId}
-          currentProject={currentProject}
           onClose={() => setSearchOpen(false)}
         />
         <SupportCenterDrawer
           open={supportOpen}
-          projectId={projectId}
+          projectId={null}
           onClose={() => setSupportOpen(false)}
         />
         {changingPassword && <ChangePasswordDialog onClose={() => setChangingPassword(false)} />}
-      </div>
-    </ShellContext.Provider>
+    </div>
   )
 }
 
