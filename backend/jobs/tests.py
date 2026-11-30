@@ -1778,3 +1778,40 @@ class TrackB4ACvatSyncAndWorkStartTests(TestCase):
         self.assertEqual(res_pick.data["assignments"][0]["user"]["id"], self.f.ann2.id)
         cvat_pool_job.refresh_from_db()
         self.assertEqual(cvat_pool_job.annotator_id, self.f.ann2.id)
+
+    def test_my_job_submit_enforces_submit_gate_and_persists_object_count(self) -> None:
+        self.f.project.issue_gate_enabled = True
+        self.f.project.save(update_fields=["issue_gate_enabled"])
+        blocked_job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
+        blocker = JobIssue.objects.create(
+            project=self.f.project,
+            job=blocked_job,
+            cvat_issue_id=98101,
+            frame_number=1,
+            defect_code="LBL-01",
+            severity=Severity.MAJOR,
+            status=JobIssue.Status.OPEN,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+        )
+        res_blocked = self.ann1.post(
+            self.f.url(f"my/jobs/{blocked_job.id}/submit/"),
+            {"note": "done", "object_count": 15},
+            format="json",
+        )
+        self.assertEqual(res_blocked.status_code, 400, res_blocked.data)
+        self.assertEqual(res_blocked.data["blocking_issue_ids"], [blocker.id])
+
+        clean_job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
+        res_ok = self.ann1.post(
+            self.f.url(f"my/jobs/{clean_job.id}/submit/"),
+            {"note": "submitted cleanly", "object_count": 24},
+            format="json",
+        )
+        self.assertEqual(res_ok.status_code, 200, res_ok.data)
+        self.assertEqual(res_ok.data["object_count"], 24)
+        self.assertIn("issue_sync_warning", res_ok.data)
+        self.assertIn("object_count_sync_warning", res_ok.data)
+        clean_job.refresh_from_db()
+        self.assertEqual(clean_job.object_count, 24)

@@ -2879,6 +2879,17 @@ paths:
           type: integer
       tags:
       - jobs
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnnotatorSubmitRequest'
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: '#/components/schemas/AnnotatorSubmitRequest'
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/AnnotatorSubmitRequest'
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -3726,6 +3737,18 @@ components:
         * `pending_pm` - Đang chờ PM
         * `resolved` - Đã giải quyết
         * `rejected` - Từ chối
+    AnnotatorSubmitRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          default: ''
+          maxLength: 2000
+        object_count:
+          type: integer
+          maximum: 2147483647
+          minimum: 0
+          nullable: true
     AppliesToEnum:
       enum:
       - qc1

@@ -14,19 +14,21 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
+from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.datetime_utils import app_timezone, parse_int_param
 from accounts.permissions import Cap, ProjectScopedViewMixin
+from accounts.validation import validated_dict
 from analytics.production import daily_output, kpi_line, kpi_targets, output_between, start_of_today
 from quality.models import JobIssue
 
 from ..history import last_return_for_job
 from ..models import STAGE_STATUSES, Job, JobStatus
-from ..serializers import JobDetailSerializer, JobSerializer
-from ..services import start_annotation, submit_annotation
+from ..serializers import AnnotatorSubmitSerializer, JobDetailSerializer, JobSerializer
+from ..services import SubmitBlockedByIssuesError, start_annotation, submit_annotation
 from ._common import _base_job_queryset, _parse_pk
 
 ANNO_STATUSES = set(STAGE_STATUSES["annotation"])
@@ -90,7 +92,7 @@ class MyJobStartView(ProjectScopedViewMixin, APIView):
         return Response({"cvat_state": job.cvat_state or "in progress", "status": job.status})
 
 
-@extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
+@extend_schema(request=AnnotatorSubmitSerializer, responses={200: OpenApiTypes.OBJECT})
 class MyJobSubmitView(ProjectScopedViewMixin, APIView):
     """POST /api/projects/{id}/my/jobs/{pk}/submit/ — nộp / nộp lại job sang QC1 (tôn trọng Submit Gate)."""
 
@@ -101,13 +103,28 @@ class MyJobSubmitView(ProjectScopedViewMixin, APIView):
         job = get_object_or_404(_my_jobs_qs(self), pk=job_id)
         if job.status not in ANNO_STATUSES:
             raise ValidationError("Job đã được nộp.")
+        submit_data = validated_dict(AnnotatorSubmitSerializer(data=request.data))
         if job.status in {JobStatus.PENDING_ANNOTATION, JobStatus.REWORK}:
             start_annotation(job_id, project=self.project, actor=request.user, note="Tự bắt đầu trước khi nộp")
-        submit_annotation(job_id, project=self.project, actor=request.user, note="Anno nộp trên VanoHub")
-        fresh = get_object_or_404(_my_jobs_qs(self), pk=job_id)
+        try:
+            updated = submit_annotation(
+                job_id,
+                project=self.project,
+                actor=request.user,
+                note=submit_data["note"] or "Anno nộp trên VanoHub",
+                object_count=submit_data.get("object_count"),
+            )
+        except SubmitBlockedByIssuesError as exc:
+            return Response(
+                {"detail": exc.message_text, "blocking_issue_ids": exc.blocking_issue_ids},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        fresh = get_object_or_404(_my_jobs_qs(self), pk=updated.pk)
         data = dict(JobDetailSerializer(fresh, context=self.get_serializer_context()).data)
         data["bucket"] = anno_bucket(fresh)
         data["last_return"] = None
+        data["issue_sync_warning"] = bool(getattr(updated, "_issue_sync_warning", False))
+        data["object_count_sync_warning"] = bool(getattr(updated, "_object_count_sync_warning", False))
         return Response(data)
 
 
