@@ -399,8 +399,8 @@ paths:
   /api/projects/{project_id}/alerts/:
     get:
       operationId: projects_alerts_retrieve
-      description: GET /api/projects/{id}/alerts/ — danh sách cảnh báo hợp nhất trên
-        chuông thông báo.
+      description: GET /api/projects/{id}/alerts/ — danh sách thông báo & cảnh báo
+        hợp nhất (hỗ trợ ?include_ops=0).
       parameters:
       - name: project_id
         in: path
@@ -2890,30 +2890,6 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/AnnotatorSubmitRequest'
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
-  /api/projects/{project_id}/notifications/:
-    get:
-      operationId: projects_notifications_retrieve
-      description: GET /api/projects/{id}/notifications/ — Thông báo hợp nhất (sự
-        kiện cá nhân, cảnh báo hạn, thông báo chung).
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
       security:
       - jwtAuth: []
       - cookieAuth: []

@@ -111,6 +111,7 @@ def _persisted_alert_item(
 ) -> dict[str, Any]:
     return {
         "key": f"notif:{notif.pk}",
+        "notification_id": notif.pk,
         "kind": notif.category,
         "title": notif.title,
         "subtitle": notif.body,
@@ -130,32 +131,42 @@ def _persisted_alert_item(
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class ProjectAlertsView(ProjectScopedViewMixin, APIView):
-    """GET /api/projects/{id}/alerts/ — danh sách cảnh báo hợp nhất trên chuông thông báo."""
+    """GET /api/projects/{id}/alerts/ — danh sách thông báo & cảnh báo hợp nhất (hỗ trợ ?include_ops=0)."""
 
     required_capabilities = {"*": Cap.VIEW_PROJECT}
 
     def get(self, request: Any, project_id: Any) -> Response:
         user = request.user
         now = timezone.now()
+        include_ops = request.query_params.get("include_ops") not in ("0", "false", "False")
         is_pm = self.has_cap(Cap.VIEW_DASHBOARD)
         can_view_jobs = self.has_cap(Cap.VIEW_JOBS)
         can_annotate = self.has_cap(Cap.ANNOTATE_JOBS)
         can_qc1 = self.has_cap(Cap.PERFORM_QC1)
         can_audit = self.has_cap(Cap.PERFORM_AUDIT)
 
-        persisted = list(
-            UserNotification.objects.filter(project=self.project, recipient=user)
-            .select_related("job", "batch")
-            .order_by("-is_pinned_pending", "-created_at", "-id")[:40]
-        )
+        base_persisted_qs = UserNotification.objects.filter(project=self.project, recipient=user)
+        persisted_with_rel = base_persisted_qs.select_related("job", "batch")
+        pinned_persisted = list(persisted_with_rel.filter(is_pinned_pending=True).order_by("-created_at", "-id")[:200])
+        other_persisted = list(persisted_with_rel.filter(is_pinned_pending=False).order_by("-created_at", "-id")[:40])
+        persisted = [*pinned_persisted, *other_persisted]
 
         due_items: list[dict[str, Any]] = []
-        if not is_pm:
-            notified_deadline_job_ids = {
-                n.job_id
-                for n in persisted
-                if n.category == UserNotification.Category.DEADLINE and n.job_id and n.is_pinned_pending
-            }
+        if not (is_pm and include_ops):
+            if len(pinned_persisted) == 200:
+                notified_deadline_job_ids = set(
+                    base_persisted_qs.filter(
+                        category=UserNotification.Category.DEADLINE,
+                        is_pinned_pending=True,
+                        job_id__isnull=False,
+                    ).values_list("job_id", flat=True)
+                )
+            else:
+                notified_deadline_job_ids = {
+                    n.job_id
+                    for n in pinned_persisted
+                    if n.category == UserNotification.Category.DEADLINE and n.job_id
+                }
             due_items = build_dynamic_deadline_items(
                 self.project,
                 user,
@@ -180,7 +191,7 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
                 ):
                     sample_by_job[jid] = (aid, sid)
 
-        if is_pm:
+        if is_pm and include_ops:
             items = build_project_alerts(self.project, for_pm=True)
             ready_batch_ids = {
                 a["link"]["id"]
@@ -209,35 +220,37 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
                         sample_by_job=sample_by_job,
                     )
                 )
-            items.sort(key=lambda item: (bool(item.get("pinned")), item["at"]), reverse=True)
-            return Response(items[:50])
-
-        items: list[dict[str, Any]] = []
-        for due in due_items:
-            items.append(
-                {
-                    "key": due["id"],
-                    "kind": "overdue" if due["overdue"] else "due_soon",
-                    "title": due["title"],
-                    "subtitle": due["body"],
-                    "at": due["at"],
-                    "pinned": True,
-                    "link": _deadline_alert_link(due, sample_by_job=sample_by_job),
-                }
-            )
-        for notif in persisted:
-            items.append(
-                _persisted_alert_item(
-                    notif,
-                    can_view_jobs=can_view_jobs,
-                    can_annotate=can_annotate,
-                    can_qc1=can_qc1,
-                    can_audit=can_audit,
-                    sample_by_job=sample_by_job,
+        else:
+            items = []
+            for due in due_items:
+                items.append(
+                    {
+                        "key": due["id"],
+                        "kind": "overdue" if due["overdue"] else "due_soon",
+                        "title": due["title"],
+                        "subtitle": due["body"],
+                        "at": due["at"],
+                        "pinned": True,
+                        "is_read": False,
+                        "link": _deadline_alert_link(due, sample_by_job=sample_by_job),
+                    }
                 )
-            )
+            for notif in persisted:
+                items.append(
+                    _persisted_alert_item(
+                        notif,
+                        can_view_jobs=can_view_jobs,
+                        can_annotate=can_annotate,
+                        can_qc1=can_qc1,
+                        can_audit=can_audit,
+                        sample_by_job=sample_by_job,
+                    )
+                )
+
         items.sort(key=lambda item: (bool(item.get("pinned")), item["at"]), reverse=True)
-        return Response(items[:50])
+        pinned_unread = [item for item in items if item.get("pinned") and not item.get("is_read")]
+        rest = [item for item in items if not (item.get("pinned") and not item.get("is_read"))]
+        return Response([*pinned_unread, *rest[: max(0, 50 - len(pinned_unread))]])
 
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})

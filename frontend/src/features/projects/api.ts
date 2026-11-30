@@ -11,7 +11,6 @@ import type {
   Guideline,
   Member,
   MemberCredential,
-  NotificationFeed,
   PermissionMatrix,
   ProjectDetail,
   ProjectSettings,
@@ -81,8 +80,6 @@ export const listActivity = async (
   id: number,
   params: { page?: number; page_size?: number; actor?: number; action?: string; date_from?: string; date_to?: string },
 ) => (await apiClient.get<Paginated<ActivityLog>>(p(id, 'activity/'), { params: cleanParams(params) })).data
-export const listProjectNotifications = async (id: number) =>
-  (await apiClient.get<NotificationFeed>(p(id, 'notifications/'))).data
 export const markProjectNotificationsRead = async (id: number, notification_id?: number | string) => {
   if (typeof notification_id === 'string' && notification_id.startsWith('due-')) {
     return { updated: 0 }

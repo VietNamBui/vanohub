@@ -1,4 +1,4 @@
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import TYPE_CHECKING, Any
 
 from django.conf import settings
@@ -357,6 +357,7 @@ class DailyOutputRecord(models.Model):
     rework_round = models.PositiveSmallIntegerField(default=0)
     object_count = models.PositiveIntegerField(help_text="Số cuboid/object-frame làm thêm trong lần ghi nhận")
     source = models.CharField(max_length=20, choices=Source.choices, default=Source.SUBMIT)
+    recorded_at = models.DateTimeField(null=True, blank=True, help_text="Thời điểm phát sinh sản lượng")
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -364,6 +365,8 @@ class DailyOutputRecord(models.Model):
         indexes = [
             models.Index(fields=["project", "user", "work_date"]),
             models.Index(fields=["project", "work_date"]),
+            models.Index(fields=["project", "recorded_at"]),
+            models.Index(fields=["project", "user", "recorded_at"]),
         ]
         constraints = [
             models.CheckConstraint(
@@ -371,6 +374,11 @@ class DailyOutputRecord(models.Model):
                 name="daily_output_object_count_gte_1",
             ),
         ]
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if self.recorded_at is None:
+            self.recorded_at = _resolve_recorded_at(self.work_date)
+        super().save(*args, **kwargs)
 
     def clean(self):
         super().clean()
@@ -380,6 +388,19 @@ class DailyOutputRecord(models.Model):
     def __str__(self):
         kind = "rework" if self.is_rework else "first_pass"
         return f"{self.work_date} · {self.user_id} · +{self.object_count} ({kind})"
+
+
+def _resolve_recorded_at(work_date: date | None, at: Any = None) -> datetime:
+    tz = app_timezone()
+    if isinstance(at, datetime):
+        return timezone.make_aware(at, tz) if timezone.is_naive(at) else at
+    if isinstance(at, date):
+        return timezone.make_aware(datetime.combine(at, time(0, 0, 1)), tz)
+    now = timezone.now()
+    today = timezone.localtime(now, tz).date()
+    if work_date is None or work_date == today:
+        return now
+    return timezone.make_aware(datetime.combine(work_date, time(0, 0, 1)), tz)
 
 
 def record_daily_output(
@@ -394,15 +415,17 @@ def record_daily_output(
 ) -> DailyOutputRecord | None:
     if user is None or object_count <= 0:
         return None
+    work_date = user_work_date(user, at=at)
     return DailyOutputRecord.objects.create(
         project_id=job.project_id,
         job=job,
         user=user,
-        work_date=user_work_date(user, at=at),
+        work_date=work_date,
         is_rework=is_rework,
         rework_round=rework_round,
         object_count=object_count,
         source=source,
+        recorded_at=_resolve_recorded_at(work_date, at=at),
     )
 
 

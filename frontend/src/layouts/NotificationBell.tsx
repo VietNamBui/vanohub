@@ -6,9 +6,10 @@ import { Badge } from '@/components/base/badges/badges'
 import { Button } from '@/components/base/buttons/button'
 import { FeaturedIcon } from '@/components/foundations/featured-icon/featured-icon'
 import { useAuth } from '../features/auth/useAuth'
-import { listProjectNotifications, markProjectNotificationsRead } from '../features/projects/api'
+import { markProjectNotificationsRead } from '../features/projects/api'
 import { canMarkNotificationRead, sortUnifiedNotifications } from '../features/projects/projectHelpers'
 import type { NotificationCategory, ProjectSummary, UnifiedNotification } from '../features/projects/types'
+import { alertPath, listAlerts, parsePersistedNotificationId, type Alert } from '../features/shell/api'
 import { formatDateTime, formatRelative } from '../shared/utils/format'
 import { cx } from '@/utils/cx'
 
@@ -53,34 +54,52 @@ interface FeedState extends FeedSnapshot {
   error: unknown
 }
 
+function mapAlertToScoped(project: ProjectSummary, alert: Alert): ScopedNotification {
+  const notifId = alert.notification_id ?? parsePersistedNotificationId(alert.key)
+  const category: NotificationCategory =
+    alert.kind === 'overdue' || alert.kind === 'due_soon'
+      ? 'deadline'
+      : alert.kind in CATEGORY_LABELS
+        ? (alert.kind as NotificationCategory)
+        : 'review_needed'
+  return {
+    id: alert.key,
+    notification_id: notifId,
+    source: notifId != null ? 'system' : 'deadline',
+    category,
+    title: alert.title,
+    body: alert.subtitle,
+    job_id: alert.link.type === 'job' || alert.link.type === 'my_job' || alert.link.type === 'qc1_job' ? (alert.link.id ?? null) : null,
+    action_url: `/projects/${project.id}/${alertPath(alert)}`,
+    is_read: Boolean(alert.is_read),
+    is_pinned_pending: Boolean(alert.pinned),
+    created_at: alert.at,
+    projectId: project.id,
+    projectName: project.name,
+    scopedKey: `${project.id}:${alert.key}`,
+  }
+}
+
 async function fetchNotifications(projects: ProjectSummary[], userId: number): Promise<FeedSnapshot> {
   if (!projects.length || !userId) return { items: [], allCount: 0, unreadCount: 0 }
   if (projects.length === 1) {
     const project = projects[0]
-    const feed = await listProjectNotifications(project.id)
+    const alerts = await listAlerts(project.id, { includeOps: false })
+    const items = alerts.map((alert) => mapAlertToScoped(project, alert))
     return {
-      allCount: feed.all_count,
-      unreadCount: feed.unread_count,
-      items: feed.items.map((item) => ({
-        ...item,
-        projectId: project.id,
-        projectName: project.name,
-        scopedKey: `${project.id}:${item.id}`,
-      })),
+      allCount: items.length,
+      unreadCount: items.filter((item) => !item.is_read).length,
+      items,
     }
   }
   const results = await Promise.allSettled(
     projects.map(async (project) => {
-      const feed = await listProjectNotifications(project.id)
+      const alerts = await listAlerts(project.id, { includeOps: false })
+      const items = alerts.map((alert) => mapAlertToScoped(project, alert))
       return {
-        allCount: feed.all_count,
-        unreadCount: feed.unread_count,
-        items: feed.items.map<ScopedNotification>((item) => ({
-          ...item,
-          projectId: project.id,
-          projectName: project.name,
-          scopedKey: `${project.id}:${item.id}`,
-        })),
+        allCount: items.length,
+        unreadCount: items.filter((item) => !item.is_read).length,
+        items,
       }
     }),
   )
@@ -210,7 +229,7 @@ export default function NotificationBell({ projects }: { projects: ProjectSummar
         items: prev.items.map((it) => (it.scopedKey === item.scopedKey ? { ...it, is_read: true } : it)),
       }))
       try {
-        await markProjectNotificationsRead(item.projectId, item.id)
+        await markProjectNotificationsRead(item.projectId, item.notification_id ?? item.id)
       } catch {
         // ignore optimistic failure
       }

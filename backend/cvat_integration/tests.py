@@ -2691,7 +2691,7 @@ class Worker2CvatHardeningRegressionTests(TestCase):
             self.assertEqual(check_cvat_https_enforcement(None), [])
 
     def test_unstarted_pending_annotation_job_logs_baseline_instead_of_crediting_prelabels(self) -> None:
-        from jobs.models import ObjectCountLog
+        from jobs.submissions import credited_objects
 
         self.f.batch.cvat_task_id = 551
         self.f.batch.save(update_fields=["cvat_task_id"])
@@ -2747,19 +2747,13 @@ class Worker2CvatHardeningRegressionTests(TestCase):
         j_advancing.refresh_from_db()
         self.assertEqual((j_prelabel.object_count, j_prelabel.last_counted_objects), (6, 6))
         self.assertEqual(DailyOutputRecord.objects.filter(job=j_prelabel).count(), 0)
-        self.assertTrue(
-            ObjectCountLog.objects.filter(
-                job=j_prelabel, kind=ObjectCountLog.Kind.BASELINE, object_count=6, annotator__isnull=True
-            ).exists()
-        )
+        self.assertEqual((j_empty.object_count, j_empty.last_counted_objects), (0, 0))
         self.assertEqual(DailyOutputRecord.objects.filter(job=j_empty).count(), 0)
-        self.assertTrue(
-            ObjectCountLog.objects.filter(
-                job=j_empty, kind=ObjectCountLog.Kind.BASELINE, object_count=0, annotator__isnull=True
-            ).exists()
-        )
         self.assertEqual(j_advancing.status, JobStatus.ANNOTATING)
         self.assertEqual(DailyOutputRecord.objects.get(job=j_advancing, user=self.f.ann2).object_count, 12)
+        window_start = timezone.now() - timedelta(hours=1)
+        window_end = timezone.now() + timedelta(hours=1)
+        self.assertEqual(credited_objects(self.f.project, window_start, window_end), 12)
 
         # Second sync while still unstarted PENDING_ANNOTATION: additional pre-labels (6->9, 0->3)
         # must update BASELINE/last_counted_objects without crediting the annotator.

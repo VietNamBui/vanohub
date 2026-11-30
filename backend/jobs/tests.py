@@ -569,9 +569,9 @@ class AnnotatorWorkflowTests(TestCase):
         self.assertEqual(len(rework_list.data["results"][0]["errors"]), 1)
         self.assertEqual(rework_list.data["results"][0]["open_error_count"], 0)  # lỗi đã void không tính vào lỗi mở
 
-        notifs = self.ann1.get(self.f.url("notifications/"))
+        notifs = self.ann1.get(self.f.url("alerts/?include_ops=0"))
         self.assertEqual(notifs.status_code, 200, notifs.data)
-        self.assertGreaterEqual(notifs.data["all_count"], 2)
+        self.assertGreaterEqual(len(notifs.data), 2)
         mark = self.ann1.post(self.f.url("notifications/mark-read/"), {}, format="json")
         self.assertEqual(mark.status_code, 200)
 

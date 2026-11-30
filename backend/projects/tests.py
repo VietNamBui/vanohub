@@ -601,13 +601,14 @@ class ProjectCreateAndBatchConfirmQc2Tests(TestCase):
         ok_logs = self.pm_client.get(self.f.url("activity/?date_from=2026-01-01&date_to=2099-12-31"))
         self.assertEqual(ok_logs.status_code, 200, ok_logs.data)
 
-        # Notifications API trả created_at dạng RFC 3339 UTC kết thúc bằng 'Z'
+        # Alerts API trả `at` dạng RFC 3339 UTC kết thúc bằng 'Z' (khi serialize JSON)
         UserNotification.objects.create(recipient=self.f.pm, project=self.f.project, title="Kiểm tra UTC")
-        notifs = self.pm_client.get(self.f.url("notifications/"))
+        notifs = self.pm_client.get(self.f.url("alerts/?include_ops=0"))
         self.assertEqual(notifs.status_code, 200, notifs.data)
-        self.assertTrue(notifs.data["items"])
-        for item in notifs.data["items"]:
-            self.assertTrue(item["created_at"].endswith("Z"), item["created_at"])
+        self.assertTrue(notifs.data)
+        rendered = notifs.json()
+        for item in rendered:
+            self.assertTrue(item["at"].endswith("Z"), item["at"])
 
 
 class MemberAccountTests(TestCase):
@@ -765,7 +766,8 @@ class DeliveryNotificationsAndHardeningTests(TestCase):
         pinned = UserNotification.objects.create(
             recipient=self.f.ann1, project=self.f.project, title="Đang treo", is_pinned_pending=True
         )
-        self.assertEqual(self.ann1.get(self.f.url("notifications/")).data["unread_count"], 2)
+        before_alerts = self.ann1.get(self.f.url("alerts/?include_ops=0")).data
+        self.assertEqual(sum(1 for a in before_alerts if not a.get("is_read")), 2)
 
         mark_all = self.ann1.post(self.f.url("notifications/mark-read/"), {}, format="json")
         self.assertEqual(mark_all.status_code, 200, mark_all.data)
@@ -773,7 +775,8 @@ class DeliveryNotificationsAndHardeningTests(TestCase):
         pinned.refresh_from_db()
         self.assertTrue(normal.is_read)
         self.assertFalse(pinned.is_read)
-        self.assertEqual(self.ann1.get(self.f.url("notifications/")).data["unread_count"], 1)
+        after_alerts = self.ann1.get(self.f.url("alerts/?include_ops=0")).data
+        self.assertEqual(sum(1 for a in after_alerts if not a.get("is_read")), 1)
 
         self.f.job(
             status=JobStatus.ANNOTATING,
@@ -781,10 +784,10 @@ class DeliveryNotificationsAndHardeningTests(TestCase):
             deadline=timezone.now() + timedelta(hours=3),
         )
         deadline_items = [
-            i for i in self.ann1.get(self.f.url("notifications/")).data["items"] if i["source"] == "deadline"
+            i for i in self.ann1.get(self.f.url("alerts/?include_ops=0")).data if i["kind"] in ("overdue", "due_soon")
         ]
         self.assertTrue(deadline_items)
-        self.assertNotIn("DB06", deadline_items[0]["body"])
+        self.assertNotIn("DB06", deadline_items[0]["subtitle"])
 
         job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
         n_with_job = UserNotification.objects.create(
@@ -793,9 +796,10 @@ class DeliveryNotificationsAndHardeningTests(TestCase):
         n_no_job = UserNotification.objects.create(
             recipient=self.f.pm, project=self.f.project, title="PM general"
         )
-        pm_items = {i["id"]: i for i in self.pm.get(self.f.url("notifications/")).data["items"]}
-        self.assertEqual(pm_items[f"sys-{n_with_job.id}"]["action_url"], f"/projects/{self.f.project.id}/jobs")
-        self.assertEqual(pm_items[f"sys-{n_no_job.id}"]["action_url"], f"/projects/{self.f.project.id}")
+        pm_items = {i["key"]: i for i in self.pm.get(self.f.url("alerts/?include_ops=0")).data}
+        self.assertEqual(pm_items[f"notif:{n_with_job.id}"]["link"]["type"], "job")
+        self.assertEqual(pm_items[f"notif:{n_with_job.id}"]["link"]["id"], job.id)
+        self.assertEqual(pm_items[f"notif:{n_no_job.id}"]["link"]["type"], "dashboard")
 
     def test_mark_notifications_read_invalid_id_returns_400(self):
         for bad in ["abc", "sys-abc", "ann-abc", "", True, -1, 9_999_999_999]:
@@ -1750,10 +1754,10 @@ class Worker3ProjectRegressionTests(TestCase):
                 is_pinned_pending=False,
                 is_read=False,
             )
-        feed = self.pm.get(self.f.url("notifications/"))
+        feed = self.pm.get(self.f.url("alerts/?include_ops=0"))
         self.assertEqual(feed.status_code, 200)
-        self.assertEqual(len(feed.data["items"]), 52)
-        self.assertTrue(all(item["is_pinned_pending"] for item in feed.data["items"]))
+        self.assertEqual(len(feed.data), 52)
+        self.assertTrue(all(item.get("pinned") for item in feed.data))
 
         # notify_batch_ready_for_qc2 skips duplicates and returns [] when qc2_confirmed_at is set
         self.f.job(status=JobStatus.QC1_PASSED, annotator=self.f.ann1)
@@ -2110,10 +2114,10 @@ class NotificationMatrixUpdateTests(TestCase):
         )
 
         # #14 không che khuất cảnh báo hạn động #13 và #13 có mức độ ảnh hưởng task
-        ann_feed = self.ann1.get(self.f.url("notifications/")).data["items"]
-        due_items = [i for i in ann_feed if i["source"] == "deadline" and i["job_id"] == job.id]
+        ann_feed = self.ann1.get(self.f.url("alerts/?include_ops=0")).data
+        due_items = [i for i in ann_feed if i["kind"] in ("overdue", "due_soon") and i["link"].get("id") == job.id]
         self.assertEqual(len(due_items), 1)
-        self.assertIn("Ảnh hưởng:", due_items[0]["body"])
+        self.assertIn("Ảnh hưởng:", due_items[0]["subtitle"])
 
         # Đổi deadline cấp task -> gom 1 thông báo mỗi người kèm deadline_note
         batch_dl = timezone.now() + timedelta(hours=8)
@@ -2450,11 +2454,15 @@ class NotificationMatrixUpdateTests(TestCase):
         ]
         UserNotification.objects.bulk_create(persisted)
 
-        res = self.ann1.get(self.f.url("notifications/"))
+        res = self.ann1.get(self.f.url("alerts/?include_ops=0"))
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertEqual(res.data["all_count"], 55)
-        self.assertEqual(res.data["unread_count"], 50)
-        self.assertLessEqual(len(res.data["items"]), 50)
+        self.assertLessEqual(len(res.data), 50)
+        # PM alerts with include_ops=0 skips operational batch-ready alerts (fast global bell polling)
+        self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann1)
+        pm_with_ops = self.pm.get(self.f.url("alerts/")).data
+        pm_no_ops = self.pm.get(self.f.url("alerts/?include_ops=0")).data
+        self.assertTrue(any(a["kind"] == "ready" for a in pm_with_ops))
+        self.assertFalse(any(a["kind"] == "ready" for a in pm_no_ops))
 
 
 class MvpHardeningRegressionTests(TestCase):

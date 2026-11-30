@@ -1433,7 +1433,7 @@ class TrackAAnalyticsOpsTests(TestCase):
 
     def test_dashboard_analysis_single_query_output_trend_and_weighted_quality_avg(self) -> None:
         from analytics import quality_metrics
-        from jobs.submissions import credited_daily_for_project, log_object_count
+        from jobs.submissions import credited_daily_for_project
 
         start30 = quality_metrics.period_start(30)
         end30 = start30 + timedelta(days=30)
@@ -1442,9 +1442,33 @@ class TrackAAnalyticsOpsTests(TestCase):
         day_today = start30 + timedelta(days=29, hours=10)
 
         j_out = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
-        log_object_count(j_out, 10, at=day_m5)
-        log_object_count(j_out, 35, at=day_m2)
-        log_object_count(j_out, 50, at=day_today)
+        record_daily_output(
+            job=j_out,
+            user=self.f.ann1,
+            object_count=10,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=day_m5,
+        )
+        record_daily_output(
+            job=j_out,
+            user=self.f.ann1,
+            object_count=25,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=day_m2,
+        )
+        record_daily_output(
+            job=j_out,
+            user=self.f.ann1,
+            object_count=15,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=day_today,
+        )
 
         with self.assertNumQueries(1):
             by_day = credited_daily_for_project(self.f.project, start30, end30)
@@ -1461,8 +1485,8 @@ class TrackAAnalyticsOpsTests(TestCase):
         self.assertEqual(rows_by_date[day_m2.date().isoformat()], 25)
         self.assertEqual(rows_by_date[day_today.date().isoformat()], 15)
         app_queries = [q["sql"] for q in ctx if "django_cache" not in q["sql"]]
-        ocl_queries = [sql for sql in app_queries if "jobs_objectcountlog" in sql]
-        self.assertEqual(len(ocl_queries), 1)
+        dor_queries = [sql for sql in app_queries if "jobs_dailyoutputrecord" in sql]
+        self.assertEqual(len(dor_queries), 1)
         self.assertLessEqual(len(app_queries), 8)
 
         # DailyOutputRecord fallback when a project has zero ObjectCountLog rows.
@@ -1885,7 +1909,6 @@ class TrackBAnalyticsTests(TestCase):
 
         from accounts.datetime_utils import app_timezone
         from analytics.metrics import _period_window, _prev_window_end
-        from jobs.submissions import log_object_count
 
         tz = app_timezone()
         fixed_now = datetime(2026, 11, 29, 10, 0, tzinfo=tz)
@@ -1906,11 +1929,35 @@ class TrackBAnalyticsTests(TestCase):
         since_c, until_c, prev_c, _ = _period_window(custom_req, now=fixed_now)
         self.assertEqual(_prev_window_end(since_c, until_c, prev_c, custom_req), since_c)
 
-        # Annotator ObjectCountLog: yesterday early=+100, yesterday late=+300 (excluded), today=+150 -> +50.0%.
+        # Canonical DailyOutputRecord: yesterday early=+100, yesterday late=+300 (excluded), today=+150 -> +50.0%.
         j_out = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
-        log_object_count(j_out, 100, at=y_early)
-        log_object_count(j_out, 400, at=y_late)
-        log_object_count(j_out, 550, at=t_early)
+        record_daily_output(
+            job=j_out,
+            user=self.f.ann1,
+            object_count=100,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=y_early,
+        )
+        record_daily_output(
+            job=j_out,
+            user=self.f.ann1,
+            object_count=300,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=y_late,
+        )
+        record_daily_output(
+            job=j_out,
+            user=self.f.ann1,
+            object_count=150,
+            is_rework=False,
+            rework_round=0,
+            source=DailyOutputRecord.Source.CVAT_SYNC,
+            at=t_early,
+        )
 
         # QC1 ActivityLog & QC2 AuditSample: yesterday early=1, yesterday late=3 (excluded), today=2 -> delta +1, +100.0%.
         for idx, ts in enumerate((y_early, y_late, y_late, y_late, t_early, t_early)):

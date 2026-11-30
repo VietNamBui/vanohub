@@ -13,7 +13,7 @@ from accounts.models import Role, User
 from accounts.testing import ProjectFixture, make_user
 from cvat_integration.models import CvatAccount
 from cvat_integration.sync.objects import _apply_object_count
-from jobs.models import AnnotationSubmission, Job, JobStatus, ObjectCountLog
+from jobs.models import DailyOutputRecord, Job, JobStatus
 from jobs.submissions import credited_by_user, credited_daily_for_user, credited_objects
 from projects.models import Batch, DataStatus, Delivery
 from quality.models import Audit, AuditSample, ErrorCategory, ErrorVerdict, JobIssue, ReviewError, ReviewStage, Severity
@@ -83,9 +83,10 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         self.assertEqual(submitted.status_code, 200)
         self.assertEqual(submitted.data["status"], JobStatus.PENDING_QC1)
         self.assertEqual(submitted.data["bucket"], "submitted")
-        self.assertEqual(AnnotationSubmission.objects.filter(job=job, annotator=self.f.ann1, round=0).count(), 1)
         self.assertTrue(
-            ObjectCountLog.objects.filter(job=job, annotator=self.f.ann1, kind=ObjectCountLog.Kind.SUBMIT).exists()
+            DailyOutputRecord.objects.filter(
+                job=job, user=self.f.ann1, source=DailyOutputRecord.Source.SUBMIT, object_count=15
+            ).exists()
         )
 
         # 2. QC1: xem hàng đợi (bucket + counts), trả về bằng endpoint chuẩn /reject/
@@ -107,18 +108,18 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         self.assertEqual(returned.status_code, 200, returned.data)
         self.assertEqual(returned.data["status"], JobStatus.REWORK)
 
-        # Annotator kiểm tra chi tiết job thấy last_return, sửa thêm 5 object và nộp lại
+        # Annotator kiểm tra chi tiết job thấy last_return, sửa 1 lỗi hiện có + thêm 5 object và nộp lại
         my_detail = self.ann1.get(self.f.url(f"my/jobs/{job.id}/")).data
         self.assertEqual(my_detail["bucket"], "fix")
         self.assertEqual(my_detail["last_return"]["stage"], "QC1")
         Job.objects.filter(pk=job.pk).update(object_count=20)
         self.assertEqual(self.ann1.post(self.f.url(f"my/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
 
-        # KPI Annotator chỉ cộng 15 + 5 = 20 object
+        # Sổ chuẩn DailyOutputRecord cộng 15 (vòng 0) + 1 (cuboid lỗi sửa tại chỗ) + 5 (object mới) = 21
         window_start = timezone.now() - timedelta(hours=1)
         window_end = timezone.now() + timedelta(hours=1)
-        self.assertEqual(credited_objects(self.f.project, window_start, window_end), 20)
-        self.assertEqual(credited_by_user(self.f.project, window_start, window_end)[self.f.ann1.id], 20)
+        self.assertEqual(credited_objects(self.f.project, window_start, window_end), 21)
+        self.assertEqual(credited_by_user(self.f.project, window_start, window_end)[self.f.ann1.id], 21)
         self.assertTrue(credited_daily_for_user(self.f.project, self.f.ann1.id, window_start, window_end))
 
         # 3. QC1 kiểm lại (bucket=recheck) và cho Đạt → sang THẲNG PENDING_QC2 kèm AuditSample
@@ -136,15 +137,11 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         Job.objects.filter(pk=job.pk).update(status=JobStatus.QC1_REVIEWING)
         job.refresh_from_db()
         _apply_object_count(job, 45, credit_output=True)
-        self.assertTrue(
-            ObjectCountLog.objects.filter(
-                job=job, kind=ObjectCountLog.Kind.BASELINE, annotator__isnull=True, object_count=45
-            ).exists()
-        )
+        self.assertEqual(job.last_counted_objects, 45)
         Job.objects.filter(pk=job.pk).update(status=JobStatus.PENDING_QC2, object_count=20)
         job.refresh_from_db()
         self.assertFalse(_apply_object_count(job, 99, credit_output=True))
-        self.assertEqual(credited_objects(self.f.project, window_start, window_end), 20)
+        self.assertEqual(credited_objects(self.f.project, window_start, window_end), 21)
 
         # 4. QC2: chặn reject về 'qc1' (vì QC1 không sửa được nhãn), cho phép start + mark + reject về 'anno'
         bad_reject = self.qc2.post(

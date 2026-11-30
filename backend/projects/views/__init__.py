@@ -2,7 +2,6 @@ from .communications import (
     ActivityLogViewSet,
     GuidelineViewSet,
     MarkNotificationsReadView,
-    ProjectNotificationsView,
 )
 from .data import QC2_NON_BLOCKING_STATUSES, BatchViewSet, DatasetViewSet
 from .deliveries import DeliveryViewSet
@@ -45,7 +44,6 @@ __all__ = [
     "ProjectCvatSyncView",
     "ProjectMemberDetailView",
     "ProjectMembersView",
-    "ProjectNotificationsView",
     "ProjectSearchView",
     "ProjectSettingsView",
     "ProjectViewSet",

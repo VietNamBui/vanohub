@@ -27,14 +27,12 @@ from quality.issues import import_job_issues, submit_blocking_issues
 
 from .models import (
     OPEN_STATUSES,
-    AnnotationSubmission,
     DailyOutputRecord,
     Job,
     JobStatus,
     ReworkScope,
     record_daily_output,
 )
-from .submissions import record_submission
 
 logger = logging.getLogger(__name__)
 
@@ -415,7 +413,6 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
         job.last_counted_objects = max(job.last_counted_objects, job.object_count)
         job.round_credited_objects += credited
         job.save(update_fields=update_fields)
-        record_submission(job, job.submitted_at, job.object_count, AnnotationSubmission.Source.VANOHUB)
 
         if credited > 0:
             record_daily_output(

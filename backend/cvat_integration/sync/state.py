@@ -10,8 +10,8 @@ from django.utils import timezone
 
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc
 from accounts.models import Role, User
-from jobs.models import AnnotationSubmission, FirstQc1Result, Job, JobStatus
-from jobs.submissions import cvat_time, record_qc_baseline, record_submission
+from jobs.models import FirstQc1Result, Job, JobStatus
+from jobs.submissions import cvat_time
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Project
 from projects.notifications import (
     notify_assigned,
@@ -199,7 +199,6 @@ def _apply_status_side_effects(
             job.is_escalated = True
             newly_escalated = True
             update_fields.append("is_escalated")
-        record_qc_baseline(job, job.object_count, now)
         after_payload["rework_round"] = job.rework_round
         after_payload["escalated"] = job.is_escalated
     elif new_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2):
@@ -208,13 +207,11 @@ def _apply_status_side_effects(
         if not job.first_qc1_result and job.total_rework_rounds == 0 and job.rework_round == 0:
             job.first_qc1_result = FirstQc1Result.PASS
             update_fields.append("first_qc1_result")
-        record_qc_baseline(job, job.object_count, now)
     elif new_status == JobStatus.PENDING_QC1:
         job.submitted_at = now
         job.annotation_completed_at = now
         update_fields.extend(["submitted_at", "annotation_completed_at"])
         log_actor = job.annotator
-        record_submission(job, now, job.object_count, AnnotationSubmission.Source.CVAT)
         is_rw = job.total_rework_rounds > 0 or job.rework_round > 0
         after_payload["event"] = "annotator.resubmit" if is_rw else "annotator.submit"
         after_payload["rework_round"] = job.rework_round

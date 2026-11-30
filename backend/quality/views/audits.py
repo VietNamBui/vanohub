@@ -25,7 +25,6 @@ from cvat_integration.models import CvatAccount
 from jobs.models import Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.services import ensure_editable, ensure_not_escalated
-from jobs.submissions import record_qc_baseline
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import (
     notify_batch_audit_completed,
@@ -355,7 +354,6 @@ class AuditSampleViewSet(
             job.status = JobStatus.APPROVED
             job.status_changed_at = now
             job.save(update_fields=["status", "status_changed_at", "updated_at"])
-            record_qc_baseline(job, job.object_count, now)
             audit_closed = maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
@@ -442,7 +440,6 @@ class AuditSampleViewSet(
             if cleared_inactive:
                 update_fields.append("annotator")
             job.save(update_fields=update_fields)
-            record_qc_baseline(job, job.object_count, now)
             audit_closed = maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])

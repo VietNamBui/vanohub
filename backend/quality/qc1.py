@@ -12,7 +12,6 @@ from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.models import CvatAccount
 from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, ObjectCountLog, ReworkScope
 from jobs.services import ensure_editable, ensure_not_escalated, lock_job, lock_job_with_batch
-from jobs.submissions import record_qc_baseline
 from projects.models import ActivityLog, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import (
     notify_assigned,
@@ -205,7 +204,6 @@ def qc1_pass(job_id: int, *, project: Any, actor: Any, comment: str = "") -> Job
         job.qc1_reviewer = actor
         update_fields.append("qc1_reviewer")
     job.save(update_fields=update_fields)
-    record_qc_baseline(job, job.object_count, now)
 
     UserNotification.objects.filter(
         project=project,
@@ -323,7 +321,6 @@ def qc1_reject(
         job.qc1_reviewer = actor
         update_fields.append("qc1_reviewer")
     job.save(update_fields=update_fields)
-    record_qc_baseline(job, job.object_count, now)
 
     UserNotification.objects.filter(
         project=project,

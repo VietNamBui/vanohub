@@ -20,6 +20,7 @@ export type AlertKind =
 
 export interface Alert {
   key: string
+  notification_id?: number | null
   kind: AlertKind
   title: string
   subtitle: string
@@ -57,7 +58,12 @@ export interface SearchResult {
   members: { id: number; full_name: string; username: string }[]
 }
 
-export const listAlerts = async (orgId: number) => (await apiClient.get<Alert[]>(`/projects/${orgId}/alerts/`)).data
+export const listAlerts = async (orgId: number, options?: { includeOps?: boolean }) =>
+  (
+    await apiClient.get<Alert[]>(`/projects/${orgId}/alerts/`, {
+      params: options?.includeOps === false ? { include_ops: 0 } : undefined,
+    })
+  ).data
 
 export const isAlertRead = (alert: Pick<Alert, 'key' | 'is_read'>, localRead: ReadonlySet<string>): boolean =>
   Boolean(alert.is_read) || localRead.has(alert.key)

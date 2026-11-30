@@ -3,8 +3,7 @@ from datetime import timedelta
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Count, Max, Q
-from django.utils import timezone
+from django.db.models import Max
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, viewsets
@@ -200,106 +199,6 @@ def build_dynamic_deadline_items(
     return items
 
 
-@extend_schema(responses={200: OpenApiTypes.OBJECT})
-class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
-    """GET /api/projects/{id}/notifications/ — Thông báo hợp nhất (sự kiện cá nhân, cảnh báo hạn, thông báo chung)."""
-
-    required_capabilities = {"*": Cap.VIEW_PROJECT}
-
-    def get(self, request, project_id):
-        user = request.user
-        now = timezone.now()
-        items: list[dict[str, Any]] = []
-        can_annotate = self.has_cap(Cap.ANNOTATE_JOBS)
-
-        # 1. Thông báo cá nhân đã lưu trong DB (giữ các mục ghim chờ xử lý kể cả > 50, chặn giới hạn hiển thị 200 mục ghim + 40 mục thường;
-        # nhưng đếm tổng all_count/unread_count chính xác trên toàn bộ tập bản ghi trong DB)
-        base_persisted_qs = UserNotification.objects.filter(recipient=user, project=self.project)
-        persisted_counts = base_persisted_qs.aggregate(
-            total=Count("id"),
-            unread=Count("id", filter=Q(is_read=False)),
-        )
-        persisted_with_job_qs = base_persisted_qs.select_related("job")
-        pinned_persisted = list(persisted_with_job_qs.filter(is_pinned_pending=True)[:200])
-        other_persisted = list(persisted_with_job_qs.filter(is_pinned_pending=False)[:40])
-        persisted = [*pinned_persisted, *other_persisted]
-        # Chỉ ẩn cảnh báo hạn động nếu đã có thông báo hạn đang ghim (không ẩn bởi thông báo đổi deadline không ghim).
-        if len(pinned_persisted) == 200:
-            notified_deadline_job_ids = set(
-                base_persisted_qs.filter(
-                    category=UserNotification.Category.DEADLINE,
-                    is_pinned_pending=True,
-                    job_id__isnull=False,
-                ).values_list("job_id", flat=True)
-            )
-        else:
-            notified_deadline_job_ids = {
-                n.job_id
-                for n in pinned_persisted
-                if n.category == UserNotification.Category.DEADLINE and n.job_id
-            }
-        for n in persisted:
-            if n.action_url:
-                action_url = n.action_url
-            elif n.job_id:
-                action_url = (
-                    f"/projects/{self.project.pk}/annotator/jobs/{n.job_id}"
-                    if can_annotate
-                    else f"/projects/{self.project.pk}/jobs"
-                )
-            else:
-                action_url = f"/projects/{self.project.pk}"
-            items.append({
-                "id": f"sys-{n.id}",
-                "notification_id": n.id,
-                "source": "system",
-                "category": n.category,
-                "title": n.title,
-                "body": n.body,
-                "job_id": n.job_id,
-                "action_url": action_url,
-                "is_read": n.is_read,
-                "is_pinned_pending": n.is_pinned_pending,
-                "created_at": format_rfc3339_utc(n.created_at),
-            })
-
-        # 2. Cảnh báo job sắp / quá hạn (<= 24h) theo phạm vi từng vai trò
-        dynamic_deadline_items = build_dynamic_deadline_items(
-            self.project,
-            user,
-            has_cap=self.has_cap,
-            now=now,
-            exclude_job_ids=notified_deadline_job_ids,
-        )
-        for due in dynamic_deadline_items:
-            items.append({
-                "id": due["id"],
-                "notification_id": None,
-                "source": "deadline",
-                "category": UserNotification.Category.DEADLINE,
-                "title": due["title"],
-                "body": due["body"],
-                "job_id": due["job_id"],
-                "action_url": due["action_url"],
-                "is_read": False,
-                "is_pinned_pending": True,
-                "created_at": due["created_at"],
-            })
-
-        items.sort(key=lambda x: x["created_at"] or "", reverse=True)
-        pinned = [x for x in items if not x["is_read"] and x["is_pinned_pending"]]
-        rest = [x for x in items if not (not x["is_read"] and x["is_pinned_pending"])]
-        visible = pinned + rest[: max(0, 50 - len(pinned))]
-
-        all_count = (persisted_counts["total"] or 0) + len(dynamic_deadline_items)
-        unread_count = (persisted_counts["unread"] or 0) + len(dynamic_deadline_items)
-        return Response({
-            "all_count": all_count,
-            "unread_count": unread_count,
-            "items": visible,
-        })
-
-
 @extend_schema(request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT})
 class MarkNotificationsReadView(ProjectScopedViewMixin, APIView):
     """POST /api/projects/{id}/notifications/mark-read/ — Đánh dấu đã đọc (một hoặc tất cả)."""
@@ -315,7 +214,11 @@ class MarkNotificationsReadView(ProjectScopedViewMixin, APIView):
                 raw = notif_id.strip()
                 if raw.startswith("due-"):
                     return Response({"updated": 0})
-                sys_pk = parse_int_param(raw[4:] if raw.startswith("sys-") else raw, "notification_id")
+                if raw.startswith("sys-"):
+                    raw = raw[4:]
+                elif raw.startswith("notif:"):
+                    raw = raw[6:]
+                sys_pk = parse_int_param(raw, "notification_id")
             else:
                 sys_pk = parse_int_param(notif_id, "notification_id")
 
