@@ -324,40 +324,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/ProjectDetail'
           description: ''
-    put:
-      operationId: projects_update
-      description: /api/projects/ — Người dùng xem organization của mình; PM tạo/sửa
-        organization & gán PM.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ProjectWriteRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/ProjectWriteRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/ProjectWriteRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ProjectWrite'
-          description: ''
     patch:
       operationId: projects_partial_update
       description: /api/projects/ — Người dùng xem organization của mình; PM tạo/sửa
@@ -429,38 +395,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PaginatedActivityLogList'
-          description: ''
-  /api/projects/{project_id}/activity/{id}/:
-    get:
-      operationId: projects_activity_retrieve
-      description: |-
-        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
-
-        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
-        - self.capabilities: các capability của user trong organization.
-        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ActivityLog'
           description: ''
   /api/projects/{project_id}/alerts/:
     get:
@@ -1118,44 +1052,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Batch'
           description: ''
-    put:
-      operationId: projects_batches_update
-      description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
-        PM đặt deadline, team, khoá/mở, xác nhận QC2.'
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/BatchRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/BatchRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/BatchRequest'
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Batch'
-          description: ''
     patch:
       operationId: projects_batches_partial_update
       description: '"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT.
@@ -1505,44 +1401,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Dataset'
           description: ''
-    put:
-      operationId: projects_datasets_update
-      description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
-        VanoHub: tạo trên CVAT rồi đồng bộ về.'
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DatasetRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/DatasetRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/DatasetRequest'
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Dataset'
-          description: ''
     patch:
       operationId: projects_datasets_partial_update
       description: '"Project" (CVAT project) của organization. Không tạo / xoá trên
@@ -1756,45 +1614,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Delivery'
           description: ''
-    put:
-      operationId: projects_deliveries_update
-      description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
-        bị khoá, không còn lượt QC2 chờ kiểm.'
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/DeliveryRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/DeliveryRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/DeliveryRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Delivery'
-          description: ''
     patch:
       operationId: projects_deliveries_partial_update
       description: 'Bàn giao theo task: mọi job của task ở trạng thái Đã duyệt, không
@@ -1960,47 +1779,6 @@ paths:
                 $ref: '#/components/schemas/ErrorCategory'
           description: ''
   /api/projects/{project_id}/error-categories/{id}/:
-    put:
-      operationId: quality_projects_error_categories_update
-      description: |-
-        Danh mục lỗi (Cấu hình › Danh mục lỗi).
-
-        Xoá: loại lỗi chưa có ReviewError tham chiếu → xoá hẳn; đã có lỗi ghi nhận → tắt bằng is_active=False để giữ lịch sử.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - quality
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ErrorCategoryRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/ErrorCategoryRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/ErrorCategoryRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorCategory'
-          description: ''
     patch:
       operationId: quality_projects_error_categories_partial_update
       description: |-
@@ -2436,33 +2214,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/JobDetail'
           description: ''
-  /api/projects/{project_id}/jobs/{id}/assign/:
-    post:
-      operationId: jobs_projects_jobs_assign_create
-      description: Danh sách & chi tiết Job cấp organization (PM).
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - jobs
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Job'
-          description: ''
   /api/projects/{project_id}/jobs/{id}/assign-qc2/:
     post:
       operationId: jobs_projects_jobs_assign_qc2_create
@@ -2649,29 +2400,6 @@ paths:
     post:
       operationId: jobs_projects_jobs_bulk_assign_create
       description: Danh sách & chi tiết Job cấp organization (PM).
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - jobs
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Job'
-          description: ''
-  /api/projects/{project_id}/jobs/bulk-move-batch/:
-    post:
-      operationId: jobs_projects_jobs_bulk_move_batch_create
-      description: Chuyển hàng loạt job nội bộ sang một task đích trong cùng organization
-        (chặn job liên kết CVAT).
       parameters:
       - name: project_id
         in: path
@@ -3011,81 +2739,6 @@ paths:
         required: true
         schema:
           type: integer
-      - name: user_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
-  /api/projects/{project_id}/members/{user_id}/roles/:
-    post:
-      operationId: projects_members_roles_create
-      description: 'POST /api/projects/{id}/members/{user_id}/roles/ {"role": "qc1"}
-        — gán thêm vai trò cho thành viên.'
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: user_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AddMemberRoleRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/AddMemberRoleRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/AddMemberRoleRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
-  /api/projects/{project_id}/members/{user_id}/roles/{role}/:
-    delete:
-      operationId: projects_members_roles_destroy
-      description: DELETE /api/projects/{id}/members/{user_id}/roles/{role}/ — gỡ
-        một vai trò của thành viên.
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - in: path
-        name: role
-        schema:
-          type: string
-        required: true
       - name: user_id
         in: path
         required: true
@@ -3813,49 +3466,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Team'
           description: ''
-    put:
-      operationId: teams_projects_teams_update
-      description: |-
-        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
-
-        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
-        - self.capabilities: các capability của user trong organization.
-        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - teams
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Team'
-          description: ''
     patch:
       operationId: teams_projects_teams_partial_update
       description: |-
@@ -3994,13 +3604,6 @@ components:
       - created_at
       - id
       - target_type
-    AddMemberRoleRequest:
-      type: object
-      properties:
-        role:
-          $ref: '#/components/schemas/GrantableRoleEnum'
-      required:
-      - role
     AnnotatorRequest:
       type: object
       properties:

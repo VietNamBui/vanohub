@@ -29,7 +29,6 @@ from ..models import (
 )
 from ..serializers import (
     AddExistingMemberSerializer,
-    AddMemberRoleSerializer,
     CreateMemberSerializer,
 )
 from ..services import member_row, member_rows, release_member_jobs
@@ -180,50 +179,11 @@ class ProjectMembersView(ProjectScopedViewMixin, APIView):
         return response
 
 
-def _roles_payload(user_id: int, direct: set[str]) -> dict[str, Any]:
-    return {"user": user_id, "roles": sorted(expand_roles(direct)), "direct_roles": sorted(direct)}
-
-
 def _parse_user_pk(user_id: Any) -> int:
     try:
         return parse_int_param(user_id, "user_id")
     except ValidationError as exc:
         raise NotFound("Người này không thuộc organization.") from exc
-
-
-@extend_schema(request=AddMemberRoleSerializer, responses={200: OpenApiTypes.OBJECT})
-class ProjectMemberRolesView(ProjectScopedViewMixin, APIView):
-    """POST /api/projects/{id}/members/{user_id}/roles/ {"role": "qc1"} — gán thêm vai trò cho thành viên."""
-
-    required_capabilities = {"*": Cap.MANAGE_TEAM}
-
-    def post(self, request, project_id, user_id):
-        project = self.project
-        parsed_user_id = _parse_user_pk(user_id)
-        try:
-            with transaction.atomic():
-                user = User.objects.select_for_update().filter(pk=parsed_user_id).first()
-                if user is None:
-                    raise NotFound("Người này không thuộc organization.")
-                current = set(
-                    RoleAssignment.objects.filter(project=project, user=user).values_list("role", flat=True)
-                )
-                if not current:
-                    raise NotFound("Người này không thuộc organization.")
-                role = validated_dict(AddMemberRoleSerializer(data=request.data))["role"]
-                if role in expand_roles(current):
-                    raise ValidationError({"role": "Người này đã có vai trò này."})
-                RoleAssignment.objects.create(project=project, user=user, role=role, granted_by=request.user)
-                ActivityLog.record(
-                    project=project,
-                    actor=request.user,
-                    action="member.add_role",
-                    target=user,
-                    after={"role": role},
-                )
-        except IntegrityError as exc:
-            raise ValidationError({"role": "Người này đã có vai trò này."}) from exc
-        return Response(_roles_payload(parsed_user_id, current | {role}), status=status.HTTP_201_CREATED)
 
 
 def _lock_member_work_and_user(project: Any, user_id: int) -> User | None:
@@ -267,51 +227,6 @@ def _role_removal_blocker(project, user, role):
     ).exists():
         return "Đang được phân audit mẫu QC2 chưa xong — phân lại mẫu trước."
     return None
-
-
-@extend_schema(responses={200: OpenApiTypes.OBJECT})
-class ProjectMemberRoleDetailView(ProjectScopedViewMixin, APIView):
-    """DELETE /api/projects/{id}/members/{user_id}/roles/{role}/ — gỡ một vai trò của thành viên."""
-
-    required_capabilities = {"*": Cap.MANAGE_TEAM}
-
-    def delete(self, request, project_id, user_id, role):
-        project = self.project
-        parsed_user_id = _parse_user_pk(user_id)
-        with transaction.atomic():
-            user = _lock_member_work_and_user(project, parsed_user_id)
-            if user is None:
-                raise NotFound("Người này không thuộc organization.")
-            assignments = RoleAssignment.objects.filter(project=project, user=user)
-            current = set(assignments.values_list("role", flat=True))
-            if not current:
-                raise NotFound("Người này không thuộc organization.")
-            if role not in GRANTABLE_ROLES:
-                raise ValidationError(
-                    "Không gỡ được vai trò này (PM lấy từ Owner / Maintainer của CVAT organization)."
-                )
-            if role not in current:
-                if role in expand_roles(current):
-                    raise ValidationError("Vai trò này đi kèm vai trò PM — không gỡ riêng được.")
-                raise ValidationError("Người này không có vai trò này.")
-            if current == {role}:
-                raise ValidationError("Phải còn ít nhất một vai trò. Gán vai trò khác trước khi gỡ vai trò này.")
-            reason = _role_removal_blocker(project, user, role)
-            if reason:
-                raise ValidationError(reason)
-            deleted, _ = assignments.filter(role=role).delete()
-            if deleted == 0:
-                raise ValidationError("Người này không có vai trò này.")
-            user.token_version += 1
-            user.save(update_fields=["token_version"])
-            ActivityLog.record(
-                project=project,
-                actor=request.user,
-                action="member.remove_role",
-                target=user,
-                before={"role": role},
-            )
-        return Response(_roles_payload(parsed_user_id, current - {role}))
 
 
 def _project_member(project, user_id):

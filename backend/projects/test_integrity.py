@@ -125,8 +125,10 @@ class DatabaseIntegrityAndBoundaryTests(TestCase):
         r_notif = self.pm.post(self.f.url("notifications/mark-read/"), {"notification_id": "abc"}, format="json")
         self.assertEqual(r_notif.status_code, 400)
 
-        # member role endpoint rejects disallowed roles
-        r_role = self.pm.post(self.f.url(f"members/{self.f.ann1.id}/roles/"), {"role": "project_manager"}, format="json")
+        # member update endpoint rejects disallowed roles
+        r_role = self.pm.patch(
+            self.f.url(f"members/{self.f.ann1.id}/"), {"roles": ["project_manager"]}, format="json"
+        )
         self.assertEqual(r_role.status_code, 400)
 
         # delivery requires recipient and output_path

@@ -933,10 +933,6 @@ class UserNotificationSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
-class AddMemberRoleSerializer(serializers.Serializer):
-    role = serializers.ChoiceField(choices=GRANTABLE_ROLE_CHOICES)
-
-
 class BatchNoteSerializer(serializers.Serializer):
     note = serializers.CharField(required=False, allow_blank=True, default="", max_length=2000)
 

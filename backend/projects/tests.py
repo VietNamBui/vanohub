@@ -375,27 +375,26 @@ class MemberRolesTests(TestCase):
         self.f = ProjectFixture()
         self.pm = self.f.client(self.f.pm)
 
-    def _add(self, client, user, role):
-        return client.post(self.f.url(f"members/{user.id}/roles/"), {"role": role}, format="json")
+    def _set_roles(self, client, user, roles):
+        return client.patch(self.f.url(f"members/{user.id}/"), {"roles": roles}, format="json")
 
     def test_pm_can_add_role(self):
-        response = self._add(self.pm, self.f.ann1, "qc1")
-        self.assertEqual(response.status_code, 201, response.data)
+        response = self._set_roles(self.pm, self.f.ann1, ["annotator", "qc1"])
+        self.assertEqual(response.status_code, 200, response.data)
         self.assertIn("qc1", response.data["roles"])
         self.assertIn("qc1", self.f.ann1.get_project_roles(self.f.project))
 
-    def test_cannot_add_pm_or_existing_or_implied_role(self):
-        self.assertEqual(self._add(self.pm, self.f.ann1, "project_manager").status_code, 400)
-        self.assertEqual(self._add(self.pm, self.f.ann1, "annotator").status_code, 400)
-        self.assertEqual(self._add(self.pm, self.f.pm, "qc2").status_code, 400)  # PM đã ngầm có QC2
+    def test_cannot_add_pm_or_empty_roles(self):
+        self.assertEqual(self._set_roles(self.pm, self.f.ann1, ["project_manager"]).status_code, 400)
+        self.assertEqual(self._set_roles(self.pm, self.f.ann1, []).status_code, 400)
 
     def test_qc2_only_cannot_add_role(self):
-        self.assertEqual(self._add(self.f.client(self.f.qc2), self.f.ann1, "qc1").status_code, 403)
+        self.assertEqual(self._set_roles(self.f.client(self.f.qc2), self.f.ann1, ["annotator", "qc1"]).status_code, 403)
 
     def test_user_outside_project_is_404(self):
         other = Project.objects.create(name="Other")
         outsider = make_user("outsider", "annotator", project=other)
-        self.assertEqual(self._add(self.pm, outsider, "qc1").status_code, 404)
+        self.assertEqual(self._set_roles(self.pm, outsider, ["qc1"]).status_code, 404)
 
 
 class BatchTeamTests(TestCase):
@@ -705,27 +704,26 @@ class MemberRoleRemovalTests(TestCase):
         self.pm = self.f.client(self.f.pm)
         RoleAssignment.objects.create(user=self.f.ann1, role=Role.QC1, project=self.f.project)
 
-    def _remove(self, user, role, client=None):
-        return (client or self.pm).delete(self.f.url(f"members/{user.id}/roles/{role}/"))
+    def _set_roles(self, user, roles, client=None):
+        return (client or self.pm).patch(self.f.url(f"members/{user.id}/"), {"roles": roles}, format="json")
 
     def test_pm_removes_role(self):
-        response = self._remove(self.f.ann1, "qc1")
+        response = self._set_roles(self.f.ann1, ["annotator"])
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(response.data["roles"], ["annotator"])
         self.assertTrue(ActivityLog.objects.filter(action="member.remove_role").exists())
 
-    def test_cannot_remove_last_role_implied_role_or_pm(self):
-        self.assertEqual(self._remove(self.f.ann2, "annotator").status_code, 400)
-        self.assertEqual(self._remove(self.f.pm, "qc2").status_code, 400)
-        self.assertEqual(self._remove(self.f.pm, "project_manager").status_code, 400)
+    def test_cannot_remove_last_role_or_grant_pm(self):
+        self.assertEqual(self._set_roles(self.f.ann2, []).status_code, 400)
+        self.assertEqual(self._set_roles(self.f.pm, ["project_manager"]).status_code, 400)
 
     def test_cannot_remove_role_while_holding_its_work(self):
         self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann2)
         RoleAssignment.objects.create(user=self.f.qc1, role=Role.ANNOTATOR, project=self.f.project)
-        self.assertEqual(self._remove(self.f.qc1, "qc1").status_code, 400)
+        self.assertEqual(self._set_roles(self.f.qc1, ["annotator"]).status_code, 400)
 
     def test_only_manage_team_can_remove(self):
-        self.assertEqual(self._remove(self.f.ann1, "qc1", client=self.f.client(self.f.qc2)).status_code, 403)
+        self.assertEqual(self._set_roles(self.f.ann1, ["annotator"], client=self.f.client(self.f.qc2)).status_code, 403)
 
 
 class DeliveryNotificationsAndHardeningTests(TestCase):
@@ -903,26 +901,34 @@ class Phase1HardeningAndP2Tests(TestCase):
         self.assertFalse(created.data["is_on_time"])
         delivery_id = created.data["id"]
 
-        # PUT không gửi batch → 200
-        put_no_batch = self.pm.put(
+        # PUT bị tắt (405); PATCH không gửi batch → 200
+        self.assertEqual(
+            self.pm.put(
+                self.f.url(f"deliveries/{delivery_id}/"),
+                {"recipient": "Client B", "output_path": "s3://out/b"},
+                format="json",
+            ).status_code,
+            405,
+        )
+        patch_no_batch = self.pm.patch(
             self.f.url(f"deliveries/{delivery_id}/"),
             {"recipient": "Client B", "output_path": "s3://out/b", "note": "n1", "client_feedback": "good"},
             format="json",
         )
-        self.assertEqual(put_no_batch.status_code, 200, put_no_batch.data)
-        self.assertEqual(put_no_batch.data["recipient"], "Client B")
-        self.assertEqual(put_no_batch.data["batch"], self.f.batch.id)
+        self.assertEqual(patch_no_batch.status_code, 200, patch_no_batch.data)
+        self.assertEqual(patch_no_batch.data["recipient"], "Client B")
+        self.assertEqual(patch_no_batch.data["batch"], self.f.batch.id)
 
-        # PUT có kèm batch (kể cả batch khác) → batch chỉ đọc, không lỗi 400 và không đổi batch
+        # PATCH có kèm batch (kể cả batch khác) → batch chỉ đọc, không lỗi 400 và không đổi batch
         other_batch = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="Other")
-        put_with_batch = self.pm.put(
+        patch_with_batch = self.pm.patch(
             self.f.url(f"deliveries/{delivery_id}/"),
             {"batch": other_batch.id, "recipient": "Client C", "output_path": "s3://out/c"},
             format="json",
         )
-        self.assertEqual(put_with_batch.status_code, 200, put_with_batch.data)
-        self.assertEqual(put_with_batch.data["batch"], self.f.batch.id)
-        self.assertEqual(put_with_batch.data["recipient"], "Client C")
+        self.assertEqual(patch_with_batch.status_code, 200, patch_with_batch.data)
+        self.assertEqual(patch_with_batch.data["batch"], self.f.batch.id)
+        self.assertEqual(patch_with_batch.data["recipient"], "Client C")
 
     def test_confirm_qc2_notifications_unpin_on_audit_finish_and_delivery(self):
         j1 = self.f.job(status=JobStatus.QC1_PASSED, annotator=self.f.ann1, frame_count=10)
@@ -1590,7 +1596,7 @@ class Worker3ProjectRegressionTests(TestCase):
         sample.save(update_fields=["auditor"])
 
         with CaptureQueriesContext(connection) as ctx_del:
-            res_del = self.pm.delete(self.f.url(f"members/{qc2_extra.id}/roles/qc2/"))
+            res_del = self.pm.patch(self.f.url(f"members/{qc2_extra.id}/"), {"roles": ["qc1"]}, format="json")
         self.assertEqual(res_del.status_code, 400)
         locks_del = [q["sql"] for q in ctx_del if "FOR UPDATE" in q["sql"]]
         self.assertGreaterEqual(len(locks_del), 3)
@@ -1794,8 +1800,8 @@ class NotificationMatrixUpdateTests(TestCase):
 
         # #1 Giao lại Annotator có lý do -> người mới nhận thông báo kèm hạn & lý do, người cũ bị thu hồi + gỡ ghim
         res = self.pm.post(
-            self.f.url(f"jobs/{job.id}/assign/"),
-            {"annotator": self.f.ann2.id, "note": "Cân bằng tải ca chiều"},
+            self.f.url("jobs/bulk-assign/"),
+            {"ids": [job.id], "annotator": self.f.ann2.id, "note": "Cân bằng tải ca chiều"},
             format="json",
         )
         self.assertEqual(res.status_code, 200, res.data)
@@ -2377,13 +2383,13 @@ class NotificationMatrixUpdateTests(TestCase):
         assert log.after is not None
         self.assertEqual(log.after["cl12_override_reason"], override_text)
 
-        # PUT update without cl12_override_reason still succeeds cleanly
-        res_put = self.pm.put(
+        # PATCH update without cl12_override_reason still succeeds cleanly
+        res_patch = self.pm.patch(
             self.f.url(f"deliveries/{res_ok.data['id']}/"),
             {"recipient": "Client CVAT v2", "output_path": "s3://cvat-v2", "note": res_ok.data["note"]},
             format="json",
         )
-        self.assertEqual(res_put.status_code, 200, res_put.data)
+        self.assertEqual(res_patch.status_code, 200, res_patch.data)
 
         # 3. CVAT override with explicit note preserves the PM's note while auditing override reason
         b_cvat2 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Cvat-ExplicitNote")

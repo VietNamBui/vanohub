@@ -9,7 +9,7 @@ from django.utils import timezone
 from accounts.models import Role, RoleAssignment, User
 from accounts.testing import ProjectFixture, make_user
 from cvat_integration.models import CvatAccount, CvatAssigneeOutbox
-from projects.models import ActivityLog, Batch, Dataset, DataStatus, EscalationPolicy, UserNotification
+from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from quality.models import Audit, AuditSample, JobIssue, ReviewError, ReviewStage, Severity
 from teams.models import Team, TeamMember
 
@@ -31,25 +31,32 @@ class JobManagementTests(TestCase):
         self.assertEqual(data["count"], 1)
 
     def test_reassign_logs_history(self):
-        response = self.pm.post(self.f.url(f"jobs/{self.job.id}/assign/"), {"annotator": self.f.ann2.id}, format="json")
+        response = self.pm.post(
+            self.f.url("jobs/bulk-assign/"), {"ids": [self.job.id], "annotator": self.f.ann2.id}, format="json"
+        )
         self.assertEqual(response.status_code, 200, response.data)
-        self.assertEqual(response.data["annotator"]["id"], self.f.ann2.id)
+        detail = self.pm.get(self.f.url(f"jobs/{self.job.id}/")).data
+        self.assertEqual(detail["annotator"]["id"], self.f.ann2.id)
         self.assertTrue(ActivityLog.objects.filter(job=self.job, action="job.assign").exists())
-        self.assertEqual(response.data["timeline"][-1]["action"], "job.assign")
+        self.assertEqual(detail["timeline"][-1]["action"], "job.assign")
 
     def test_annotator_must_have_annotator_role(self):
-        response = self.pm.post(self.f.url(f"jobs/{self.job.id}/assign/"), {"annotator": self.f.qc2.id}, format="json")
+        response = self.pm.post(
+            self.f.url("jobs/bulk-assign/"), {"ids": [self.job.id], "annotator": self.f.qc2.id}, format="json"
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_four_eyes_qc1_cannot_be_annotator(self):
         both = make_user("both", Role.ANNOTATOR, Role.QC1, project=self.f.project)
-        body = {"annotator": both.id, "qc1_reviewer": both.id}
-        response = self.pm.post(self.f.url(f"jobs/{self.job.id}/assign/"), body, format="json")
+        body = {"ids": [self.job.id], "annotator": both.id, "qc1_reviewer": both.id}
+        response = self.pm.post(self.f.url("jobs/bulk-assign/"), body, format="json")
         self.assertEqual(response.status_code, 400)
 
     def test_locked_job_cannot_be_reassigned_and_delivered_job_cannot_be_locked(self):
         self.pm.post(self.f.url(f"jobs/{self.job.id}/lock/"))
-        response = self.pm.post(self.f.url(f"jobs/{self.job.id}/assign/"), {"annotator": self.f.ann2.id}, format="json")
+        response = self.pm.post(
+            self.f.url("jobs/bulk-assign/"), {"ids": [self.job.id], "annotator": self.f.ann2.id}, format="json"
+        )
         self.assertEqual(response.status_code, 400)
 
         delivered = self.f.job(status=JobStatus.DELIVERED)
@@ -352,7 +359,7 @@ class AnnotatorWorkflowTests(TestCase):
         self.assertTrue(pm_assign_needed.exists())
         self.assertEqual(
             self.f.client(self.f.pm)
-            .post(self.f.url(f"jobs/{job.id}/assign/"), {"qc1_reviewer": qc1_a.id}, format="json")
+            .post(self.f.url("jobs/bulk-assign/"), {"ids": [job.id], "qc1_reviewer": qc1_a.id}, format="json")
             .status_code,
             200,
         )
@@ -595,28 +602,6 @@ class AnnotatorWorkflowTests(TestCase):
         denied = self.ann1.post(self.f.url("annotator/jobs/claim/"), {}, format="json")
         self.assertEqual(denied.status_code, 400)
 
-        # bulk-move-batch đồng bộ cả batch lẫn dataset đích
-        ds_dest = Dataset.objects.create(project=self.f.project, name="D2")
-        batch_dest = Batch.objects.create(project=self.f.project, dataset=ds_dest, name="Batch Dest")
-        moved = self.f.client(self.f.pm).post(
-            self.f.url("jobs/bulk-move-batch/"),
-            {"ids": [self.job_mine.id], "batch": batch_dest.id, "note": "gom lô"},
-            format="json",
-        )
-        self.assertEqual(moved.status_code, 200, moved.data)
-        self.job_mine.refresh_from_db()
-        self.assertEqual(self.job_mine.batch_id, batch_dest.id)
-        self.assertEqual(self.job_mine.dataset_id, ds_dest.id)
-
-        # bulk-move-batch từ chối job đã liên kết CVAT
-        cvat_job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=9001, cvat_task_id=50)
-        blocked_cvat = self.f.client(self.f.pm).post(
-            self.f.url("jobs/bulk-move-batch/"),
-            {"ids": [cvat_job.id], "batch": batch_dest.id},
-            format="json",
-        )
-        self.assertEqual(blocked_cvat.status_code, 400)
-
 
 class JobHardeningAndSecurityTests(TestCase):
     def setUp(self):
@@ -651,8 +636,8 @@ class JobHardeningAndSecurityTests(TestCase):
         for st in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED):
             locked_stage_job = self.f.job(status=st, annotator=self.f.ann1)
             res = self.pm.post(
-                self.f.url(f"jobs/{locked_stage_job.id}/assign/"),
-                {"annotator": self.f.ann2.id},
+                self.f.url("jobs/bulk-assign/"),
+                {"ids": [locked_stage_job.id], "annotator": self.f.ann2.id},
                 format="json",
             )
             self.assertEqual(res.status_code, 400, f"Status {st} should reject assign")
@@ -670,7 +655,7 @@ class JobHardeningAndSecurityTests(TestCase):
         )
         self.assertEqual(
             self.pm.post(
-                self.f.url(f"jobs/{j_hist_ann.id}/assign/"), {"qc1_reviewer": dual.id}, format="json"
+                self.f.url("jobs/bulk-assign/"), {"ids": [j_hist_ann.id], "qc1_reviewer": dual.id}, format="json"
             ).status_code,
             400,
         )
@@ -687,7 +672,9 @@ class JobHardeningAndSecurityTests(TestCase):
             reported_by=dual,
         )
         self.assertEqual(
-            self.pm.post(self.f.url(f"jobs/{j_hist_qc1.id}/assign/"), {"annotator": dual.id}, format="json").status_code,
+            self.pm.post(
+                self.f.url("jobs/bulk-assign/"), {"ids": [j_hist_qc1.id], "annotator": dual.id}, format="json"
+            ).status_code,
             400,
         )
 
@@ -699,12 +686,14 @@ class JobHardeningAndSecurityTests(TestCase):
             audit=audit, job=j_hist_qc2, rework_round=0, auditor=dual, reviewed_by=dual, result=AuditSample.Result.REJECT
         )
         self.assertEqual(
-            self.pm.post(self.f.url(f"jobs/{j_hist_qc2.id}/assign/"), {"annotator": dual.id}, format="json").status_code,
+            self.pm.post(
+                self.f.url("jobs/bulk-assign/"), {"ids": [j_hist_qc2.id], "annotator": dual.id}, format="json"
+            ).status_code,
             400,
         )
         self.assertEqual(
             self.pm.post(
-                self.f.url(f"jobs/{j_hist_qc2.id}/assign/"), {"qc1_reviewer": dual.id}, format="json"
+                self.f.url("jobs/bulk-assign/"), {"ids": [j_hist_qc2.id], "qc1_reviewer": dual.id}, format="json"
             ).status_code,
             400,
         )
@@ -915,8 +904,8 @@ class JobHardeningAndSecurityTests(TestCase):
         job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
         with CaptureQueriesContext(connection) as q_assign:
             res = self.pm.post(
-                self.f.url(f"jobs/{job.id}/assign/"),
-                {"annotator": self.f.ann2.id},
+                self.f.url("jobs/bulk-assign/"),
+                {"ids": [job.id], "annotator": self.f.ann2.id},
                 format="json",
             )
         self.assertEqual(res.status_code, 200, res.data)
@@ -952,9 +941,18 @@ class JobHardeningAndSecurityTests(TestCase):
         j_ann = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
         j_rew = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1)
         j_pend = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1)
-        self.assertEqual(self.pm.post(self.f.url(f"jobs/{j_ann.id}/assign/"), {"annotator": None}, format="json").status_code, 400)
-        self.assertEqual(self.pm.post(self.f.url(f"jobs/{j_rew.id}/assign/"), {"annotator": None}, format="json").status_code, 400)
-        self.assertEqual(self.pm.post(self.f.url(f"jobs/{j_pend.id}/assign/"), {"annotator": None}, format="json").status_code, 200)
+        self.assertEqual(
+            self.pm.post(self.f.url("jobs/bulk-assign/"), {"ids": [j_ann.id], "annotator": None}, format="json").status_code,
+            400,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url("jobs/bulk-assign/"), {"ids": [j_rew.id], "annotator": None}, format="json").status_code,
+            400,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url("jobs/bulk-assign/"), {"ids": [j_pend.id], "annotator": None}, format="json").status_code,
+            200,
+        )
 
         # 2. AnnotatorJobViewSet ?overdue=1 excludes PENDING_QC1 (only ACTIVE_ANNOTATOR_STATUSES)
         past = timezone.now() - timedelta(hours=4)
@@ -1006,28 +1004,7 @@ class JobHardeningAndSecurityTests(TestCase):
         res_by_cvat = self.pm.get(self.f.url("jobs/?issue=77889"))
         self.assertEqual([r["id"] for r in res_by_cvat.data["results"]], [j_locked.id])
 
-        # 5. bulk-move-batch rejects when job has an AuditSample in an in_progress Audit
-        target_batch = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="Target Batch")
-        movable = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1)
-        open_audit = Audit.objects.create(
-            project=self.f.project,
-            batch=self.f.batch,
-            method="random",
-            sampling_rate=50,
-            seed=1,
-            eligible_count=1,
-            created_by=self.f.pm,
-            status=Audit.Status.IN_PROGRESS,
-        )
-        AuditSample.objects.create(audit=open_audit, job=movable, auditor=self.f.qc2)
-        res_move_blocked = self.pm.post(
-            self.f.url("jobs/bulk-move-batch/"),
-            {"ids": [movable.id], "batch": target_batch.id, "note": "move"},
-            format="json",
-        )
-        self.assertEqual(res_move_blocked.status_code, 400)
-
-        # 6. ReworkScope.FULL credit calculation in submit_annotation
+        # 5. ReworkScope.FULL credit calculation in submit_annotation
         full_job = self.f.job(
             status=JobStatus.ANNOTATING,
             annotator=self.f.ann1,
@@ -1129,22 +1106,6 @@ class JobHardeningAndSecurityTests(TestCase):
         self.assertEqual(len(detail["rework_durations"]), 2)
         self.assertEqual(detail["rework_durations"][0]["hours"], 2.0)
         self.assertIsNone(detail["rework_durations"][1]["hours"])
-
-        # 4. Wave 1 bulk-move-batch blocks moving QC1_PASSED job into qc2_confirmed batch
-        confirmed_batch = Batch.objects.create(
-            project=self.f.project,
-            dataset=self.f.dataset,
-            name="Confirmed Batch",
-            qc2_confirmed_by=self.f.pm,
-            qc2_confirmed_at=now,
-        )
-        qc1_done = self.f.job(status=JobStatus.QC1_PASSED, annotator=self.f.ann1, cvat_job_id=None)
-        res_move = self.pm.post(
-            self.f.url("jobs/bulk-move-batch/"),
-            {"ids": [qc1_done.id], "batch": confirmed_batch.id, "note": "bad move"},
-            format="json",
-        )
-        self.assertEqual(res_move.status_code, 400)
 
 
 class Worker3JobRegressionTests(TestCase):

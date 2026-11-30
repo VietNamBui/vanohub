@@ -31,6 +31,7 @@ class ErrorCategoryViewSet(
     """
 
     serializer_class = ErrorCategorySerializer
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     required_capabilities = {"list": Cap.VIEW_PROJECT, "*": Cap.MANAGE_QUALITY_CATALOG}
 
     def get_queryset(self) -> Any:

@@ -26,6 +26,7 @@ class TeamViewSet(
 ):
     serializer_class = TeamSerializer
     pagination_class = OptionalPagination
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     permission_classes: Any = [HasProjectCapability]
     action: Any
     required_capabilities = {

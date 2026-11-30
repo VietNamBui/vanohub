@@ -77,6 +77,7 @@ class DatasetViewSet(
     """"Project" (CVAT project) của organization. Không tạo / xoá trên VanoHub: tạo trên CVAT rồi đồng bộ về."""
 
     serializer_class = DatasetSerializer
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     required_capabilities = {"list": Cap.VIEW_JOBS, "retrieve": Cap.VIEW_JOBS, "*": Cap.MANAGE_DATA}
 
     def _base_queryset(self):
@@ -254,6 +255,7 @@ class BatchViewSet(
 
     serializer_class = BatchSerializer
     pagination_class = OptionalPagination
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     required_capabilities = {
         "list": Cap.VIEW_PROJECT,
         "retrieve": Cap.VIEW_JOBS,

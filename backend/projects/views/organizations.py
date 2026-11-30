@@ -47,6 +47,8 @@ class ProjectViewSet(
 ):
     """/api/projects/ — Người dùng xem organization của mình; PM tạo/sửa organization & gán PM."""
 
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
+
     def _base_queryset(self):
         user = self.request.user
         now = timezone.now()

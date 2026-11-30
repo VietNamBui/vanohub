@@ -50,6 +50,7 @@ class DeliveryViewSet(
 
     serializer_class = DeliverySerializer
     pagination_class = OptionalPagination
+    http_method_names = ["get", "post", "patch", "delete", "head", "options"]
     required_capabilities = {
         "list": [Cap.MANAGE_DELIVERY, Cap.VIEW_DASHBOARD],
         "retrieve": [Cap.MANAGE_DELIVERY, Cap.VIEW_DASHBOARD],

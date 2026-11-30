@@ -8,7 +8,7 @@ from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, viewsets
-from rest_framework.exceptions import NotFound, ValidationError
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -31,18 +31,10 @@ from ..serializers import (
 )
 
 
-class ActivityLogViewSet(ProjectScopedViewMixin, viewsets.ReadOnlyModelViewSet):
+class ActivityLogViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, viewsets.GenericViewSet):
     serializer_class = ActivityLogSerializer
     pagination_class = StandardPagination
     required_capabilities = {"*": Cap.VIEW_ACTIVITY}
-
-    def get_object(self) -> Any:
-        lookup_url_kwarg = self.lookup_url_kwarg or self.lookup_field
-        try:
-            parse_int_param(self.kwargs.get(lookup_url_kwarg), "pk")
-        except ValidationError as exc:
-            raise NotFound("Không tìm thấy nhật ký hoạt động.") from exc
-        return super().get_object()
 
     def get_queryset(self) -> Any:
         queryset = ActivityLog.objects.filter(project=self.project).select_related("actor")

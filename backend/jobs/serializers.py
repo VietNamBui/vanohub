@@ -443,27 +443,6 @@ class AutoAssignSerializer(serializers.Serializer):
         return attrs
 
 
-class BulkMoveBatchSerializer(serializers.Serializer):
-    ids = serializers.ListField(
-        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
-        min_length=1,
-        max_length=500,
-    )
-    batch = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
-    note = serializers.CharField(allow_blank=True, required=False, default="", max_length=2000)
-
-    def validate_batch(self, batch_id):
-        from projects.models import Batch, DataStatus
-
-        project = self.context["project"]
-        batch = Batch.objects.select_related("dataset").filter(pk=batch_id, project=project).first()
-        if not batch:
-            raise serializers.ValidationError("Task đích không thuộc organization này.")
-        if batch.status != DataStatus.ACTIVE or batch.dataset.status != DataStatus.ACTIVE:
-            raise serializers.ValidationError("Task hoặc Project đích đã khoá hoặc đã bàn giao.")
-        return batch
-
-
 class AnnotatorStartSerializer(serializers.Serializer):
     note = serializers.CharField(allow_blank=True, required=False, default="", max_length=2000)
 

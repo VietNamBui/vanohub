@@ -256,11 +256,15 @@ class SecurityAndBoundaryTests(TestCase):
             401,
         )
 
-        # 3. Gỡ vai trò thành viên → thu hồi ngay JWT của thành viên
+        # 3. Gỡ vai trò thành viên qua PATCH /members/{id}/ → thu hồi ngay JWT của thành viên
         tokens3 = self._login("sec_member", reset.data["password"])
         member_client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens3['access']}")
         self.assertEqual(member_client.get(reverse("me")).status_code, 200)
-        del_role = pm_client.delete(f"/api/projects/{self.project.id}/members/{self.member.id}/roles/qc1/")
+        del_role = pm_client.patch(
+            f"/api/projects/{self.project.id}/members/{self.member.id}/",
+            {"roles": ["annotator"]},
+            format="json",
+        )
         self.assertEqual(del_role.status_code, 200)
         self.assertEqual(member_client.get(reverse("me")).status_code, 401)
         self.assertEqual(

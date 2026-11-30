@@ -46,7 +46,6 @@ from ..serializers import (
     AssignQc2Serializer,
     AssignSerializer,
     AutoAssignSerializer,
-    BulkMoveBatchSerializer,
     BulkSerializer,
     DeadlineSerializer,
     JobDetailSerializer,
@@ -182,14 +181,6 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         return Response(JobDetailSerializer(fresh, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["post"])
-    def assign(self, request, project_id, pk=None):
-        data = validated_dict(AssignSerializer(data=request.data, context=self.get_serializer_context()))
-        with transaction.atomic():
-            job = lock_job(self.project, _parse_pk(pk, "Không tìm thấy job trong organization."))
-            assign_job(job, data, request.user, self.project)
-        return self._detail(job)
-
-    @action(detail=True, methods=["post"])
     def deadline(self, request, project_id, pk=None):
         data = validated_dict(DeadlineSerializer(data=request.data))
         with transaction.atomic():
@@ -309,91 +300,6 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             note=data["note"],
         )
         return Response(result)
-
-    @action(detail=False, methods=["post"], url_path="bulk-move-batch")
-    def bulk_move_batch(self, request, project_id):
-        """Chuyển hàng loạt job nội bộ sang một task đích trong cùng organization (chặn job liên kết CVAT)."""
-        move_data = validated_dict(BulkMoveBatchSerializer(data=request.data, context=self.get_serializer_context()))
-        target_batch_id = move_data["batch"].pk
-        note = move_data["note"]
-        with transaction.atomic():
-            target_dataset_id = (
-                Batch.objects.filter(pk=target_batch_id, project=self.project)
-                .values_list("dataset_id", flat=True)
-                .first()
-            )
-            if target_dataset_id is None:
-                raise ValidationError({"batch": "Task đích không thuộc organization này."})
-            job_refs = list(
-                Job.objects.filter(project=self.project, pk__in=move_data["ids"]).values_list(
-                    "batch_id", "dataset_id"
-                )
-            )
-            dataset_ids = sorted({target_dataset_id, *(ds_id for _, ds_id in job_refs)})
-            batch_ids = sorted({target_batch_id, *(b_id for b_id, _ in job_refs)})
-            locked_datasets = {
-                d.pk: d
-                for d in Dataset.objects.select_for_update(of=("self",))
-                .filter(project=self.project, pk__in=dataset_ids)
-                .order_by("id")
-            }
-            locked_batches = {
-                b.pk: b
-                for b in Batch.objects.select_for_update(of=("self",))
-                .select_related("dataset")
-                .filter(project=self.project, pk__in=batch_ids)
-                .order_by("id")
-            }
-            target_batch = locked_batches.get(target_batch_id)
-            if target_batch is None or target_batch.dataset_id not in locked_datasets:
-                raise ValidationError({"batch": "Task đích không thuộc organization này."})
-            target_dataset = locked_datasets[target_batch.dataset_id]
-            if target_batch.status != DataStatus.ACTIVE or target_dataset.status != DataStatus.ACTIVE:
-                raise ValidationError("Task hoặc Project đích đã khoá hoặc đã bàn giao.")
-
-            jobs = list(
-                Job.objects.select_for_update(of=("self",))
-                .select_related("batch", "dataset", "project")
-                .filter(project=self.project, pk__in=move_data["ids"])
-                .order_by("id")
-            )
-            if not jobs:
-                raise ValidationError("Không tìm thấy job phù hợp để chuyển task.")
-
-            for job in jobs:
-                ensure_editable(job)
-                if job.cvat_job_id is not None:
-                    raise ValidationError(
-                        f"Job {job} đã liên kết CVAT (job #{job.cvat_job_id}) — không thể chuyển task trên VanoHub."
-                    )
-                if job.audit_samples.filter(audit__status=Audit.Status.IN_PROGRESS).exists():
-                    raise ValidationError(f"Job {job} đang thuộc một đợt audit QC2 chưa chốt.")
-                if job.batch_id == target_batch.id and job.dataset_id == target_batch.dataset_id:
-                    continue
-                if job.status == JobStatus.QC1_PASSED and target_batch.qc2_confirmed_at is not None:
-                    raise ValidationError(
-                        f"Task đích {target_batch.name} đã xác nhận chuyển QC2 — không thể chuyển job ở trạng thái Đạt QC1 vào."
-                    )
-                before_name = job.batch.name
-                before_dataset_id = job.dataset_id
-                job.batch = target_batch
-                job.dataset = target_batch.dataset
-                job.save(update_fields=["batch", "dataset", "updated_at"])
-                ActivityLog.record(
-                    project=self.project,
-                    actor=request.user,
-                    action="job.move_batch",
-                    target=job,
-                    job=job,
-                    before={"batch": before_name, "dataset_id": before_dataset_id},
-                    after={
-                        "batch": target_batch.name,
-                        "batch_id": target_batch.id,
-                        "dataset_id": target_batch.dataset_id,
-                    },
-                    note=note,
-                )
-        return Response({"updated": len(jobs), "batch": target_batch.id, "batch_name": target_batch.name})
 
     @action(detail=True, methods=["post"], url_path="assign-qc2")
     def assign_qc2(self, request: Any, project_id: Any, pk: Any = None) -> Response:

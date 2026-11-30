@@ -812,12 +812,16 @@ class P0RegressionTests(TestCase):
         self.assertIn("projects_batch", for_update[0])
         self.assertTrue(any("jobs_job" in sql for sql in for_update[1:]))
 
-        res = self.pm.post(self.f.url(f"jobs/{job.id}/assign/"), {"annotator": self.f.ann2.id}, format="json")
+        res = self.pm.post(
+            self.f.url("jobs/bulk-assign/"), {"ids": [job.id], "annotator": self.f.ann2.id}, format="json"
+        )
         self.assertEqual(res.status_code, 400)
 
     def test_reassign_preserves_prior_annotator_and_claim_excludes_qc2_auditor(self) -> None:
         job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
-        res = self.pm.post(self.f.url(f"jobs/{job.id}/assign/"), {"annotator": self.f.ann2.id}, format="json")
+        res = self.pm.post(
+            self.f.url("jobs/bulk-assign/"), {"ids": [job.id], "annotator": self.f.ann2.id}, format="json"
+        )
         self.assertEqual(res.status_code, 200, res.data)
         ann_ids, _, _ = get_stage_history(job)
         self.assertIn(self.f.ann1.id, ann_ids)

@@ -757,8 +757,8 @@ class AssigneePushTests(TestCase):
         job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=7)
         with self.captureOnCommitCallbacks(execute=True):
             response = self.f.client(self.f.pm).post(
-                self.f.url(f"jobs/{job.id}/assign/"),
-                {"annotator": self.f.ann1.id},
+                self.f.url("jobs/bulk-assign/"),
+                {"ids": [job.id], "annotator": self.f.ann1.id},
                 format="json",
             )
         self.assertEqual(response.status_code, 200, response.data)
@@ -772,8 +772,8 @@ class AssigneePushTests(TestCase):
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.f.client(self.f.pm).post(
-                self.f.url(f"jobs/{job.id}/assign/"),
-                {"annotator": self.f.ann1.id},
+                self.f.url("jobs/bulk-assign/"),
+                {"ids": [job.id], "annotator": self.f.ann1.id},
                 format="json",
             )
         self.assertEqual(response.status_code, 200)
@@ -790,8 +790,8 @@ class AssigneePushTests(TestCase):
             self.captureOnCommitCallbacks(execute=True),
         ):
             response = self.f.client(self.f.pm).post(
-                self.f.url(f"jobs/{job.id}/assign/"),
-                {"annotator": self.f.ann1.id},
+                self.f.url("jobs/bulk-assign/"),
+                {"ids": [job.id], "annotator": self.f.ann1.id},
                 format="json",
             )
         self.assertEqual(response.status_code, 200, response.data)
