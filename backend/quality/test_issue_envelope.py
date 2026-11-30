@@ -48,6 +48,32 @@ class IssueEnvelopeUnitTests(SimpleTestCase):
         self.assertEqual(env["primary_category"], "E1")
         self.assertEqual(env["severity"], "major")
 
+        env_upper = parse_envelope("[e4][CRITICAL][REF:preqc:12] Extra box")
+        self.assertTrue(env_upper["typed"])
+        self.assertEqual(env_upper["code"], "E4")
+        self.assertEqual(env_upper["severity"], "critical")
+        self.assertTrue(should_skip_preqc(env_upper))
+
+        env_sub_override = parse_envelope("[E1][minor][PARAMS:sub_code=EXI-FP] Duplicate")
+        self.assertEqual(env_sub_override["eff_code"], "EXI-FP")
+        self.assertEqual(env_sub_override["primary_category"], "E4")
+        self.assertEqual(env_sub_override["severity"], "minor")
+
+        env_bdd = parse_envelope("[BDD_MISSED][minor] Pedestrian missed")
+        self.assertTrue(env_bdd["typed"])
+        self.assertEqual(env_bdd["code"], "BDD_MISSED")
+        self.assertEqual(env_bdd["primary_category"], "E1")
+        self.assertEqual(env_bdd["severity"], "major")
+
+        env_dms = parse_envelope("[DMS_001][minor] Lost track")
+        self.assertTrue(env_dms["typed"])
+        self.assertEqual(env_dms["primary_category"], "E6")
+        self.assertEqual(env_dms["severity"], "major")
+
+        env_cls_uncl = parse_envelope("[CLS-UNCL][minor] Unclear label")
+        self.assertEqual(env_cls_uncl["primary_category"], "E2")
+        self.assertEqual(env_cls_uncl["severity"], "major")
+
         env_crit = parse_envelope("[CLS-UNK][critical] Ambiguous heavy vehicle")
         self.assertEqual(env_crit["eff_code"], "CLS-UNK")
         self.assertEqual(env_crit["primary_category"], "E2")
@@ -72,17 +98,48 @@ class IssueEnvelopeUnitTests(SimpleTestCase):
             "OCC-FULL": "E5",
             "DMS_OCC": "E5",
             "GEO-HDG": "E3",
+            "POS-SHIFT": "E3",
+            "DIM-SIZE": "E3",
+            "ROT-YAW": "E3",
+            "BND-DRIFT": "E3",
             "BDD_BOX": "E3",
             "DMS_004": "E3",
+            "EXI-FP": "E4",
             "EXI-DUP": "E4",
             "BDD_DUPLICATE": "E4",
+            "ATR-WRG": "E5",
+            "OCC-WRG": "E5",
             "TRK-ID": "E6",
+            "TRK-IDSW": "E6",
+            "TRK-BRK": "E6",
             "DMS_001": "E6",
             "XYZ-99": "",
         }
         for code, expected in cases.items():
             with self.subTest(code=code):
                 self.assertEqual(infer_primary_category(code), expected)
+
+    def test_plugin_taxonomy_floors_preserved_by_parse_envelope(self) -> None:
+        expected_cases = [
+            ("EXI-MISS", "minor", "E1", "major"),
+            ("EXI-FP", "minor", "E4", "minor"),
+            ("CLS-WRG", "minor", "E2", "major"),
+            ("CLS-UNK", "minor", "E2", "major"),
+            ("GEO-HDG", "minor", "E3", "major"),
+            ("POS-SHIFT", "minor", "E3", "major"),
+            ("DIM-SIZE", "minor", "E3", "major"),
+            ("ROT-YAW", "minor", "E3", "major"),
+            ("BND-DRIFT", "minor", "E3", "major"),
+            ("ATR-WRG", "minor", "E5", "major"),
+            ("OCC-WRG", "minor", "E5", "minor"),
+            ("TRK-IDSW", "minor", "E6", "major"),
+            ("TRK-BRK", "minor", "E6", "major"),
+        ]
+        for code, raw_sev, exp_cat, exp_sev in expected_cases:
+            with self.subTest(code=code):
+                env = parse_envelope(f"[{code}][{raw_sev}] Sample message")
+                self.assertEqual(env["primary_category"], exp_cat)
+                self.assertEqual(env["severity"], exp_sev)
 
     def test_should_skip_preqc_variants(self) -> None:
         self.assertTrue(should_skip_preqc(parse_envelope("[E1][REF:preqc:12] Auto check")))

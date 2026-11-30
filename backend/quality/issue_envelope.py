@@ -9,8 +9,9 @@ from typing import Any
 from accounts.datetime_utils import PG_INT32_MAX
 
 NEW_ISSUE_PREFIX_RE = re.compile(
-    r"^\[(?P<code>E[1-6]|[A-Z]{3}-[A-Z0-9]{2,8})\](?:\[(?P<severity>critical|major|minor)\])?"
-    r"(?:\[REF:(?P<ref>[^\]\r\n]+)\])?\s*"
+    r"^\[(?P<code>E[1-6]|[A-Z]{3}-[A-Z0-9]{2,8}|(?:BDD|DMS)_[A-Z0-9_]{1,28})\](?:\[(?P<severity>critical|major|minor)\])?"
+    r"(?:\[REF:(?P<ref>[^\]\r\n]+)\])?\s*",
+    re.IGNORECASE,
 )
 FRAMES_TAG_RE = re.compile(r"\[FRAMES:(\d+)-(\d+)\]")
 PARAMS_TAG_RE = re.compile(r"\[PARAMS:([^\]\r\n]+)\]")
@@ -21,6 +22,7 @@ TAXONOMY_SEVERITY_FLOOR: dict[str, str] = {
     "CLS-UNCL": "major",
     "EXI-MISS": "major",
     "GEO-HDG": "major",
+    "OCC-WRG": "minor",
     "E1": "major",
     "E2": "major",
     "E3": "major",
@@ -44,7 +46,7 @@ def infer_primary_category(defect_code: str) -> str:
         return "E5"
     if c.startswith(("CLS-", "BDD_INVALID_TAXONOMY")):
         return "E2"
-    if c.startswith(("GEO-", "BDD_BOX", "DMS_003", "DMS_004", "DMS_005", "DMS_007", "DMS_008", "DMS_010")):
+    if c.startswith(("GEO-", "POS-", "DIM-", "ROT-", "BND-", "BDD_BOX", "DMS_003", "DMS_004", "DMS_005", "DMS_007", "DMS_008", "DMS_010")):
         return "E3"
     if c.startswith(("EXI-", "BDD_DUPLICATE")):
         return "E4"
@@ -84,6 +86,8 @@ def parse_envelope(msg: str) -> dict[str, Any]:
         }
     code = match.group("code").upper()
     raw_sev = match.group("severity")
+    if raw_sev is not None:
+        raw_sev = raw_sev.lower()
     ref = (match.group("ref") or "").strip()
     raw_sub_code = params.get("sub_code", "").strip().upper()
     sub_code = raw_sub_code if 1 <= len(raw_sub_code) <= 32 else ""
@@ -91,8 +95,8 @@ def parse_envelope(msg: str) -> dict[str, Any]:
     primary_category = infer_primary_category(eff_code) or infer_primary_category(code)
     floor_sev = (
         TAXONOMY_SEVERITY_FLOOR.get(eff_code)
-        or TAXONOMY_SEVERITY_FLOOR.get(code)
         or TAXONOMY_SEVERITY_FLOOR.get(primary_category)
+        or TAXONOMY_SEVERITY_FLOOR.get(code)
         or "minor"
     )
     severity = raw_sev if raw_sev is not None and SEV_RANK[raw_sev] >= SEV_RANK[floor_sev] else floor_sev

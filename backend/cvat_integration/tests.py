@@ -2721,14 +2721,14 @@ class Worker2CvatHardeningRegressionTests(TestCase):
         )
 
         class _PrelabelClient:
-            def __init__(self, counts: dict[int, int]) -> None:
+            def __init__(self, counts: dict[int, int], states: dict[int, str] | None = None) -> None:
                 self.counts = counts
+                self.states = states or {9950: "new", 9951: "new", 9952: "in progress"}
 
             def list_task_jobs(self, task_id: int) -> list[dict[str, Any]]:
                 return [
-                    {"id": 9950, "type": "annotation", "stage": "annotation", "state": "new"},
-                    {"id": 9951, "type": "annotation", "stage": "annotation", "state": "new"},
-                    {"id": 9952, "type": "annotation", "stage": "annotation", "state": "in progress"},
+                    {"id": jid, "type": "annotation", "stage": "annotation", "state": self.states[jid]}
+                    for jid in (9950, 9951, 9952)
                 ]
 
             def count_job_objects(self, job_id: int) -> int:
@@ -2761,11 +2761,33 @@ class Worker2CvatHardeningRegressionTests(TestCase):
         self.assertEqual(j_advancing.status, JobStatus.ANNOTATING)
         self.assertEqual(DailyOutputRecord.objects.get(job=j_advancing, user=self.f.ann2).object_count, 12)
 
-        # Second sync: new objects drawn above baseline credit ONLY the positive delta (+4 for j_prelabel, +5 for j_empty).
+        # Second sync while still unstarted PENDING_ANNOTATION: additional pre-labels (6->9, 0->3)
+        # must update BASELINE/last_counted_objects without crediting the annotator.
         sync_batch(
             self.f.batch,
             self.f.pm,
-            client=_PrelabelClient({9950: 10, 9951: 5, 9952: 12}),
+            client=_PrelabelClient({9950: 9, 9951: 3, 9952: 12}),
+            count_objects=True,
+        )
+        j_prelabel.refresh_from_db()
+        j_empty.refresh_from_db()
+        self.assertEqual((j_prelabel.object_count, j_prelabel.last_counted_objects), (9, 9))
+        self.assertEqual((j_empty.object_count, j_empty.last_counted_objects), (3, 3))
+        self.assertEqual(DailyOutputRecord.objects.filter(job=j_prelabel).count(), 0)
+        self.assertEqual(DailyOutputRecord.objects.filter(job=j_empty).count(), 0)
+
+        # Third sync after work starts (CVAT in progress for j_prelabel; VanoHub ANNOTATING for j_empty):
+        # credit ONLY the positive delta above the latest pre-label baseline (+4 and +5).
+        j_empty.status = JobStatus.ANNOTATING
+        j_empty.started_at = timezone.now()
+        j_empty.save(update_fields=["status", "started_at"])
+        sync_batch(
+            self.f.batch,
+            self.f.pm,
+            client=_PrelabelClient(
+                {9950: 13, 9951: 8, 9952: 12},
+                states={9950: "in progress", 9951: "in progress", 9952: "in progress"},
+            ),
             count_objects=True,
         )
         self.assertEqual(DailyOutputRecord.objects.get(job=j_prelabel, user=self.f.ann1).object_count, 4)

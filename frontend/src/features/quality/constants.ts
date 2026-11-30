@@ -50,8 +50,10 @@ export const JOB_ISSUE_AUTHOR_STAGE_LABELS: Record<JobIssueAuthorStage, string> 
 
 export const TAMPER_REASON_LABELS: Record<string, string> = {
   first_comment_deleted: 'Comment đầu đã bị xoá',
+  first_comment_owner_mismatch: 'Tác giả bình luận đầu không khớp',
   preqc_ref_injected: 'Chèn tham chiếu pre-QC không hợp lệ',
   envelope_downgraded: 'Hạ mức độ / đổi mã lỗi trên CVAT',
   position_3d_wiped: 'Xoá toạ độ / đối tượng 3D',
+  position_3d_swapped: 'Đổi đối tượng 3D gắn với issue',
   invalid_position: 'Toạ độ CVAT không hợp lệ',
 }

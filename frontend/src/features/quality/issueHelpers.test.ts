@@ -125,6 +125,9 @@ describe('issueHelpers', () => {
     expect(isAcceptanceBlockingIssue({ ...baseIssue, status: 'unclear' })).toBe(true)
     expect(isAcceptanceBlockingIssue({ ...baseIssue, severity: 'minor', ruled_at: null })).toBe(false)
     expect(isAcceptanceBlockingIssue({ ...baseIssue, severity: 'minor', ruled_at: '2026-11-28T01:00:00Z' })).toBe(true)
+    expect(isAcceptanceBlockingIssue({ ...baseIssue, severity: 'minor', tampered: true })).toBe(true)
+    expect(isAcceptanceBlockingIssue({ ...baseIssue, severity: 'minor', source_missing: true })).toBe(true)
+    expect(isAcceptanceBlockingIssue({ ...baseIssue, status: 'resolved', source_missing: true })).toBe(false)
   })
 
   it('formats labels and round-trips ruling attributes', () => {

@@ -205,7 +205,7 @@ def _sync_checked_sample_counts(
 
 
 def _is_unstarted_prelabel_job(job: Job, *, advancing_to_active_work: bool) -> bool:
-    """True when an untouched PENDING_ANNOTATION job is not advancing into active work in this sync."""
+    """True when a PENDING_ANNOTATION job has not entered active annotation work yet."""
     if advancing_to_active_work:
         return False
     return (
@@ -214,9 +214,6 @@ def _is_unstarted_prelabel_job(job: Job, *, advancing_to_active_work: bool) -> b
         and job.submitted_at is None
         and job.total_rework_rounds == 0
         and job.round_credited_objects == 0
-        and job.last_counted_objects == 0
-        and job.object_count == 0
-        and not job.object_logs.exists()
         and not job.daily_outputs.exists()
     )
 

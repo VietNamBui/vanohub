@@ -165,9 +165,13 @@ export function isSubmitBlockingIssue(
 
 /** Kiểm tra issue có đang chặn Acceptance Gate (QC1 Pass / QC2 Pass / Bàn giao) hay không. */
 export function isAcceptanceBlockingIssue(
-  issue: Pick<JobIssue, 'authority_status' | 'source_missing' | 'status' | 'severity' | 'ruled_at'>,
+  issue: Pick<JobIssue, 'authority_status' | 'source_missing' | 'tampered' | 'status' | 'severity' | 'ruled_at'>,
 ): boolean {
-  if (issue.authority_status !== 'valid' || issue.source_missing) return false
+  if (issue.authority_status !== 'valid') return false
+  if (issue.tampered) return true
+  if (issue.source_missing) {
+    return issue.status !== 'resolved' && issue.status !== 'not_an_issue'
+  }
   if (issue.status === 'unclear') return true
   if (issue.status === 'open' || issue.status === 'reopened' || issue.status === 'addressed') {
     return BLOCKING_SEVERITIES.has(issue.severity) || issue.ruled_at != null

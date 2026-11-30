@@ -184,6 +184,32 @@ def _lock_late_opening_envelope(
             _pin_clarification_notification(project, job, existing, ci, env)
 
 
+def _detect_position_tamper(existing: JobIssue, ci: CvatIssuePayload) -> str:
+    try:
+        _, new_tid, new_sid = decode_3d_position(ci.position)
+    except ValueError:
+        return "invalid_position"
+    if (existing.track_id is not None or existing.shape_id is not None) and (
+        new_tid is None and new_sid is None
+    ):
+        return "position_3d_wiped"
+    if (existing.track_id is not None and new_tid != existing.track_id) or (
+        existing.shape_id is not None and new_sid != existing.shape_id
+    ):
+        return "position_3d_swapped"
+    return ""
+
+
+def _record_tamper(existing: JobIssue, detected_reason: str) -> None:
+    if not detected_reason:
+        return
+    # Preserve an explicit PM ruling clearing this exact tamper condition unless a new tamper reason appears.
+    if existing.ruled_at is not None and not existing.tampered and existing.tamper_reason == detected_reason:
+        return
+    existing.tampered = True
+    existing.tamper_reason = detected_reason
+
+
 def _check_existing_envelope_tampering(
     existing: JobIssue,
     ci: CvatIssuePayload,
@@ -202,25 +228,10 @@ def _check_existing_envelope_tampering(
         existing.defect_code and env["eff_code"] != existing.defect_code
     ):
         detected_reason = "envelope_downgraded"
-    try:
-        _, new_tid, new_sid = decode_3d_position(ci.position)
-        if (existing.track_id is not None or existing.shape_id is not None) and (
-            new_tid is None and new_sid is None
-        ):
-            detected_reason = "position_3d_wiped"
-        elif (existing.track_id is not None and new_tid != existing.track_id) or (
-            existing.shape_id is not None and new_sid != existing.shape_id
-        ):
-            detected_reason = "position_3d_swapped"
-    except ValueError:
-        detected_reason = "invalid_position"
-
-    if detected_reason:
-        # Preserve an explicit PM ruling clearing this exact tamper condition unless a new tamper reason appears.
-        if existing.ruled_at is not None and not existing.tampered and existing.tamper_reason == detected_reason:
-            return
-        existing.tampered = True
-        existing.tamper_reason = detected_reason
+    pos_reason = _detect_position_tamper(existing, ci)
+    if pos_reason:
+        detected_reason = pos_reason
+    _record_tamper(existing, detected_reason)
 
 
 def _apply_existing_issue_snapshot(
@@ -241,6 +252,8 @@ def _apply_existing_issue_snapshot(
         _lock_late_opening_envelope(
             job, project, existing, ci, first_c, env, cvat_user_map, stage_history, roles_by_user
         )
+        if existing.first_comment_id is None and existing.authority_status == JobIssue.AuthorityStatus.VALID:
+            _record_tamper(existing, _detect_position_tamper(existing, ci))
     else:
         _check_existing_envelope_tampering(existing, ci, first_c, env)
     existing.source_missing = False
@@ -408,9 +421,12 @@ def _apply_cvat_lifecycle_comments(
         return False
 
     floor_id = max(existing.last_applied_lifecycle_comment_id, existing.reopened_after_comment_id)
+    skip_first_id = existing.first_comment_id
+    if skip_first_id is None and c_list:
+        skip_first_id = c_list[0].id
     lifecycle_dirty = False
     for comment in c_list:
-        if existing.first_comment_id is not None and comment.id == existing.first_comment_id:
+        if skip_first_id is not None and comment.id == skip_first_id:
             continue
         if comment.id <= floor_id:
             continue

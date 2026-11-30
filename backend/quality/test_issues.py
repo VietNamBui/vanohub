@@ -1396,9 +1396,9 @@ class JobIssueWorkflowTests(TestCase):
                 ),
             ],
             comments=[
-                CvatCommentPayload.model_validate({"id": 1, "issue": 93031, "message": "[E1:LBL-01][MAJOR] Sai", "owner": {"id": 701}}),
+                CvatCommentPayload.model_validate({"id": 1, "issue": 93031, "message": "[E1][major] Sai", "owner": {"id": 701}}),
                 CvatCommentPayload.model_validate({"id": 2, "issue": 93031, "message": "[RESOLVED] bypass", "owner": {"id": 701}}),
-                CvatCommentPayload.model_validate({"id": 3, "issue": 93032, "message": "[E2:CLS-UNK] blocked clar", "owner": {"id": 702}}),
+                CvatCommentPayload.model_validate({"id": 3, "issue": 93032, "message": "[CLS-UNK] blocked clar", "owner": {"id": 702}}),
             ],
             fetched_at=timezone.now(),
         )
@@ -1672,12 +1672,12 @@ class JobIssueWorkflowTests(TestCase):
                 CvatIssuePayload.model_validate(_raw_issue(96015, job_id=9600, owner_id=9601)),  # will be tampered
             ],
             comments=[
-                CvatCommentPayload.model_validate(_raw_comment(1, issue_id=96011, message="[E1:LBL-01][MAJOR] Pre-role QC1", owner_id=9601)),
+                CvatCommentPayload.model_validate(_raw_comment(1, issue_id=96011, message="[E1][major] Pre-role QC1", owner_id=9601)),
                 CvatCommentPayload.model_validate(_raw_comment(2, issue_id=96011, message="[ADDRESSED] Fixed", owner_id=9004)),
                 CvatCommentPayload.model_validate(_raw_comment(3, issue_id=96012, message="[CLS-UNK] Need clarify", owner_id=9004)),
                 CvatCommentPayload.model_validate(_raw_comment(4, issue_id=96013, message="[CLS-UNK] Spoof ann2", owner_id=9005)),
-                CvatCommentPayload.model_validate(_raw_comment(5, issue_id=96014, message="[E2:LBL-02][MAJOR] Early QC2", owner_id=9002)),
-                CvatCommentPayload.model_validate(_raw_comment(6, issue_id=96015, message="[E1:LBL-01][MAJOR] Tampered", owner_id=9601)),
+                CvatCommentPayload.model_validate(_raw_comment(5, issue_id=96014, message="[E2][major] Early QC2", owner_id=9002)),
+                CvatCommentPayload.model_validate(_raw_comment(6, issue_id=96015, message="[E1][major] Tampered", owner_id=9601)),
             ],
             fetched_at=timezone.now(),
         )
@@ -1770,3 +1770,34 @@ class JobIssueWorkflowTests(TestCase):
         ji_qc2.refresh_from_db()
         self.assertEqual((ji_qc2.authority_status, ji_qc2.author_stage), (JobIssue.AuthorityStatus.VALID, JobIssue.AuthorStage.QC2))
         self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.reauthorize", actor=self.f.pm).count(), 3)
+
+    def test_late_opening_owner_mismatch_still_checks_3d_position_and_skips_first_comment(self) -> None:
+        from cvat_integration.schemas import CvatCommentPayload, CvatIssuePayload
+
+        from .issues import CvatIssueSnapshot, upsert_job_issues
+
+        job = self.f.job(status=JobStatus.QC1_REVIEWING, annotator=self.f.ann1, cvat_job_id=9700)
+        pos_3d = [0.0] * 16
+        pos_3d[10] = 51.0  # track_id = 50
+        snap_initial = CvatIssueSnapshot(
+            issues=[CvatIssuePayload.model_validate(_raw_issue(97001, job_id=9700, owner_id=9003, position=pos_3d))],
+            comments=[],
+            fetched_at=timezone.now(),
+        )
+        upsert_job_issues(job.pk, self.f.project, snap_initial)
+        ji = JobIssue.objects.get(job=job, cvat_issue_id=97001)
+        self.assertIsNone(ji.first_comment_id)
+        self.assertEqual(ji.track_id, 50)
+
+        # Late first comment owned by annotator (owner mismatch) with "[ADDRESSED]" AND 3D position wiped
+        snap_tamper = CvatIssueSnapshot(
+            issues=[CvatIssuePayload.model_validate(_raw_issue(97001, job_id=9700, owner_id=9003, position=[1.0, 2.0]))],
+            comments=[CvatCommentPayload.model_validate(_raw_comment(10, issue_id=97001, message="[ADDRESSED] spoof", owner_id=9004))],
+            fetched_at=timezone.now(),
+        )
+        upsert_job_issues(job.pk, self.f.project, snap_tamper)
+        ji.refresh_from_db()
+        self.assertIsNone(ji.first_comment_id)
+        self.assertTrue(ji.tampered)
+        self.assertEqual(ji.tamper_reason, "position_3d_wiped")
+        self.assertEqual(ji.status, JobIssue.Status.OPEN)

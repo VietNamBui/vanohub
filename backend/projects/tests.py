@@ -2506,3 +2506,38 @@ class NotificationMatrixUpdateTests(TestCase):
         )
         assert log2.after is not None
         self.assertEqual(log2.after["cl12_override_reason"], "Đã xác nhận ngoại lệ cùng khách hàng")
+
+    def test_notifications_all_count_and_unread_count_reflect_full_population_beyond_feed_slices(self):
+        # Create >40 non-pinned persisted notifications (45 total: 5 read, 40 unread)
+        # and >20 visible announcements (25 total: 3 read, 22 unread) -> 70 total, 62 unread.
+        persisted = [
+            UserNotification(
+                recipient=self.f.ann1,
+                project=self.f.project,
+                title=f"Notif #{idx}",
+                is_pinned_pending=False,
+                is_read=idx < 5,
+            )
+            for idx in range(45)
+        ]
+        UserNotification.objects.bulk_create(persisted)
+
+        announcements = [
+            Announcement(
+                project=self.f.project,
+                sender=self.f.pm,
+                target_roles=[Role.ANNOTATOR],
+                content=f"Announcement #{idx}",
+            )
+            for idx in range(25)
+        ]
+        created_anns = Announcement.objects.bulk_create(announcements)
+        AnnouncementRead.objects.bulk_create([
+            AnnouncementRead(announcement=ann, user=self.f.ann1) for ann in created_anns[:3]
+        ])
+
+        res = self.ann1.get(self.f.url("notifications/"))
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["all_count"], 70)
+        self.assertEqual(res.data["unread_count"], 62)
+        self.assertLessEqual(len(res.data["items"]), 50)

@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+      - annotator-qclv1
+      - "feature/**"
   pull_request:
 
 jobs:
