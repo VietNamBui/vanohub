@@ -11,6 +11,7 @@ import { cx } from '../../utils/cx'
 import { useObjectUnit } from '../anno/useObjectUnit'
 import { useProject } from '../projects/projectContext'
 import JobIssuesPanel from '../quality/components/JobIssuesPanel'
+import type { JobIssue } from '../quality/types'
 import { getAudit, listAuditSamples, markFrame, passSample, startSample, type Qc2Audit, type Qc2Sample } from './api'
 import { AuditStatusBadge } from './Qc2AuditsPage'
 import Qc2ReturnDialog from './Qc2ReturnDialog'
@@ -122,7 +123,13 @@ function SamplePanel({ audit, sample, onSample, onChanged }: {
   const unit = useObjectUnit().toLowerCase()
   const [frame, setFrame] = useState<number | null>(null)
   const [returning, setReturning] = useState(false)
+  const [selectedIssues, setSelectedIssues] = useState<JobIssue[]>([])
   const { run, pending } = useAction()
+
+  function handleSelectIssueForReject(issue: JobIssue) {
+    setSelectedIssues((prev) => (prev.some((x) => x.id === issue.id) ? prev : [...prev, issue]))
+    setReturning(true)
+  }
   const marks = sample.frame_marks ?? {}
   const viewed = sample.frames.filter((f) => marks[String(f)]).length
   const errors = sample.frames.filter((f) => marks[String(f)]?.state === 'error')
@@ -217,6 +224,8 @@ function SamplePanel({ audit, sample, onSample, onChanged }: {
           cvatJobId={sample.job.cvat_job_id}
           mode="qc2"
           sampleFrames={sample.frames}
+          selectedIssueIds={selectedIssues.map((i) => i.id)}
+          onSelectForReject={open ? handleSelectIssueForReject : undefined}
           hideDisputeActions
           onChanged={onChanged}
         />
@@ -230,8 +239,14 @@ function SamplePanel({ audit, sample, onSample, onChanged }: {
         <Qc2ReturnDialog
           audit={audit}
           sample={sample}
+          initialIssues={selectedIssues}
+          onRemoveIssue={(issueId) => setSelectedIssues((prev) => prev.filter((x) => x.id !== issueId))}
           onClose={() => setReturning(false)}
-          onDone={() => { setReturning(false); onChanged() }}
+          onDone={() => {
+            setReturning(false)
+            setSelectedIssues([])
+            onChanged()
+          }}
         />
       )}
     </section>

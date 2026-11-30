@@ -1,8 +1,10 @@
+import type { ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
 import { KpiBarChart } from '../shared/ui/charts'
-import type { KpiLine } from './anno/api'
+import type { AnnoDashboard, KpiLine } from './anno/api'
+import type { QualityOverview } from './dashboard/api'
 import { StageBadge, StateBadge } from './data/components'
 import { jobBucket, jobStage } from './data/pipeline'
 import { ACTION_LABELS } from './jobs/constants'
@@ -10,8 +12,9 @@ import type { Job } from './jobs/types'
 import { MemberStatusDot, PositionBadges } from './people/components'
 import type { OrgMember } from './people/types'
 import { ACTIVITY_ACTION_LABELS, computeDeliveryDh07Summary } from './projects/projectHelpers'
-import type { Delivery, DeliveryCandidate } from './projects/types'
-import type { JobIssue } from './quality/types'
+import type { Delivery, DeliveryCandidate, Metric, ProjectOverview } from './projects/types'
+import type { Qc2Audit, Qc2Sample } from './qc2/api'
+import type { ErrorCategory, JobIssue } from './quality/types'
 
 const mockUseRequest = vi.fn()
 const mockUseProject = vi.fn()
@@ -22,11 +25,24 @@ vi.mock('../shared/hooks/useRequest', () => ({
 vi.mock('./projects/projectContext', () => ({
   useProject: () => mockUseProject(),
 }))
+vi.mock('react-aria-components', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('react-aria-components')>()
+  return {
+    ...actual,
+    ModalOverlay: ({ isOpen = true, children }: { isOpen?: boolean; children?: ReactNode }) =>
+      isOpen ? <div>{children}</div> : null,
+    Modal: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+    Dialog: ({ children }: { children?: ReactNode }) => <div role="dialog">{children}</div>,
+  }
+})
 
+import AnnoDashboardPage from './anno/AnnoDashboardPage'
 import MembersPage from './people/pages/MembersPage'
 import TeamBoardPage from './people/pages/TeamBoardPage'
 import DeliveryPage from './projects/pages/DeliveryPage'
+import Qc2ReturnDialog from './qc2/Qc2ReturnDialog'
 import JobIssuesPanel from './quality/components/JobIssuesPanel'
+import { QualityOverviewPage } from './quality/ops/QualityPages'
 import KpiCard from './shell/KpiCard'
 
 function makeIssue(overrides: Partial<JobIssue> = {}): JobIssue {
@@ -395,5 +411,384 @@ describe('MVP P1 UI components & helpers', () => {
     const plainHtml = renderToStaticMarkup(<DeliveryPage />)
     expect(plainHtml).not.toContain('Độ phủ đo mẫu QC2:')
     expect(plainHtml).not.toContain('Cần lý do ghi đè CL12 khi bàn giao')
+  })
+
+  it('renders Qc2ReturnDialog structured inputs and Issue badge when initialIssues are passed', () => {
+    const categories: ErrorCategory[] = [
+      {
+        id: 1,
+        code: 'EXI-MISS',
+        primary_category: 'E1',
+        name: 'Thiếu đối tượng',
+        description: '',
+        severity: 'critical',
+        applies_to: 'qc2',
+        is_active: true,
+      },
+      {
+        id: 2,
+        code: 'LBL-01',
+        primary_category: 'E2',
+        name: 'Sai nhãn',
+        description: '',
+        severity: 'major',
+        applies_to: 'both',
+        is_active: true,
+      },
+    ]
+    const audit: Qc2Audit = {
+      id: 5,
+      batch: 20,
+      batch_name: 'Task Lidar 01',
+      dataset_name: 'Dataset A',
+      status: 'in_progress',
+      sampling_rate: 20,
+      scope: 'task',
+      auditor: { id: 4, username: 'qc2', full_name: 'QC Two' },
+      target: 'Task Lidar 01',
+      conclusion: { judged: 0, rejected: 0, pending: 1, error_rate: null, verdict: null },
+      created_at: '2026-11-30T00:00:00Z',
+      completed_at: null,
+      sample_count: 1,
+      passed: 0,
+      rejected: 0,
+      pending: 1,
+      deadline: null,
+    }
+    const sample: Qc2Sample = {
+      id: 50,
+      audit: 5,
+      audit_status: 'in_progress',
+      job: {
+        id: 10,
+        code: 'JOB-10',
+        name: 'Job #10',
+        status: 'pending_qc2',
+        dataset_name: 'Dataset A',
+        batch_name: 'Task Lidar 01',
+        annotator: { id: 3, username: 'anno1', full_name: 'Nguyen Anno' },
+        qc1_reviewer: { id: 2, username: 'qc1', full_name: 'Tran QC1' },
+        deadline: null,
+        is_overdue: false,
+        due_state: 'none',
+        hours_remaining: null,
+        rework_round: 0,
+        max_rework_rounds: 3,
+        object_count: 120,
+        frame_count: 50,
+        cvat_start_frame: 0,
+        cvat_job_id: 49,
+        cvat_url: null,
+        cvat_stage: 'acceptance',
+        cvat_state: 'in progress',
+        assigned_at: null,
+      },
+      job_name: 'Job #10',
+      batch_name: 'Task Lidar 01',
+      dataset_name: 'Dataset A',
+      cvat_url: null,
+      frames: [10, 20, 30],
+      frame_marks: {},
+      rework_round: 0,
+      checked_object_count: 40,
+      auditor: { id: 4, username: 'qc2', full_name: 'QC Two' },
+      result: 'pending',
+      created_at: '2026-11-30T00:00:00Z',
+      reviewed_by: null,
+      reviewed_at: null,
+      comment: '',
+      errors: [],
+    }
+    const initialIssues = [
+      makeIssue({
+        id: 77,
+        cvat_issue_id: 2048,
+        defect_code: 'LBL-01',
+        primary_category: 'E2',
+        frame_number: 20,
+        track_id: 42,
+        author_stage: 'qc2',
+        message: 'Sai nhãn xe tải',
+      }),
+    ]
+
+    mockUseProject.mockReturnValue({ projectId: 1 })
+    mockUseRequest.mockReturnValue({
+      data: categories,
+      error: null,
+      isLoading: false,
+      retry: vi.fn(),
+    })
+
+    const withIssuesHtml = renderToStaticMarkup(
+      <Qc2ReturnDialog
+        audit={audit}
+        sample={sample}
+        initialIssues={initialIssues}
+        onClose={vi.fn()}
+        onDone={vi.fn()}
+      />,
+    )
+    expect(withIssuesHtml).toContain('Trả về JOB-10')
+    expect(withIssuesHtml).toContain('Frame #10')
+    expect(withIssuesHtml).toContain('Frame #20')
+    expect(withIssuesHtml).toContain('Cận biên (Edge)')
+    expect(withIssuesHtml).toContain('Thiếu đối tượng')
+    expect(withIssuesHtml).toContain('Issue #2048')
+    expect(withIssuesHtml).toContain('value="42"')
+
+    const withoutIssuesHtml = renderToStaticMarkup(
+      <Qc2ReturnDialog audit={audit} sample={sample} onClose={vi.fn()} onDone={vi.fn()} />,
+    )
+    expect(withoutIssuesHtml).toContain('Frame #10')
+    expect(withoutIssuesHtml).toContain('Cận biên (Edge)')
+    expect(withoutIssuesHtml).toContain('Thiếu đối tượng')
+    expect(withoutIssuesHtml).not.toContain('Issue #')
+
+    // Deleting an issue-linked row updates parent initialIssues; Qc2ReturnForm must stay keyed solely
+    // on sample.id so in-progress form edits and manually added rows are not discarded via remount.
+    const formWithIssue = Qc2ReturnDialog({
+      audit,
+      sample,
+      initialIssues,
+      onClose: vi.fn(),
+      onDone: vi.fn(),
+    })
+    const formAfterRemovingIssue = Qc2ReturnDialog({
+      audit,
+      sample,
+      initialIssues: [],
+      onClose: vi.fn(),
+      onDone: vi.fn(),
+    })
+    expect(formWithIssue.key).toBe(String(sample.id))
+    expect(formAfterRemovingIssue.key).toBe(String(sample.id))
+  })
+
+  it('renders QualityOverviewPage P1 strip with Quality CL (CL11), Lỗi cuboid (CL02), Edge, and CL12', () => {
+    const okMetric = (value: number | null, formula = ''): Metric => ({ value, status: 'ok', formula })
+    const qualityOverview: QualityOverview = {
+      days: 7,
+      summary: {
+        qc1_return_rate: 8.5,
+        audit_pass_rate: 94.2,
+        qc1_miss_rate: 1.8,
+        fpy: 88.4,
+        counts: { qc1_passed: 20, qc1_returned: 2, qc2_judged: 18, qc2_rejected: 1 },
+      },
+      daily: [{ date: '2026-11-30', qc1: 91.5, qc2: 94.2 }],
+      severity: { critical: 1, major: 3, minor: 2 },
+      targets: { fpy: 85, qc1_return_max: 15, qc2_pass_min: 90, qc1_miss_max: 5 },
+    }
+    const projectOverview: ProjectOverview = {
+      counts: {
+        datasets: 1,
+        batches: 2,
+        ready_batches: 1,
+        delivered_batches: 0,
+        overdue_batches: 0,
+        jobs: 20,
+        remaining_jobs: 5,
+        escalated: 0,
+        overdue: 0,
+      },
+      by_status: {},
+      by_stage: { annotation: 2, qc1: 3, qc2: 5, done: 10 },
+      stage_progress: { annotation_passed: 18, qc1_passed: 15, qc2_approved: 10 },
+      pending_decisions: {
+        batches_ready_for_qc2_confirm: 0,
+        batches_ready_for_qc2: 0,
+        pending_qc2_samples: 0,
+        pending_requests: 0,
+        escalated_jobs: 0,
+        escalated: 0,
+        total: 0,
+      },
+      errors_by_category: [],
+      errors_by_severity: { minor: 2, major: 3, critical: 1 },
+      metrics: {
+        total_objects: okMetric(1000),
+        total_frames: okMetric(500),
+        progress: okMetric(50),
+        remaining_jobs: okMetric(5),
+        delivery_readiness: okMetric(50),
+        delivered_rate: okMetric(0),
+        delivery_on_time_rate: okMetric(100),
+        rework_rate: okMetric(10),
+        avg_rework_rounds: okMetric(1.2),
+        avg_rework_hours: okMetric(3.5),
+        first_pass_yield: okMetric(88.4),
+        full_flow_fpy: okMetric(84.5),
+        qc2_pass_rate: okMetric(94.2),
+        quality_cl: { ...okMetric(96.4, 'CL11'), measured_samples: 10, total_decided_samples: 10 },
+        edge_rate: { ...okMetric(1.5, 'Edge'), measured_samples: 10, total_decided_samples: 10 },
+        defect_error_rate: { ...okMetric(2.1, 'CL02'), measured_samples: 10, total_decided_samples: 10 },
+        defect_rate_by_severity: okMetric(2.1),
+        dispute_overturn_rate: okMetric(0),
+        estimated_completion: okMetric(null),
+        submitted_in_period: okMetric(20),
+        active_members: okMetric(4),
+      },
+      thresholds: { quality_cl: '95', defect_error_rate: '5' },
+      quality_gate: {
+        status: 'pass',
+        reasons: [],
+        open_critical_errors: 0,
+        quality_cl: 96.4,
+        defect_error_rate: 2.1,
+        measured_samples: 10,
+        total_decided_samples: 10,
+        coverage_pct: 100,
+      },
+      alerts: [],
+    }
+
+    mockUseProject.mockReturnValue({ projectId: 1, can: () => true })
+    mockUseRequest.mockImplementation((key: string) => {
+      if (key.startsWith('q-overview:')) {
+        return { data: qualityOverview, error: null, isLoading: false, retry: vi.fn() }
+      }
+      if (key.startsWith('q-p1-strip:')) {
+        return { data: projectOverview, error: null, isLoading: false, retry: vi.fn() }
+      }
+      return { data: [], error: null, isLoading: false, retry: vi.fn() }
+    })
+
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <QualityOverviewPage />
+      </MemoryRouter>,
+    )
+    expect(html).toContain('Cổng chất lượng CL12:')
+    expect(html).toContain('Đạt')
+    expect(html).toContain('Quality CL (CL11):')
+    expect(html).toContain('96,4%')
+    expect(html).toContain('Lỗi cuboid (CL02):')
+    expect(html).toContain('2,1%')
+    expect(html).toContain('Tỉ lệ Edge:')
+    expect(html).toContain('1,5%')
+    expect(html).not.toContain('NaN')
+
+    const nullOverview: ProjectOverview = {
+      ...projectOverview,
+      metrics: {
+        ...projectOverview.metrics,
+        quality_cl: okMetric(null, 'CL11'),
+        edge_rate: okMetric(null, 'Edge'),
+        defect_error_rate: okMetric(null, 'CL02'),
+        full_flow_fpy: okMetric(null, 'CL13'),
+        avg_rework_rounds: okMetric(null, 'RW01'),
+        avg_rework_hours: okMetric(null, 'TD09'),
+      },
+      quality_gate: {
+        status: 'pending',
+        reasons: [],
+        open_critical_errors: 0,
+        quality_cl: null,
+        defect_error_rate: null,
+        measured_samples: 0,
+        total_decided_samples: 0,
+        coverage_pct: null,
+      },
+    }
+    mockUseRequest.mockImplementation((key: string) => {
+      if (key.startsWith('q-overview:')) {
+        return { data: qualityOverview, error: null, isLoading: false, retry: vi.fn() }
+      }
+      if (key.startsWith('q-p1-strip:')) {
+        return { data: nullOverview, error: null, isLoading: false, retry: vi.fn() }
+      }
+      return { data: [], error: null, isLoading: false, retry: vi.fn() }
+    })
+    const nullHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <QualityOverviewPage />
+      </MemoryRouter>,
+    )
+    expect(nullHtml).toContain('Quality CL (CL11):')
+    expect(nullHtml).not.toContain('—%')
+    expect(nullHtml).not.toContain('— vòng · —h')
+  })
+
+  it('renders AnnoDashboardPage FPY card with first_pass / total and empty QC1 copy when total === 0', () => {
+    const makeDash = (fpy: AnnoDashboard['fpy']): AnnoDashboard => ({
+      unit: 'cuboid',
+      kpi_today: { value: 120, target: 200, unit: 'cuboid', percent: 60 },
+      daily: [{ date: '2026-11-30', value: 120 }],
+      target: 200,
+      errors: { days: 7, total: 0, open: 0, resolved: 0, recent: [] },
+      fpy,
+      on_time: {
+        weeks: [{ week: 'W48', on_time: 2, late: 0 }],
+        on_time: 2,
+        total: 2,
+        value: 100,
+        best_week: 'W48',
+      },
+      held: { total: 0, fix: 0, doing: 0, jobs: [] },
+    })
+
+    mockUseProject.mockReturnValue({ projectId: 1, project: { data_type: '3D LiDAR' } })
+
+    const populatedDash = makeDash({
+      weeks: [{ week: 'W48', value: 60, passed: 3, total: 5, first_pass: 3 }],
+      value: 60,
+      passed: 3,
+      total: 5,
+      first_pass: 3,
+      week: 'W48',
+      delta: 5,
+    })
+    mockUseRequest.mockImplementation((key: string) => {
+      if (key.startsWith('anno-dash:')) {
+        return { data: populatedDash, error: null, isLoading: false, retry: vi.fn() }
+      }
+      return {
+        data: { results: [], counts: { all: 0, doing: 0, submitted: 0, fix: 0 } },
+        error: null,
+        isLoading: false,
+        retry: vi.fn(),
+      }
+    })
+
+    const populatedHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AnnoDashboardPage />
+      </MemoryRouter>,
+    )
+    expect(populatedHtml).toContain('FPY cá nhân')
+    expect(populatedHtml).toContain('60%')
+    expect(populatedHtml).toContain('3 / 5 Job đạt lần đầu · tuần 48')
+    expect(populatedHtml).not.toContain('chưa có job kiểm QC1')
+
+    const emptyDash = makeDash({
+      weeks: [{ week: 'W48', value: null, passed: 0, total: 0, first_pass: 0 }],
+      value: null,
+      passed: 0,
+      total: 0,
+      first_pass: 0,
+      week: 'W48',
+      delta: null,
+    })
+    mockUseRequest.mockImplementation((key: string) => {
+      if (key.startsWith('anno-dash:')) {
+        return { data: emptyDash, error: null, isLoading: false, retry: vi.fn() }
+      }
+      return {
+        data: { results: [], counts: { all: 0, doing: 0, submitted: 0, fix: 0 } },
+        error: null,
+        isLoading: false,
+        retry: vi.fn(),
+      }
+    })
+
+    const emptyHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <AnnoDashboardPage />
+      </MemoryRouter>,
+    )
+    expect(emptyHtml).toContain('FPY cá nhân')
+    expect(emptyHtml).toContain('Tuần 48 chưa có job kiểm QC1')
+    expect(emptyHtml).not.toContain('Job đạt lần đầu')
   })
 })

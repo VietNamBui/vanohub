@@ -333,6 +333,9 @@ export interface Metric {
   status: 'ok' | 'provisional' | 'pending_definition'
   formula: string
   evidence_overflow?: boolean
+  empty_measured_population?: boolean
+  measured_samples?: number
+  total_decided_samples?: number
 }
 
 export interface DeliveryReadinessMetric extends Metric {

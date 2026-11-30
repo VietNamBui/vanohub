@@ -18,6 +18,8 @@ import FilterBar from './FilterBar'
 
 const useFilters = () => useState<QualityFilters>({ days: 7 })
 const fmt = (v: number | null) => (v === null ? '—' : String(v).replace('.', ','))
+const fmtMetric = (v: number | null | undefined, unit = '') =>
+  v === null || v === undefined ? '—' : `${String(v).replace('.', ',')}${unit}`
 
 /** Chất lượng › Tổng quan. */
 export function QualityOverviewPage() {
@@ -46,10 +48,12 @@ export function QualityOverviewPage() {
               {ov.quality_gate?.status === 'pass' ? 'Đạt' : ov.quality_gate?.status === 'fail' ? 'Chặn' : 'Chờ dữ liệu'}
             </Badge>
           </span>
-          <span>Tỉ lệ Edge: <b className="text-[#141414]">{fmt(ov.metrics.edge_rate?.value ?? null)}%</b></span>
-          <span>Full-flow FPY: <b className="text-[#141414]">{fmt(ov.metrics.full_flow_fpy?.value ?? null)}%</b></span>
+          <span title={ov.metrics.quality_cl?.formula}>Quality CL (CL11): <b className="text-[#141414]">{fmtMetric(ov.metrics.quality_cl?.value, '%')}</b></span>
+          <span title={ov.metrics.defect_error_rate?.formula}>Lỗi cuboid (CL02): <b className="text-[#141414]">{fmtMetric(ov.metrics.defect_error_rate?.value, '%')}</b></span>
+          <span>Tỉ lệ Edge: <b className="text-[#141414]">{fmtMetric(ov.metrics.edge_rate?.value, '%')}</b></span>
+          <span>Full-flow FPY: <b className="text-[#141414]">{fmtMetric(ov.metrics.full_flow_fpy?.value, '%')}</b></span>
           <span>Lỗi nghiêm trọng đang mở: <b className="text-[#141414]">{ov.quality_gate?.open_critical_errors ?? 0}</b></span>
-          <span>TB rework: <b className="text-[#141414]">{fmt(ov.metrics.avg_rework_rounds?.value ?? null)} vòng · {fmt(ov.metrics.avg_rework_hours?.value ?? null)}h</b></span>
+          <span>TB rework: <b className="text-[#141414]">{fmtMetric(ov.metrics.avg_rework_rounds?.value, ' vòng')} · {fmtMetric(ov.metrics.avg_rework_hours?.value, 'h')}</b></span>
         </div>
       )}
       {isLoading && <Loading />}

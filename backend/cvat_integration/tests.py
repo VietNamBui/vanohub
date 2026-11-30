@@ -15,7 +15,7 @@ from rest_framework.exceptions import ValidationError as DrfValidationError
 
 from accounts.models import Role, RoleAssignment, User
 from accounts.testing import ProjectFixture
-from jobs.models import DailyOutputRecord, Job, JobStatus, user_work_date
+from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, user_work_date
 from projects.models import (
     ActivityLog,
     Batch,
@@ -3309,3 +3309,49 @@ class TrackA1AndA3SecurityRegressionTests(TestCase):
                     user=org_b_pm, role=Role.PROJECT_MANAGER, project=org_b, is_cvat_managed=True
                 ).exists()
             )
+
+    def test_validation_rejected_stamps_first_qc1_result_only_on_round_zero(self) -> None:
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=33, cvat_username="q1")
+
+        j_round0 = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=9301,
+            cvat_stage="validation",
+            cvat_state="in progress",
+            first_qc1_result="",
+            rework_round=0,
+            total_rework_rounds=0,
+        )
+        j_round1_legacy = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann2,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=9302,
+            cvat_stage="validation",
+            cvat_state="in progress",
+            first_qc1_result="",
+            rework_round=1,
+            total_rework_rounds=1,
+        )
+
+        client = _FakeSyncClient(
+            [
+                {"id": 9301, "stage": "validation", "state": "rejected", "assignee": {"id": 33}},
+                {"id": 9302, "stage": "validation", "state": "rejected", "assignee": {"id": 33}},
+            ]
+        )
+        sync.sync_organization(self.f.project, self.f.pm, client=client, cooldown_seconds=0)
+
+        j_round0.refresh_from_db()
+        self.assertEqual(j_round0.status, JobStatus.REWORK)
+        self.assertEqual(j_round0.rework_round, 1)
+        self.assertEqual(j_round0.total_rework_rounds, 1)
+        self.assertEqual(j_round0.first_qc1_result, FirstQc1Result.REJECT)
+
+        j_round1_legacy.refresh_from_db()
+        self.assertEqual(j_round1_legacy.status, JobStatus.REWORK)
+        self.assertEqual(j_round1_legacy.rework_round, 2)
+        self.assertEqual(j_round1_legacy.total_rework_rounds, 2)
+        self.assertEqual(j_round1_legacy.first_qc1_result, "")

@@ -186,12 +186,13 @@ def _apply_status_side_effects(
 
     now = timezone.now()
     if new_status == JobStatus.REWORK:
+        was_first_qc1 = not job.first_qc1_result and job.total_rework_rounds == 0 and job.rework_round == 0
         job.rework_round += 1
         job.total_rework_rounds = max(job.total_rework_rounds + 1, job.rework_round)
         job.round_credited_objects = 0
         job.last_counted_objects = max(job.last_counted_objects, job.object_count)
         update_fields.extend(["rework_round", "total_rework_rounds", "round_credited_objects", "last_counted_objects"])
-        if not job.first_qc1_result and stage == "validation":
+        if was_first_qc1 and stage == "validation":
             job.first_qc1_result = FirstQc1Result.REJECT
             update_fields.append("first_qc1_result")
         if job.rework_round > job.project.max_rework_rounds and not job.is_escalated:
@@ -483,7 +484,12 @@ def _finalize_new_synced_job(
         action="job.import",
         target=job,
         job=job,
-        after={"status": job.status, "annotator": job.annotator_id},
+        after={
+            "status": job.status,
+            "annotator": job.annotator_id,
+            "cvat_stage": cvat_job.stage,
+            "cvat_state": cvat_job.state,
+        },
         note=note,
     )
 

@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from accounts.models import Role
 from accounts.testing import ProjectFixture, make_user
-from jobs.models import DailyOutputRecord, Job, JobStatus, ReworkScope, record_daily_output
+from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, ReworkScope, record_daily_output
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery
 from quality.models import AuditSample, ErrorCategory, ErrorVerdict, JobIssue, ReviewError, ReviewStage, Severity
 from quality.qc2 import ensure_qc2_sample
@@ -3128,3 +3128,323 @@ class TrackBAnalyticsTests(TestCase):
         gate_bad = evaluate_single_batch_cl12(self.f.project, b_bad.id)
         self.assertEqual(gate_bad["status"], "fail")
         self.assertTrue(any(r["code"] == "inconsistent_zero_population_errors" for r in gate_bad["reasons"]))
+
+    def test_my_dashboard_anno_fpy_matches_cl01_and_excludes_qc2_rework_and_annotation_rejected(self) -> None:
+        from accounts.datetime_utils import app_timezone
+
+        tz = app_timezone()
+        fixed_now = datetime(2026, 11, 25, 14, 0, tzinfo=tz)
+        ts_b_first_qc1_pass = datetime(2026, 11, 11, 10, 0, tzinfo=tz)
+        ts_b_qc2_reject = datetime(2026, 11, 17, 10, 0, tzinfo=tz)
+        ts_a_qc1_reject = datetime(2026, 11, 24, 10, 0, tzinfo=tz)
+        ts_c_ann_reject = datetime(2026, 11, 24, 12, 0, tzinfo=tz)
+        ts_b_second_qc1_pass = datetime(2026, 11, 25, 11, 0, tzinfo=tz)
+
+        # Job A: rejected by QC1 on round 0 and still in REWORK -> included in current week denominator.
+        job_a = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            first_qc1_result=FirstQc1Result.REJECT,
+            rework_round=1,
+            total_rework_rounds=1,
+            status_changed_at=ts_a_qc1_reject,
+        )
+        log_a = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.qc1,
+            action="qc1.reject",
+            target=job_a,
+            job=job_a,
+            before={"status": JobStatus.QC1_REVIEWING},
+            after={"status": JobStatus.REWORK, "rework_round": 1},
+        )
+        ActivityLog.objects.filter(pk=log_a.pk).update(created_at=ts_a_qc1_reject)
+
+        # Job B: passed QC1 on round 0, rejected by QC2, then passed QC1 again in a later (current) week ->
+        # counted ONLY in the week of its first QC1 pass as first_pass=1.
+        job_b = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann1,
+            first_qc1_result=FirstQc1Result.PASS,
+            rework_round=1,
+            total_rework_rounds=1,
+            qc1_completed_at=ts_b_second_qc1_pass,
+            status_changed_at=ts_b_second_qc1_pass,
+        )
+        log_b1 = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.qc1,
+            action="qc1.pass",
+            target=job_b,
+            job=job_b,
+            before={"status": JobStatus.QC1_REVIEWING},
+            after={"status": JobStatus.PENDING_QC2, "rework_round": 0},
+        )
+        ActivityLog.objects.filter(pk=log_b1.pk).update(created_at=ts_b_first_qc1_pass)
+        log_b2 = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.qc2,
+            action="qc2.reject",
+            target=job_b,
+            job=job_b,
+            before={"status": JobStatus.PENDING_QC2},
+            after={"status": JobStatus.REWORK, "rework_round": 1},
+        )
+        ActivityLog.objects.filter(pk=log_b2.pk).update(created_at=ts_b_qc2_reject)
+        log_b3 = ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.qc1,
+            action="qc1.pass",
+            target=job_b,
+            job=job_b,
+            before={"status": JobStatus.QC1_REVIEWING},
+            after={"status": JobStatus.PENDING_QC2, "rework_round": 1},
+        )
+        ActivityLog.objects.filter(pk=log_b3.pk).update(created_at=ts_b_second_qc1_pass)
+
+        # Job C: moved ANNOTATING -> REWORK via CVAT annotation/rejected -> excluded from both _fpy_stats and _anno_fpy.
+        job_c = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            first_qc1_result="",
+            rework_round=1,
+            total_rework_rounds=1,
+            cvat_stage="annotation",
+            cvat_state="rejected",
+            status_changed_at=ts_c_ann_reject,
+        )
+        log_c = ActivityLog.record(
+            project=self.f.project,
+            actor=None,
+            action="job.status",
+            target=job_c,
+            job=job_c,
+            before={"status": JobStatus.ANNOTATING},
+            after={"status": JobStatus.REWORK, "rework_round": 1},
+        )
+        ActivityLog.objects.filter(pk=log_c.pk).update(created_at=ts_c_ann_reject)
+
+        with patch("django.utils.timezone.now", return_value=fixed_now):
+            my_res = self.ann1.get(self.f.url("my/dashboard/"))
+            ov_res = self.pm.get(self.f.url("overview/"))
+
+        self.assertEqual(my_res.status_code, 200, my_res.data)
+        self.assertEqual(ov_res.status_code, 200, ov_res.data)
+
+        # /overview/ CL01 excludes Job C (annotation/rejected): 1 first-pass (Job B) / 2 decided (Job A + Job B).
+        ov_fpy = ov_res.data["metrics"]["first_pass_yield"]
+        self.assertEqual(ov_fpy["passed"], 1)
+        self.assertEqual(ov_fpy["total"], 2)
+        self.assertEqual(ov_fpy["value"], 50.0)
+
+        # /my/dashboard/ _anno_fpy matches CL01 and buckets each job once at its first QC1 decision week.
+        week_current = f"T{fixed_now.date().isocalendar()[1]}"
+        week_b_first = f"T{ts_b_first_qc1_pass.date().isocalendar()[1]}"
+        week_b_qc2 = f"T{ts_b_qc2_reject.date().isocalendar()[1]}"
+        self.assertNotEqual(week_b_first, week_current)
+
+        fpy = my_res.data["fpy"]
+        self.assertEqual(fpy["week"], week_current)
+        self.assertEqual(fpy["total"], 1)
+        self.assertEqual(fpy["passed"], 1)
+        self.assertEqual(fpy["first_pass"], 0)
+        self.assertEqual(fpy["value"], 0.0)
+        self.assertEqual(fpy["delta"], -100.0)
+
+        by_week = {row["week"]: row for row in fpy["weeks"]}
+        self.assertEqual(len(fpy["weeks"]), 6)
+        self.assertEqual(
+            by_week[week_b_first],
+            {"week": week_b_first, "passed": 1, "total": 1, "first_pass": 1, "value": 100.0},
+        )
+        self.assertEqual(
+            by_week[week_b_qc2],
+            {"week": week_b_qc2, "passed": 0, "total": 0, "first_pass": 0, "value": None},
+        )
+        self.assertEqual(
+            by_week[week_current],
+            {"week": week_current, "passed": 1, "total": 1, "first_pass": 0, "value": 0.0},
+        )
+        self.assertEqual(sum(row["total"] for row in fpy["weeks"]), 2)
+        self.assertEqual(sum(row["first_pass"] for row in fpy["weeks"]), 1)
+
+    def test_qc2_quality_metrics_expose_sample_coverage_counts(self) -> None:
+        from analytics.metrics import _qc2_quality_metrics_for_sample_ids
+
+        now = timezone.now()
+        metric_keys = ("quality_cl", "edge_rate", "defect_error_rate", "defect_rate_by_severity")
+
+        j1 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9760)
+        j2 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=5, cvat_job_id=9761)
+        s1 = ensure_qc2_sample(j1)
+        s2 = ensure_qc2_sample(j2)
+        assert s1 is not None and s2 is not None
+
+        # (a) 0/2 measured -> pending_definition with measured_samples=0, total_decided_samples=2.
+        AuditSample.objects.filter(pk__in=[s1.pk, s2.pk]).update(
+            result=AuditSample.Result.PASS,
+            checked_object_count=None,
+            reviewed_by=self.f.qc2,
+            reviewed_at=now,
+        )
+        cl_zero = _qc2_quality_metrics_for_sample_ids([s1.id, s2.id])
+        ov_zero = self.pm.get(self.f.url("overview/")).data["metrics"]
+        qc2_zero = self.qc2.get(self.f.url("qc2-summary/")).data
+        for payload in (cl_zero, ov_zero, qc2_zero):
+            for key in metric_keys:
+                self.assertEqual(payload[key]["status"], "pending_definition")
+                self.assertIsNone(payload[key]["value"])
+                self.assertEqual(payload[key]["measured_samples"], 0)
+                self.assertEqual(payload[key]["total_decided_samples"], 2)
+
+        # (b) 1/2 partial coverage -> status="ok", measured_samples=1, total_decided_samples=2.
+        AuditSample.objects.filter(pk=s1.pk).update(checked_object_count=10)
+        ReviewError.objects.create(
+            job=j1,
+            audit_sample=s1,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s1.frames[0],
+            cvat_object_id=1,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+        )
+        ReviewError.objects.create(
+            job=j1,
+            audit_sample=s1,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s1.frames[0],
+            cvat_object_id=2,
+            severity=Severity.MINOR,
+            verdict=ErrorVerdict.EDGE,
+        )
+        cl_partial = _qc2_quality_metrics_for_sample_ids([s1.id, s2.id])
+        ov_partial = self.pm.get(self.f.url("overview/")).data["metrics"]
+        qc2_partial = self.qc2.get(self.f.url("qc2-summary/")).data
+        for payload in (cl_partial, ov_partial, qc2_partial):
+            for key in metric_keys:
+                self.assertEqual(payload[key]["status"], "ok")
+                self.assertEqual(payload[key]["measured_samples"], 1)
+                self.assertEqual(payload[key]["total_decided_samples"], 2)
+            self.assertEqual(payload["quality_cl"]["value"], 90.0)
+            self.assertEqual(payload["edge_rate"]["value"], 10.0)
+            self.assertEqual(payload["defect_error_rate"]["value"], 10.0)
+            self.assertEqual(
+                payload["defect_rate_by_severity"]["value"],
+                {"minor": 0.0, "major": 10.0, "critical": 0.0},
+            )
+
+        # (c) 2/2 full coverage -> status="ok", measured_samples=2, total_decided_samples=2.
+        AuditSample.objects.filter(pk=s2.pk).update(checked_object_count=10)
+        cl_full = _qc2_quality_metrics_for_sample_ids([s1.id, s2.id])
+        ov_full = self.pm.get(self.f.url("overview/")).data["metrics"]
+        qc2_full = self.qc2.get(self.f.url("qc2-summary/")).data
+        for payload in (cl_full, ov_full, qc2_full):
+            for key in metric_keys:
+                self.assertEqual(payload[key]["status"], "ok")
+                self.assertEqual(payload[key]["measured_samples"], 2)
+                self.assertEqual(payload[key]["total_decided_samples"], 2)
+            self.assertEqual(payload["quality_cl"]["value"], 95.0)
+            self.assertEqual(payload["edge_rate"]["value"], 5.0)
+            self.assertEqual(payload["defect_error_rate"]["value"], 5.0)
+            self.assertEqual(
+                payload["defect_rate_by_severity"]["value"],
+                {"minor": 0.0, "major": 5.0, "critical": 0.0},
+            )
+
+    def test_fpy_legacy_fallback_edges_annotation_rejected_import_and_post_pre_qc1_pass(self) -> None:
+        from analytics.metrics import _fpy_stats
+        from cvat_integration.sync import import_task_jobs
+
+        now = timezone.now()
+
+        class _ImportAnnotationRejectedClient:
+            def get_task(self, task_id: int) -> dict[str, object]:
+                return {"id": task_id, "name": "Task Import Ann Rej"}
+
+            def list_task_jobs(self, task_id: int) -> list[dict[str, object]]:
+                return [
+                    {"id": 9901, "type": "annotation", "stage": "annotation", "state": "rejected"},
+                ]
+
+        import_task_jobs(self.f.batch, 399, self.f.pm, client=_ImportAnnotationRejectedClient())
+        j_imp_ann = self.f.batch.jobs.get(cvat_job_id=9901)
+        j_imp_ann.annotator = self.f.ann1
+        j_imp_ann.first_qc1_result = ""
+        j_imp_ann.status_changed_at = now
+        j_imp_ann.save(update_fields=["annotator", "first_qc1_result", "status_changed_at"])
+
+        # Pre-existing direct annotation/rejected import row without after__cvat_stage on job.import log
+        j_legacy_imp_ann = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            first_qc1_result="",
+            rework_round=1,
+            total_rework_rounds=1,
+            cvat_stage="annotation",
+            cvat_state="rejected",
+            status_changed_at=now,
+        )
+        ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.pm,
+            action="job.import",
+            target=j_legacy_imp_ann,
+            job=j_legacy_imp_ann,
+            after={"status": JobStatus.REWORK, "annotator": self.f.ann1.pk},
+        )
+
+        # Job hit ANNOTATING -> REWORK (annotation/rejected), then passed its FIRST QC1 review with first_qc1_result=""
+        j_pre_then_pass = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann1,
+            first_qc1_result="",
+            rework_round=1,
+            total_rework_rounds=1,
+            qc1_completed_at=now,
+            status_changed_at=now,
+        )
+        ActivityLog.record(
+            project=self.f.project,
+            actor=None,
+            action="job.status",
+            target=j_pre_then_pass,
+            job=j_pre_then_pass,
+            before={"status": JobStatus.ANNOTATING},
+            after={"status": JobStatus.REWORK, "rework_round": 1},
+        )
+        ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.qc1,
+            action="qc1.pass",
+            target=j_pre_then_pass,
+            job=j_pre_then_pass,
+            before={"status": JobStatus.QC1_REVIEWING},
+            after={"status": JobStatus.PENDING_QC2, "rework_round": 1},
+        )
+
+        # Imported validation/rejected legacy row (first_qc1_result="") must still count as QC1 reject.
+        j_val_rej = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            first_qc1_result="",
+            rework_round=1,
+            total_rework_rounds=1,
+            cvat_stage="validation",
+            cvat_state="rejected",
+            status_changed_at=now,
+        )
+
+        stats = _fpy_stats(
+            self.f.project.jobs.filter(pk__in=[j_imp_ann.pk, j_legacy_imp_ann.pk, j_pre_then_pass.pk, j_val_rej.pk])
+        )
+        self.assertEqual(stats, {"passed": 1, "total": 2, "value": 50.0})
+
+        my_res = self.ann1.get(self.f.url("my/dashboard/"))
+        self.assertEqual(my_res.status_code, 200, my_res.data)
+        self.assertEqual(my_res.data["fpy"]["first_pass"], 1)
+        self.assertEqual(my_res.data["fpy"]["total"], 2)
+        self.assertEqual(my_res.data["fpy"]["value"], 50.0)

@@ -79,6 +79,8 @@ export default function DashboardPage() {
             {gateStatus === 'pass' ? 'Đạt cổng' : gateStatus === 'fail' ? 'Chưa đạt' : 'Chờ dữ liệu'}
           </Badge>
         </span>
+        <span title={ov.metrics.quality_cl?.formula}>Quality CL (CL11): <b className="text-[#141414]">{fmtMetric(ov.metrics.quality_cl?.value, '%')}</b></span>
+        <span title={ov.metrics.defect_error_rate?.formula}>Lỗi cuboid (CL02): <b className="text-[#141414]">{fmtMetric(ov.metrics.defect_error_rate?.value, '%')}</b></span>
         <span>Edge: <b className="text-[#141414]">{fmtMetric(ov.metrics.edge_rate?.value, '%')}</b></span>
         <span>Đạt KPI: <b className="text-[#141414]">{fmtMetric(ov.metrics.kpi_compliance_rate?.value, '%')}</b></span>
         <span>Dưới ngưỡng: <b className="text-[#141414]">{fmtMetric(ov.metrics.under_threshold_rate?.value, '%')}</b></span>

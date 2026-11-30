@@ -187,6 +187,10 @@ def _anno_errors(project: Any, user: Any, days: int = 30) -> dict[str, Any]:
 
 
 def _anno_fpy(project: Any, jobs: Any, weeks: int = 6) -> dict[str, Any]:
+    from django.db.models import Min
+
+    from analytics.metrics import _annotate_fpy_flags
+    from analytics.quality_metrics import _QC1_LOG_DECISION_Q
     from projects.models import ActivityLog
 
     tz = app_timezone()
@@ -194,41 +198,69 @@ def _anno_fpy(project: Any, jobs: Any, weeks: int = 6) -> dict[str, Any]:
     monday = today - timedelta(days=today.weekday())
     first = monday - timedelta(weeks=weeks - 1)
     start = timezone.make_aware(datetime.combine(first, time.min), tz)
+    end_exclusive = timezone.make_aware(datetime.combine(monday + timedelta(weeks=1), time.min), tz)
     job_ids = list(jobs.values_list("pk", flat=True))
     if not job_ids:
-        empty_rows = [{"week": _week_label(first + timedelta(weeks=i)), "passed": 0, "first_pass": 0, "value": None} for i in range(weeks)]
-        return {"weeks": empty_rows, "value": None, "passed": 0, "first_pass": 0, "week": empty_rows[-1]["week"], "delta": None}
+        empty_rows = [
+            {"week": _week_label(first + timedelta(weeks=i)), "passed": 0, "total": 0, "first_pass": 0, "value": None}
+            for i in range(weeks)
+        ]
+        return {
+            "weeks": empty_rows,
+            "value": None,
+            "passed": 0,
+            "total": 0,
+            "first_pass": 0,
+            "week": empty_rows[-1]["week"],
+            "delta": None,
+        }
 
-    pass_logs = list(
-        ActivityLog.objects.filter(project=project, job_id__in=job_ids, created_at__gte=start)
-        .filter(
-            Q(action="qc1.pass")
-            | Q(
-                action="job.status",
-                before__status__in=[JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING],
-                after__status__in=[JobStatus.PENDING_QC2, JobStatus.QC1_PASSED],
-            )
-        )
-        .values_list("job_id", "created_at")
-    )
-    reworked = set(
-        jobs.filter(Q(total_rework_rounds__gt=0) | Q(rework_round__gt=0)).values_list("pk", flat=True)
-    )
+    # Mốc kết luận QC1 đầu tiên trên toàn bộ lịch sử để mỗi job chỉ tính vào đúng 1 tuần (tránh đếm lại khi qua vòng 2+).
+    first_decision_at: dict[int, datetime] = {
+        int(row["job_id"]): row["first_at"]
+        for row in ActivityLog.objects.filter(project=project, job_id__in=job_ids)
+        .filter(_QC1_LOG_DECISION_Q)
+        .values("job_id")
+        .annotate(first_at=Min("created_at"))
+        if row["job_id"] is not None and row["first_at"] is not None
+    }
+
+    annotated_jobs, pass_q, decided_q = _annotate_fpy_flags(jobs)
+    decided_ids = set(annotated_jobs.filter(decided_q).values_list("pk", flat=True))
+    passed_first_ids = set(annotated_jobs.filter(pass_q).values_list("pk", flat=True))
+
+    missing_log_ids = decided_ids - set(first_decision_at)
+    if missing_log_ids:
+        for jid, qc1_at, changed_at in jobs.filter(pk__in=missing_log_ids).values_list(
+            "pk", "qc1_completed_at", "status_changed_at"
+        ):
+            ref_at = qc1_at or changed_at
+            if ref_at is not None:
+                first_decision_at[int(jid)] = ref_at
+
+    week_jobs: dict[int, list[int]] = {i: [] for i in range(weeks)}
+    for jid in decided_ids:
+        at = first_decision_at.get(jid)
+        if at is None or at < start or at >= end_exclusive:
+            continue
+        day = timezone.localtime(at, tz).date()
+        idx = (day - first).days // 7
+        if 0 <= idx < weeks:
+            week_jobs[idx].append(jid)
+
     rows: list[dict[str, Any]] = []
     for i in range(weeks):
         week_start = first + timedelta(weeks=i)
-        in_week = {
-            jid
-            for jid, at in pass_logs
-            if week_start <= timezone.localtime(at, tz).date() < week_start + timedelta(weeks=1)
-        }
-        ok = len(in_week - reworked)
+        decided_in_week = week_jobs[i]
+        total_n = len(decided_in_week)
+        ok_n = sum(1 for jid in decided_in_week if jid in passed_first_ids)
         rows.append(
             {
                 "week": _week_label(week_start),
-                "passed": len(in_week),
-                "first_pass": ok,
-                "value": round(ok * 100 / len(in_week), 1) if in_week else None,
+                "passed": total_n,
+                "total": total_n,
+                "first_pass": ok_n,
+                "value": round(ok_n * 100 / total_n, 1) if total_n else None,
             }
         )
     current = rows[-1]
@@ -237,6 +269,7 @@ def _anno_fpy(project: Any, jobs: Any, weeks: int = 6) -> dict[str, Any]:
         "weeks": rows,
         "value": current["value"],
         "passed": current["passed"],
+        "total": current["total"],
         "first_pass": current["first_pass"],
         "week": current["week"],
         "delta": round(current["value"] - previous, 1) if current["value"] is not None and previous is not None else None,

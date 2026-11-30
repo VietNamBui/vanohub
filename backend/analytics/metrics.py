@@ -63,35 +63,39 @@ def _metric(value: Any, *, status: str = "ok", formula: str = "", **extra: Any) 
     return {"value": value, "status": status, "formula": formula, **extra}
 
 
-def _pending_quality_cl() -> dict[str, Any]:
+def _pending_quality_cl(**extra: Any) -> dict[str, Any]:
     return _metric(
         None,
         status="pending_definition",
         formula="Chờ định nghĩa phân loại Cuboid Pass / Edge / Fail trên các frame được kiểm (CL11).",
+        **extra,
     )
 
 
-def _pending_defect_error_rate() -> dict[str, Any]:
+def _pending_defect_error_rate(**extra: Any) -> dict[str, Any]:
     return _metric(
         None,
         status="pending_definition",
         formula="Chờ định nghĩa mẫu số cuboid trên các frame được kiểm (CL02).",
+        **extra,
     )
 
 
-def _pending_defect_rate_by_severity() -> dict[str, Any]:
+def _pending_defect_rate_by_severity(**extra: Any) -> dict[str, Any]:
     return _metric(
         None,
         status="pending_definition",
         formula="Chờ định nghĩa mẫu số cuboid theo mức độ trên các frame được kiểm (CL05).",
+        **extra,
     )
 
 
-def _pending_edge_rate() -> dict[str, Any]:
+def _pending_edge_rate(**extra: Any) -> dict[str, Any]:
     return _metric(
         None,
         status="pending_definition",
         formula="Chờ dữ liệu cuboid đã kiểm (Edge %).",
+        **extra,
     )
 
 
@@ -170,12 +174,16 @@ def _aggregate_sample_targets(errors: Sequence[ReviewError | _ErrorTargetRow]) -
     }
 
 
-def _pending_qc2_quality_metrics() -> dict[str, dict[str, Any]]:
+def _pending_qc2_quality_metrics(*, measured_samples: int = 0, total_decided_samples: int = 0) -> dict[str, dict[str, Any]]:
+    coverage = {
+        "measured_samples": measured_samples,
+        "total_decided_samples": max(measured_samples, total_decided_samples),
+    }
     return {
-        "quality_cl": _pending_quality_cl(),
-        "edge_rate": _pending_edge_rate(),
-        "defect_error_rate": _pending_defect_error_rate(),
-        "defect_rate_by_severity": _pending_defect_rate_by_severity(),
+        "quality_cl": _pending_quality_cl(**coverage),
+        "edge_rate": _pending_edge_rate(**coverage),
+        "defect_error_rate": _pending_defect_error_rate(**coverage),
+        "defect_rate_by_severity": _pending_defect_rate_by_severity(**coverage),
     }
 
 
@@ -195,10 +203,19 @@ def _latest_decided_sample_ids(samples_qs: Any) -> list[int]:
 def _build_qc2_quality_metrics(
     checked_rows: list[dict[str, Any]],
     errors_by_sample: Mapping[int, Sequence[ReviewError | _ErrorTargetRow]],
+    *,
+    total_decided_samples: int | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Tính CL11, edge_rate, CL02, CL05 từ danh sách AuditSample đã kiểm và ReviewError tương ứng."""
+    measured_samples = len(checked_rows)
+    resolved_total_samples = (
+        max(measured_samples, total_decided_samples) if total_decided_samples is not None else measured_samples
+    )
     if not checked_rows:
-        return _pending_qc2_quality_metrics()
+        return _pending_qc2_quality_metrics(
+            measured_samples=0,
+            total_decided_samples=resolved_total_samples,
+        )
 
     denom = sum(int(r["checked_object_count"] or 0) for r in checked_rows)
     total_fail = fail_missing = total_edge = edge_missing = 0
@@ -234,6 +251,8 @@ def _build_qc2_quality_metrics(
                 checked_objects=0,
                 evidence_overflow=evidence_overflow,
                 empty_measured_population=empty_measured_population,
+                measured_samples=measured_samples,
+                total_decided_samples=resolved_total_samples,
             ),
             "edge_rate": _metric(
                 None,
@@ -243,6 +262,8 @@ def _build_qc2_quality_metrics(
                 checked_objects=0,
                 evidence_overflow=evidence_overflow,
                 empty_measured_population=empty_measured_population,
+                measured_samples=measured_samples,
+                total_decided_samples=resolved_total_samples,
             ),
             "defect_error_rate": _metric(
                 None,
@@ -252,6 +273,8 @@ def _build_qc2_quality_metrics(
                 checked_objects=0,
                 evidence_overflow=evidence_overflow,
                 empty_measured_population=empty_measured_population,
+                measured_samples=measured_samples,
+                total_decided_samples=resolved_total_samples,
             ),
             "defect_rate_by_severity": _metric(
                 None,
@@ -263,6 +286,8 @@ def _build_qc2_quality_metrics(
                 checked_objects=0,
                 evidence_overflow=evidence_overflow,
                 empty_measured_population=empty_measured_population,
+                measured_samples=measured_samples,
+                total_decided_samples=resolved_total_samples,
             ),
         }
 
@@ -278,6 +303,8 @@ def _build_qc2_quality_metrics(
             fail_objects=total_fail,
             checked_objects=gt_denom,
             evidence_overflow=evidence_overflow,
+            measured_samples=measured_samples,
+            total_decided_samples=resolved_total_samples,
         ),
         "edge_rate": _metric(
             _clamp_pct(_pct(total_edge, gt_denom)),
@@ -285,6 +312,8 @@ def _build_qc2_quality_metrics(
             edge_objects=total_edge,
             checked_objects=gt_denom,
             evidence_overflow=evidence_overflow,
+            measured_samples=measured_samples,
+            total_decided_samples=resolved_total_samples,
         ),
         "defect_error_rate": _metric(
             _clamp_pct(_pct(total_fail, gt_denom)),
@@ -292,6 +321,8 @@ def _build_qc2_quality_metrics(
             fail_objects=total_fail,
             checked_objects=gt_denom,
             evidence_overflow=evidence_overflow,
+            measured_samples=measured_samples,
+            total_decided_samples=resolved_total_samples,
         ),
         "defect_rate_by_severity": _metric(
             {
@@ -305,14 +336,17 @@ def _build_qc2_quality_metrics(
             critical_count=sev_counts[Severity.CRITICAL.value],
             checked_objects=gt_denom,
             evidence_overflow=evidence_overflow,
+            measured_samples=measured_samples,
+            total_decided_samples=resolved_total_samples,
         ),
     }
 
 
 def _qc2_quality_metrics_for_sample_ids(sample_ids: list[int]) -> dict[str, dict[str, Any]]:
     """CL11, edge_rate, CL02, CL05 từ danh sách id AuditSample đã chốt mới nhất mỗi job."""
+    total_decided = len(sample_ids)
     if not sample_ids:
-        return _pending_qc2_quality_metrics()
+        return _pending_qc2_quality_metrics(measured_samples=0, total_decided_samples=0)
 
     checked_rows = list(
         AuditSample.objects.filter(
@@ -322,7 +356,7 @@ def _qc2_quality_metrics_for_sample_ids(sample_ids: list[int]) -> dict[str, dict
         ).values("id", "checked_object_count")
     )
     if not checked_rows:
-        return _pending_qc2_quality_metrics()
+        return _pending_qc2_quality_metrics(measured_samples=0, total_decided_samples=total_decided)
 
     checked_ids = [int(r["id"]) for r in checked_rows]
     errors_by_sample: dict[int, list[_ErrorTargetRow]] = defaultdict(list)
@@ -356,7 +390,7 @@ def _qc2_quality_metrics_for_sample_ids(sample_ids: list[int]) -> dict[str, dict
                 )
             )
 
-    return _build_qc2_quality_metrics(checked_rows, errors_by_sample)
+    return _build_qc2_quality_metrics(checked_rows, errors_by_sample, total_decided_samples=total_decided)
 
 
 def _qc2_quality_metrics(
@@ -481,16 +515,8 @@ def _count_unique_error_targets(errors: Iterable[ReviewError | _ErrorTargetRow])
     return len(existing), len(missing)
 
 
-def _fpy_stats(jobs_qs: Any) -> dict[str, Any]:
-    """CL01: FPY tại QC1 theo first_qc1_result bất biến, có fallback an toàn cho dữ liệu cũ / đồng bộ CVAT.
-
-    - Tin tuyệt đối first_qc1_result khi đã ghi ("pass" hoặc "reject").
-    - Khi first_qc1_result == "":
-      - Nếu có bằng chứng đạt QC1 vòng 0 (AuditSample/QC2 error/qc1.pass vòng 0) và không bị QC1 reject vòng 0
-        → tính đạt lần đầu (không đổ oan QC2 reject cũ thành QC1 reject).
-      - Nếu bị QC1 reject vòng 0 hoặc từng rework / đang REWORK mà không qua QC1 vòng 0 → tính trượt lần đầu.
-      - Nếu đã tới REACHED_QC2 với total_rework_rounds=0 và rework_round=0 và không có QC1 reject vòng 0 → đạt lần đầu.
-    """
+def _annotate_fpy_flags(jobs_qs: Any) -> tuple[Any, Q, Q]:
+    """Chú thích các cờ FPY vòng đầu (CL01) dùng chung cho _fpy_stats và dashboard cá nhân Annotator."""
     passed_r0_evidence = (
         Exists(AuditSample.objects.filter(job_id=OuterRef("pk"), rework_round=0))
         | Exists(ReviewError.objects.filter(job_id=OuterRef("pk"), stage=ReviewStage.QC2, rework_round=0))
@@ -503,10 +529,57 @@ def _fpy_stats(jobs_qs: Any) -> dict[str, Any]:
             Q(after__rework_round=0) | Q(after__rework_round=1, job__total_rework_rounds__lte=1)
         )
     )
+    has_qc1_reject_evidence = Exists(
+        ReviewError.objects.filter(job_id=OuterRef("pk"), stage=ReviewStage.QC1)
+    ) | Exists(
+        ActivityLog.objects.filter(job_id=OuterRef("pk")).filter(
+            QC1_REJECT_Q
+            | Q(
+                action="job.status",
+                before__status__in=[JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING],
+                after__status=JobStatus.REWORK,
+            )
+        )
+    )
+    pre_qc1_annotating_rejected = (
+        Exists(
+            ActivityLog.objects.filter(
+                job_id=OuterRef("pk"),
+                action="job.status",
+                before__status=JobStatus.ANNOTATING,
+                after__status=JobStatus.REWORK,
+            )
+        )
+        | Exists(
+            ActivityLog.objects.filter(
+                job_id=OuterRef("pk"),
+                action="job.import",
+                after__status=JobStatus.REWORK,
+                after__cvat_stage="annotation",
+            )
+        )
+        | Q(status=JobStatus.REWORK, cvat_stage="annotation", cvat_state="rejected")
+    ) & ~has_qc1_reject_evidence
+    passed_qc1_any_round = (
+        Q(status__in=REACHED_QC2)
+        | Exists(AuditSample.objects.filter(job_id=OuterRef("pk")))
+        | Exists(ReviewError.objects.filter(job_id=OuterRef("pk"), stage=ReviewStage.QC2))
+        | Exists(ActivityLog.objects.filter(job_id=OuterRef("pk")).filter(QC1_PASS_Q))
+        | Exists(
+            ActivityLog.objects.filter(
+                job_id=OuterRef("pk"),
+                action="job.status",
+                before__status__in=ACTIVE_QC1_STATUSES,
+                after__status__in=REACHED_QC2,
+            )
+        )
+    )
 
     annotated = jobs_qs.annotate(
         _legacy_r0_passed_qc1=passed_r0_evidence,
         _legacy_r0_rejected_qc1=rejected_r0_at_qc1,
+        _pre_qc1_annotating_rejected=pre_qc1_annotating_rejected,
+        _passed_qc1_any_round=passed_qc1_any_round,
     )
     explicit_pass = Q(first_qc1_result=FirstQc1Result.PASS)
     explicit_reject = Q(first_qc1_result=FirstQc1Result.REJECT)
@@ -517,15 +590,38 @@ def _fpy_stats(jobs_qs: Any) -> dict[str, Any]:
             & Q(_legacy_r0_rejected_qc1=False)
         )
         | (Q(_legacy_r0_passed_qc1=True) & Q(_legacy_r0_rejected_qc1=False))
+        | (Q(_pre_qc1_annotating_rejected=True) & Q(_passed_qc1_any_round=True))
     )
     fallback_reject = fallback_base & (
         Q(_legacy_r0_rejected_qc1=True)
-        | ((_reworked_q() | Q(status=JobStatus.REWORK)) & Q(_legacy_r0_passed_qc1=False))
+        | (
+            (_reworked_q() | Q(status=JobStatus.REWORK))
+            & Q(_legacy_r0_passed_qc1=False)
+            & Q(_pre_qc1_annotating_rejected=False)
+        )
     )
+    pass_q = explicit_pass | fallback_pass
+    decided_q = explicit_pass | explicit_reject | fallback_pass | fallback_reject
+    return annotated, pass_q, decided_q
 
+
+def _fpy_stats(jobs_qs: Any) -> dict[str, Any]:
+    """CL01: FPY tại QC1 theo first_qc1_result bất biến, có fallback an toàn cho dữ liệu cũ / đồng bộ CVAT.
+
+    - Tin tuyệt đối first_qc1_result khi đã ghi ("pass" hoặc "reject").
+    - Khi first_qc1_result == "":
+      - Nếu có bằng chứng đạt QC1 vòng 0 (AuditSample/QC2 error/qc1.pass vòng 0) và không bị QC1 reject vòng 0
+        → tính đạt lần đầu (không đổ oan QC2 reject cũ thành QC1 reject).
+      - Nếu job chỉ từng bị trả sửa trước QC1 (`annotation/rejected` qua chuyển trạng thái hoặc import) và chưa từng
+        bị QC1 reject: khi chưa qua QC1 thì loại khỏi mẫu số; khi đã vượt qua lần kiểm QC1 đầu → tính đạt lần đầu.
+      - Nếu bị QC1 reject vòng 0 hoặc từng rework / đang REWORK mà không qua QC1 vòng 0 (trừ nhánh
+        CVAT annotation/rejected trước khi vào QC1) → tính trượt lần đầu.
+      - Nếu đã tới REACHED_QC2 với total_rework_rounds=0 và rework_round=0 và không có QC1 reject vòng 0 → đạt lần đầu.
+    """
+    annotated, pass_q, decided_q = _annotate_fpy_flags(jobs_qs)
     agg = annotated.aggregate(
-        passed=Count("id", filter=explicit_pass | fallback_pass),
-        total=Count("id", filter=explicit_pass | explicit_reject | fallback_pass | fallback_reject),
+        passed=Count("id", filter=pass_q),
+        total=Count("id", filter=decided_q),
     )
     passed = agg["passed"] or 0
     total = agg["total"] or 0

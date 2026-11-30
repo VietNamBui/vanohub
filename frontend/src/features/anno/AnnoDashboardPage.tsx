@@ -122,9 +122,10 @@ function ErrorCount({ errors, onOpen }: { errors: AnnoDashboard['errors']; onOpe
 
 /** FPY cá nhân theo tuần: đường bậc + cột mảnh, chấm đỏ ở tuần hiện tại. */
 function FpyCard({ fpy }: { fpy: AnnoDashboard['fpy'] }) {
+  const total = fpy.total ?? fpy.passed
   return (
     <MetricCard compact title="FPY cá nhân" badge={<DeltaBadge delta={fpy.delta} />} value={pctText(fpy.value)}
-                sub={fpy.passed ? `${fpy.first_pass} / ${fpy.passed} Job đạt lần đầu · tuần ${fpy.week.slice(1)}` : `Tuần ${fpy.week.slice(1)} chưa có job qua QC1`}>
+                sub={total ? `${fpy.first_pass} / ${total} Job đạt lần đầu · tuần ${fpy.week.slice(1)}` : `Tuần ${fpy.week.slice(1)} chưa có job kiểm QC1`}>
       <WeeklyStepLine weeks={fpy.weeks} label="FPY theo tuần" empty="Chưa có dữ liệu QC1 trong 6 tuần." />
     </MetricCard>
   )

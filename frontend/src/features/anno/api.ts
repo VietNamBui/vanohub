@@ -58,9 +58,10 @@ export interface AnnoDashboard {
     recent: { id: number; job_id: number; code: string; frame: number; message: string; resolved: boolean; created_at: string }[]
   }
   fpy: {
-    weeks: { week: string; value: number | null; passed: number; first_pass: number }[]
+    weeks: { week: string; value: number | null; passed: number; total?: number; first_pass: number }[]
     value: number | null
     passed: number
+    total?: number
     first_pass: number
     week: string
     delta: number | null

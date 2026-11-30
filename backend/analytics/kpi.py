@@ -777,7 +777,11 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
     return {
         bid: _evaluate_cl12(
             project,
-            _build_qc2_quality_metrics(checked_rows_by_batch.get(bid, []), errors_by_sample),
+            _build_qc2_quality_metrics(
+                checked_rows_by_batch.get(bid, []),
+                errors_by_sample,
+                total_decided_samples=total_decided_by_batch.get(bid, 0),
+            ),
             critical_by_batch.get(bid, 0),
             measured_samples=len(checked_rows_by_batch.get(bid, [])),
             total_decided_samples=total_decided_by_batch.get(bid, 0),
