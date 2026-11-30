@@ -9,6 +9,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from accounts.datetime_utils import PG_INT32_MAX, app_timezone, format_rfc3339_utc
 from accounts.models import Role, User
+from analytics.metrics import _count_unique_error_targets
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
@@ -40,25 +41,6 @@ ASSIGN_LOCKED_STATUSES = {JobStatus.QC1_PASSED, JobStatus.PENDING_QC2, JobStatus
 
 def _iso(value):
     return format_rfc3339_utc(value)
-
-
-def _count_unique_error_targets(errors) -> tuple[int, int]:
-    """Đếm mục tiêu lỗi duy nhất, tách biệt (existing_cuboid_targets, missing_object_targets)."""
-    existing: set[tuple[object, ...]] = set()
-    missing: set[tuple[object, ...]] = set()
-    for err in errors:
-        if err.is_missing_object:
-            if err.frame_number is not None:
-                missing.add(("missing", err.frame_number, err.category_id))
-            else:
-                missing.add(("missing_err", err.id))
-        elif err.frame_number is not None and err.cvat_object_id is not None:
-            existing.add(("obj", err.frame_number, err.cvat_object_id))
-        elif err.location and err.location.strip():
-            existing.add(("loc", err.location.strip().lower()))
-        else:
-            existing.add(("err", err.id))
-    return len(existing), len(missing)
 
 
 def _qc1_review_targets(project, job) -> list[User]:

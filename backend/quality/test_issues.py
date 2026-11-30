@@ -569,7 +569,8 @@ class JobIssueWorkflowTests(TestCase):
         self.assertEqual(req_item["job_issue"], ji.id)
         self.assertEqual(req_item["job_issue_cvat_id"], 401)
 
-        # Canonical lock order check on resolve_annotator_request_atomic: Job FOR UPDATE before ReviewError/Request
+        # Canonical lock order check on resolve_annotator_request_atomic:
+        # Batch -> Job -> JobIssue -> ReviewError -> AnnotatorRequest
         with CaptureQueriesContext(connection) as ctx:
             res_req = self.pm.post(
                 self.f.url(f"annotator/requests/{req_id}/resolve/"),
@@ -580,8 +581,12 @@ class JobIssueWorkflowTests(TestCase):
         for_update_tables = [
             q["sql"] for q in ctx.captured_queries if "FOR UPDATE" in q["sql"]
         ]
-        self.assertGreaterEqual(len(for_update_tables), 3)
-        self.assertIn("jobs_job", for_update_tables[0])
+        self.assertGreaterEqual(len(for_update_tables), 5)
+        self.assertIn("projects_batch", for_update_tables[0])
+        self.assertIn("jobs_job", for_update_tables[1])
+        self.assertIn("quality_jobissue", for_update_tables[2])
+        self.assertIn("quality_reviewerror", for_update_tables[3])
+        self.assertIn("jobs_annotatorrequest", for_update_tables[4])
 
         ji.refresh_from_db()
         err.refresh_from_db()
@@ -672,7 +677,7 @@ class JobIssueWorkflowTests(TestCase):
                         "stage": "validation",
                         "state": "completed",
                         "type": "annotation",
-                        "assignee": {"id": 9004},
+                        "assignee": {"id": 9003},
                         "start_frame": 20,
                         "stop_frame": 29,
                     },
@@ -729,7 +734,7 @@ class JobIssueWorkflowTests(TestCase):
                 "stage": "validation",
                 "state": "completed",
                 "type": "annotation",
-                "assignee": {"id": 9004},
+                "assignee": {"id": 9003},
                 "start_frame": 0,
                 "stop_frame": 9,
             }

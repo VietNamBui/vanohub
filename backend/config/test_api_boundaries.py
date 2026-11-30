@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Any
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.mail import get_connection
+from django.db import connection
 from django.test import Client, SimpleTestCase, TestCase, override_settings
 from django.urls import URLPattern, URLResolver, get_resolver
 from drf_spectacular.generators import SchemaGenerator
@@ -383,3 +385,19 @@ class SecurityAndEmailSettingsTests(TestCase):
             self.assertEqual(settings.SECURE_HSTS_PRELOAD, not IMPORT_DEBUG)
         self.assertTrue(_env_bool("__UNSET_HSTS_TEST_VAR__", True))
         self.assertFalse(_env_bool("__UNSET_HSTS_TEST_VAR__", False))
+
+    def test_database_cache_backend_and_table_exist_for_multiworker_throttling(self) -> None:
+        if os.getenv("DJANGO_CACHE_BACKEND", "db").strip().lower() in ("", "db"):
+            self.assertEqual(
+                settings.CACHES["default"]["BACKEND"],
+                "django.core.cache.backends.db.DatabaseCache",
+            )
+            self.assertEqual(
+                settings.CACHES["default"]["LOCATION"],
+                os.getenv("DJANGO_CACHE_LOCATION", "django_cache").strip() or "django_cache",
+            )
+        self.assertIn("django_cache", connection.introspection.table_names())
+        probe_key = "vanohub:test:db-cache-roundtrip"
+        cache.set(probe_key, "ok", timeout=60)
+        self.assertEqual(cache.get(probe_key), "ok")
+        cache.delete(probe_key)

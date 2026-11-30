@@ -506,6 +506,8 @@ def _evaluate_cl12(
     project: Project,
     cl_metrics: dict[str, dict[str, Any]],
     open_critical: int,
+    measured_samples: int = 0,
+    total_decided_samples: int = 0,
 ) -> dict[str, Any]:
     """Đánh giá trạng thái CL12 thống nhất từ ngưỡng dự án, bộ chỉ số CL và số lỗi CRITICAL đang mở."""
     reasons: list[dict[str, str]] = []
@@ -562,6 +564,9 @@ def _evaluate_cl12(
         "quality_cl_threshold": _format_decimal(q_thresh),
         "defect_rate_threshold": _format_decimal(d_thresh),
         "open_critical_errors": open_critical,
+        "measured_samples": measured_samples,
+        "total_decided_samples": total_decided_samples,
+        "coverage_pct": _pct(measured_samples, total_decided_samples),
     }
 
 
@@ -586,7 +591,23 @@ def quality_gate(
         .distinct()
         .count()
     )
-    return _evaluate_cl12(project, cl_metrics, open_critical)
+    total_decided = len(resolved_ids)
+    measured = (
+        AuditSample.objects.filter(
+            pk__in=resolved_ids,
+            checked_object_count__isnull=False,
+            checked_object_count__gte=0,
+        ).count()
+        if resolved_ids
+        else 0
+    )
+    return _evaluate_cl12(
+        project,
+        cl_metrics,
+        open_critical,
+        measured_samples=measured,
+        total_decided_samples=total_decided,
+    )
 
 
 def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict[int, dict[str, Any]]:
@@ -599,20 +620,23 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
     if not unique_ids:
         return {}
 
-    latest_sample_id_by_job: dict[int, tuple[int, int]] = {}
-    for sid, jid, bid in (
+    sample_to_batch: dict[int, int] = {}
+    total_decided_by_batch: dict[int, int] = defaultdict(int)
+    for sid, bid in (
         AuditSample.objects.filter(
             audit__project=project,
             audit__batch_id__in=unique_ids,
             result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT],
         )
         .order_by("job_id", "-id")
-        .values_list("id", "job_id", "audit__batch_id")
+        .distinct("job_id")
+        .values_list("id", "audit__batch_id")
     ):
-        if jid not in latest_sample_id_by_job:
-            latest_sample_id_by_job[jid] = (int(sid), int(bid))
+        sid_int = int(sid)
+        bid_int = int(bid)
+        sample_to_batch[sid_int] = bid_int
+        total_decided_by_batch[bid_int] += 1
 
-    sample_to_batch = {sid: bid for sid, bid in latest_sample_id_by_job.values()}
     all_latest_sample_ids = list(sample_to_batch.keys())
 
     checked_rows_by_batch: dict[int, list[dict[str, Any]]] = defaultdict(list)
@@ -673,6 +697,8 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
             project,
             _build_qc2_quality_metrics(checked_rows_by_batch.get(bid, []), errors_by_sample),
             critical_by_batch.get(bid, 0),
+            measured_samples=len(checked_rows_by_batch.get(bid, [])),
+            total_decided_samples=total_decided_by_batch.get(bid, 0),
         )
         for bid in unique_ids
     }

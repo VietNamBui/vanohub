@@ -272,7 +272,7 @@ paths:
         POST /api/cvat/sync-organizations/ — kéo CVAT organization (và vai trò thành viên) về VanoHub.
 
         Superuser đồng bộ toàn hệ thống; PM thông thường chỉ đồng bộ các CVAT organization mà tài khoản
-        CVAT đã liên kết của chính mình là thành viên (tránh side-effect sang organization khác).
+        CVAT đã liên kết của chính mình giữ vai trò Owner / Maintainer (tránh side-effect sang organization khác).
       tags:
       - cvat
       security:

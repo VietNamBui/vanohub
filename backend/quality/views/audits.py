@@ -1,6 +1,8 @@
+import logging
 from datetime import timedelta
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
@@ -12,18 +14,19 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.datetime_utils import app_timezone, format_rfc3339_utc, parse_int_param
+from accounts.datetime_utils import PG_INT32_MAX, app_timezone, format_rfc3339_utc, parse_int_param
 from accounts.models import Role, User
 from accounts.pagination import OptionalPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
+from cvat_integration.client import CvatClient, CvatError
 from jobs.models import Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.services import ensure_editable, ensure_not_escalated
 from jobs.submissions import record_qc_baseline
-from projects.models import ActivityLog, Batch, UserNotification
+from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import (
     notify_assigned,
     notify_batch_audit_completed,
@@ -49,6 +52,8 @@ from ..serializers import (
     PassSerializer,
     RejectSerializer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class AuditViewSet(
@@ -411,11 +416,21 @@ class AuditSampleViewSet(
         return queryset
 
     def _lock_sample_and_job(self, pk: Any) -> tuple[AuditSample, Job]:
-        """Khoá đồng thời AuditSample và Job trước khi kiểm tra điều kiện và cập nhật trạng thái."""
+        """Khoá theo thứ tự chuẩn PostgreSQL Batch → AuditSample → Job trước khi kiểm tra và cập nhật."""
         try:
             sample_id = parse_int_param(pk, "pk")
         except ValidationError as exc:
             raise NotFound("Không tìm thấy mẫu QC2.") from exc
+        batch_id = (
+            AuditSample.objects.filter(pk=sample_id, audit__project=self.project)
+            .values_list("audit__batch_id", flat=True)
+            .first()
+        )
+        if batch_id is None:
+            raise NotFound("Không tìm thấy mẫu QC2.")
+        batch = Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id, project=self.project).first()
+        if batch is None:
+            raise NotFound("Không tìm thấy mẫu QC2.")
         sample = (
             AuditSample.objects.select_for_update(of=("self",))
             .select_related("audit", "job", "job__batch", "job__dataset")
@@ -429,8 +444,83 @@ class AuditSampleViewSet(
             .select_related("batch", "dataset", "project", "annotator", "qc1_reviewer")
             .get(pk=sample.job_id)
         )
+        if sample.audit.batch_id != batch_id or job.batch_id != batch_id:
+            raise ValidationError("Job vừa được chuyển task, vui lòng thử lại.")
         sample.job = job
         return sample, job
+
+    def _prefetch_checked_object_count(self, pk: Any) -> tuple[int | None, list[int] | None]:
+        """Đếm số cuboid trên các frame mẫu từ CVAT bên ngoài transaction (fail-open khi CVAT lỗi)."""
+        if not (settings.CVAT_URL or "").strip():
+            return None, None
+        try:
+            sample_id = parse_int_param(pk, "pk")
+        except ValidationError:
+            return None, None
+        pre_sample = (
+            AuditSample.objects.select_related("audit", "job", "job__batch", "job__dataset", "job__project")
+            .filter(pk=sample_id, audit__project=self.project)
+            .first()
+        )
+        if pre_sample is None or pre_sample.checked_object_count is not None:
+            return None, None
+        if pre_sample.result != AuditSample.Result.PENDING or pre_sample.audit.status != Audit.Status.IN_PROGRESS:
+            return None, None
+        if not self.has_cap(Cap.MANAGE_AUDITS) and pre_sample.auditor_id != self.request.user.id:
+            return None, None
+        pre_job = pre_sample.job
+        if (
+            pre_job.cvat_job_id is None
+            or pre_job.status != JobStatus.PENDING_QC2
+            or pre_job.is_locked
+            or pre_job.batch.status != DataStatus.ACTIVE
+            or pre_job.dataset.status != DataStatus.ACTIVE
+            or (pre_job.is_escalated and pre_job.project.escalation_policy == EscalationPolicy.BLOCK)
+        ):
+            return None, None
+        raw_frames = pre_sample.frames
+        if not isinstance(raw_frames, list) or not raw_frames:
+            return None, None
+        if not all(isinstance(f, int) and not isinstance(f, bool) for f in raw_frames):
+            return None, None
+        frames = list(raw_frames)
+        if self.request.user.id in four_eyes_conflicts(pre_job):
+            return None, None
+
+        client: CvatClient | None = None
+        try:
+            client = CvatClient(
+                organization=self.project.cvat_org_slug or None,
+                timeout=10,
+                max_duration_seconds=12.0,
+            )
+            raw_count = client.count_job_objects(
+                pre_job.cvat_job_id,
+                start_frame=pre_job.cvat_start_frame,
+                stop_frame=pre_job.cvat_stop_frame,
+                included_frames=frames,
+                allow_missing_meta=True,
+            )
+            if (
+                not isinstance(raw_count, int)
+                or isinstance(raw_count, bool)
+                or raw_count < 0
+                or raw_count > PG_INT32_MAX
+            ):
+                raise CvatError(f"Số object trả về từ CVAT không hợp lệ: {raw_count!r}")
+            return raw_count, frames
+        except CvatError as exc:
+            logger.warning(
+                "CVAT checked_object_count prefetch failed for sample %s (job %s, cvat_job_id=%s): %s",
+                pre_sample.pk,
+                pre_job.pk,
+                pre_job.cvat_job_id,
+                exc,
+            )
+            return None, None
+        finally:
+            if client is not None:
+                client.close()
 
     def _check_can_review(self, sample: AuditSample) -> None:
         user = self.request.user
@@ -447,15 +537,32 @@ class AuditSampleViewSet(
         if sample.job.status != JobStatus.PENDING_QC2:
             raise ValidationError("Job không còn ở trạng thái Chờ QC2.")
 
-    def _finish(self, sample: AuditSample, result: str, comment: str) -> None:
-        """Cập nhật kết quả lượt QC2; giữ nguyên checked_object_count=None khi chưa chốt định nghĩa theo frame."""
+    def _finish(
+        self,
+        sample: AuditSample,
+        result: str,
+        comment: str,
+        *,
+        checked_object_count: int | None = None,
+        prefetched_frames: list[int] | None = None,
+    ) -> None:
+        """Cập nhật kết quả lượt QC2 và lưu checked_object_count theo các frame mẫu nếu đã lấy từ CVAT."""
         sample.result = result
         sample.reviewed_by = self.request.user
         sample.reviewed_at = timezone.now()
         sample.comment = comment
         if not sample.auditor_id:
             sample.auditor = self.request.user
-        sample.save(update_fields=["result", "reviewed_by", "reviewed_at", "comment", "auditor"])
+        update_fields = ["result", "reviewed_by", "reviewed_at", "comment", "auditor"]
+        if (
+            checked_object_count is not None
+            and sample.checked_object_count is None
+            and prefetched_frames is not None
+            and sample.frames == prefetched_frames
+        ):
+            sample.checked_object_count = checked_object_count
+            update_fields.append("checked_object_count")
+        sample.save(update_fields=update_fields)
 
     def _unpin_qc2_notifications(self, job: Job) -> None:
         UserNotification.objects.filter(
@@ -487,6 +594,7 @@ class AuditSampleViewSet(
     @extend_schema(request=PassSerializer, responses={200: AuditSampleSerializer})
     @action(detail=True, methods=["post"], url_path="pass")
     def pass_(self, request: Any, project_id: Any, pk: Any = None) -> Response:
+        prefetched_count, prefetched_frames = self._prefetch_checked_object_count(pk)
         with transaction.atomic():
             sample, job = self._lock_sample_and_job(pk)
             self._check_can_review(sample)
@@ -498,7 +606,13 @@ class AuditSampleViewSet(
                 )
             data = validated_dict(PassSerializer(data=request.data))
             now = timezone.now()
-            self._finish(sample, AuditSample.Result.PASS, data["comment"])
+            self._finish(
+                sample,
+                AuditSample.Result.PASS,
+                data["comment"],
+                checked_object_count=prefetched_count,
+                prefetched_frames=prefetched_frames,
+            )
             job.status = JobStatus.APPROVED
             job.status_changed_at = now
             job.save(update_fields=["status", "status_changed_at", "updated_at"])
@@ -530,6 +644,7 @@ class AuditSampleViewSet(
     @action(detail=True, methods=["post"])
     def reject(self, request: Any, project_id: Any, pk: Any = None) -> Response:
         """Reject → ghi lỗi cấu trúc, job về Rework (Annotator sửa), tăng vòng rework, vượt ngưỡng thì Escalated."""
+        prefetched_count, prefetched_frames = self._prefetch_checked_object_count(pk)
         with transaction.atomic():
             sample, job = self._lock_sample_and_job(pk)
             self._check_can_review(sample)
@@ -538,7 +653,13 @@ class AuditSampleViewSet(
             rework_scope = data["rework_scope"]
             comment = data["comment"]
             now = timezone.now()
-            self._finish(sample, AuditSample.Result.REJECT, comment)
+            self._finish(
+                sample,
+                AuditSample.Result.REJECT,
+                comment,
+                checked_object_count=prefetched_count,
+                prefetched_frames=prefetched_frames,
+            )
 
             round_at_review = max(job.total_rework_rounds, job.rework_round)
             err_count = materialize_reject_errors(

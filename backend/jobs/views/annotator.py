@@ -18,7 +18,7 @@ from accounts.datetime_utils import (
 )
 from accounts.models import Role, RoleAssignment, User
 from accounts.pagination import OptionalPagination, StandardPagination
-from accounts.permissions import Cap, ProjectScopedViewMixin, capabilities_for_roles
+from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
 from projects.models import ActivityLog, DataStatus, Project, UserNotification
@@ -342,12 +342,7 @@ class AnnotatorRequestViewSet(
 
         with transaction.atomic():
             job = lock_job(self.project, job_id)
-            caps = (
-                set(capabilities_for_roles([Role.PROJECT_MANAGER]))
-                if getattr(request.user, "is_superuser", False)
-                else set(capabilities_for_roles(request.user.get_project_roles(self.project)))
-            )
-            check_can_submit_job_request(self.project, job, request.user, req_type=req_type, caps=caps)
+            check_can_submit_job_request(self.project, job, request.user, req_type=req_type, caps=self.capabilities)
             if job.status in (JobStatus.APPROVED, JobStatus.DELIVERED):
                 raise ValidationError({"job": "Không thể gửi yêu cầu trên job đã duyệt hoặc đã bàn giao."})
 
@@ -376,6 +371,10 @@ class AnnotatorRequestViewSet(
 
             review_error = None
             if review_error_id is not None:
+                if req_type != AnnotatorRequest.RequestType.ERROR_DISPUTE:
+                    raise ValidationError(
+                        {"review_error": "Chỉ gắn review_error với yêu cầu phản hồi lỗi (error_dispute)."}
+                    )
                 review_error = (
                     ReviewError.objects.select_for_update(of=("self",))
                     .select_related("category")
@@ -473,7 +472,6 @@ class AnnotatorRequestViewSet(
                 UserNotification.objects.create(
                     recipient=request.user,
                     project=self.project,
-                    batch=job.batch,
                     job=job,
                     category=UserNotification.Category.DISPUTE,
                     title=f"{handler_role} đã nhận {req.get_request_type_display().lower()}",
@@ -486,7 +484,6 @@ class AnnotatorRequestViewSet(
                     UserNotification.objects.create(
                         recipient=pm,
                         project=self.project,
-                        batch=job.batch,
                         job=job,
                         category=UserNotification.Category.DISPUTE,
                         title=f"{req.get_request_type_display()} · {job.name}",

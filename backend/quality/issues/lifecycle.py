@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from django.db import transaction
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
 from accounts.models import User
 from jobs.models import ACTIVE_ANNOTATOR_STATUSES, AnnotatorRequest, Job, JobStatus
-from projects.models import ActivityLog, DataStatus, Project, UserNotification
+from projects.models import ActivityLog, Batch, DataStatus, Project, UserNotification
 from projects.notifications import notify_batch_ready_for_delivery
 
 from ..models import JobIssue, ReviewError
@@ -117,7 +117,6 @@ def _create_or_link_dispute_request(
             UserNotification.objects.create(
                 recipient=pm,
                 project=project,
-                batch=job.batch,
                 job=job,
                 category=UserNotification.Category.DISPUTE,
                 title=f"Phản hồi issue #{issue.cvat_issue_id} · {job.name}",
@@ -207,7 +206,17 @@ def resolve_job_issue(
     can_audit: bool = False,
 ) -> JobIssue:
     with transaction.atomic():
+        batch_id = (
+            JobIssue.objects.filter(pk=issue_id, project=project)
+            .values_list("job__batch_id", flat=True)
+            .first()
+        )
+        if batch_id is None:
+            raise NotFound("Không tìm thấy issue trong organization.")
+        Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id, project=project).first()
         job, issue = _lock_job_and_issue(project, issue_id)
+        if job.batch_id != batch_id:
+            raise ValidationError("Job vừa được chuyển task, vui lòng thử lại.")
         _ensure_editable(job)
         if not can_manage_jobs:
             _ensure_not_escalated(job)

@@ -1,10 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it, vi } from 'vitest'
+import { KpiBarChart } from '../shared/ui/charts'
+import type { KpiLine } from './anno/api'
 import { StageBadge, StateBadge } from './data/components'
 import { jobBucket, jobStage } from './data/pipeline'
 import { ACTION_LABELS } from './jobs/constants'
 import type { Job } from './jobs/types'
 import { MemberStatusDot, PositionBadges } from './people/components'
+import type { OrgMember } from './people/types'
 import { ACTIVITY_ACTION_LABELS, computeDeliveryDh07Summary } from './projects/projectHelpers'
 import type { Delivery, DeliveryCandidate } from './projects/types'
 import type { JobIssue } from './quality/types'
@@ -19,6 +23,9 @@ vi.mock('./projects/projectContext', () => ({
   useProject: () => mockUseProject(),
 }))
 
+import MembersPage from './people/pages/MembersPage'
+import TeamBoardPage from './people/pages/TeamBoardPage'
+import DeliveryPage from './projects/pages/DeliveryPage'
 import JobIssuesPanel from './quality/components/JobIssuesPanel'
 import KpiCard from './shell/KpiCard'
 
@@ -232,5 +239,136 @@ describe('MVP P1 UI components & helpers', () => {
     expect(jobStage(baseJob)).toBe('qc1')
     expect(jobBucket(baseJob)).toBe('unassigned')
     expect(jobStage({ ...baseJob, status: 'approved' })).toBe('done')
+  })
+
+  it('renders KpiBarChart cleanly when kpi is null or zero and shows dashed target line when positive', () => {
+    const rows = [
+      { date: '2026-11-29', value: 12 },
+      { date: '2026-11-30', value: 24 },
+    ]
+    const nullKpiHtml = renderToStaticMarkup(<KpiBarChart rows={rows} kpi={null} unit="object" />)
+    expect(nullKpiHtml).not.toContain('stroke-dasharray="5 4"')
+    expect(nullKpiHtml).not.toContain('KPI ')
+    expect(nullKpiHtml).not.toContain('NaN')
+
+    const zeroKpiHtml = renderToStaticMarkup(<KpiBarChart rows={rows} kpi={0} unit="object" />)
+    expect(zeroKpiHtml).not.toContain('stroke-dasharray="5 4"')
+    expect(zeroKpiHtml).not.toContain('NaN')
+
+    const activeKpiHtml = renderToStaticMarkup(<KpiBarChart rows={rows} kpi={400} unit="object" />)
+    expect(activeKpiHtml).toContain('stroke-dasharray="5 4"')
+    expect(activeKpiHtml).toContain('KPI 400')
+  })
+
+  it('renders nullable KpiLine across MembersPage and TeamBoardPage without null% or NaN', () => {
+    const nullableLine: KpiLine = { value: 15, target: null, unit: 'object', percent: null }
+    expect(nullableLine.target).toBeNull()
+    expect(nullableLine.percent).toBeNull()
+
+    const members: OrgMember[] = [
+      {
+        user: { id: 1, username: 'ann1', full_name: 'Nguyen Van A' },
+        email: 'ann1@example.com',
+        roles: ['annotator'],
+        direct_roles: ['annotator'],
+        team: { id: 10, name: 'Team Alpha' },
+        status: 'onboard',
+        last_seen_at: '2026-11-30T00:00:00Z',
+        held: { anno: 2, qc1: 0, qc2: 0, total: 2 },
+        active_jobs: 2,
+        today: { anno: 15, qc1: 0, qc2: 0 },
+        kpi: { key: 'anno', value: 15, target: null, unit: 'object', percent: null },
+        cvat_linked: true,
+        cvat_username: 'ann1_cvat',
+        has_initial_password: false,
+      },
+      {
+        user: { id: 2, username: 'qc1', full_name: 'Tran Thi B' },
+        email: 'qc1@example.com',
+        roles: ['qc1'],
+        direct_roles: ['qc1'],
+        team: { id: 10, name: 'Team Alpha' },
+        status: 'onboard',
+        last_seen_at: '2026-11-30T00:00:00Z',
+        held: { anno: 0, qc1: 1, qc2: 0, total: 1 },
+        active_jobs: 1,
+        today: { anno: 0, qc1: 6, qc2: 0 },
+        kpi: { key: 'qc1', value: 6, target: 8, unit: 'job', percent: 75 },
+        cvat_linked: true,
+        cvat_username: 'qc1_cvat',
+        has_initial_password: false,
+      },
+    ]
+
+    mockUseProject.mockReturnValue({ projectId: 1, can: () => false })
+    mockUseRequest.mockImplementation((key: string) => {
+      if (key.startsWith('teams:')) {
+        return { data: [{ id: 10, name: 'Team Alpha' }], error: null, isLoading: false, retry: vi.fn() }
+      }
+      return { data: members, error: null, isLoading: false, retry: vi.fn() }
+    })
+
+    const membersHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <MembersPage />
+      </MemoryRouter>,
+    )
+    expect(membersHtml).toContain('Chưa đặt chỉ tiêu')
+    expect(membersHtml).toContain('6/8 job')
+    expect(membersHtml).not.toContain('null%')
+    expect(membersHtml).not.toContain('NaN')
+
+    const teamHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <TeamBoardPage />
+      </MemoryRouter>,
+    )
+    expect(teamHtml).toContain('Chưa đặt chỉ tiêu')
+    expect(teamHtml).toContain('6/8 job · 75%')
+    expect(teamHtml).not.toContain('null%')
+    expect(teamHtml).not.toContain('NaN')
+  })
+
+  it('formats DeliveryPage cl12_reasons objects and strings cleanly without [object Object]', () => {
+    const candidate: DeliveryCandidate = {
+      batch: 99,
+      batch_name: 'Batch CL12',
+      dataset_name: 'Dataset A',
+      status: 'active',
+      dataset_status: 'active',
+      deadline: '2026-12-01T00:00:00Z',
+      is_overdue: false,
+      due_state: 'normal',
+      job_count: 3,
+      approved_count: 3,
+      locked_jobs: 0,
+      pending_qc2_samples: 0,
+      in_progress_audits: 0,
+      open_audits: 0,
+      blocking_issues: 0,
+      cl12_status: 'fail',
+      cl12_reasons: [
+        { code: 'quality_cl_below_threshold', message: 'Quality CL 82% < ngưỡng 95%' },
+        'Legacy plain-text reason',
+      ],
+      cl12_measured_samples: 2,
+      cl12_total_samples: 3,
+      cl12_coverage_pct: 66.7,
+      open_critical_errors: 0,
+      ready: false,
+    }
+
+    mockUseProject.mockReturnValue({ projectId: 1 })
+    mockUseRequest.mockImplementation((key: string) => {
+      if (key.startsWith('delivery-candidates:')) {
+        return { data: [candidate], error: null, isLoading: false, retry: vi.fn() }
+      }
+      return { data: [], error: null, isLoading: false, retry: vi.fn() }
+    })
+
+    const html = renderToStaticMarkup(<DeliveryPage />)
+    expect(html).toContain('Quality CL 82% &lt; ngưỡng 95%')
+    expect(html).toContain('Legacy plain-text reason')
+    expect(html).not.toContain('[object Object]')
   })
 })

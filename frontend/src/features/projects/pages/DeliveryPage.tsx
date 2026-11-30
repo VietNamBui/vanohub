@@ -22,6 +22,11 @@ import type { Delivery, DeliveryCandidate, DueState } from '../types'
 
 const HTTP_URL_RE = /^https?:\/\//i
 
+function formatCl12Reasons(reasons: DeliveryCandidate['cl12_reasons']): string {
+  if (!reasons || reasons.length === 0) return ''
+  return reasons.map((r) => (typeof r === 'string' ? r : r.message)).filter(Boolean).join(' · ')
+}
+
 function DueStateBadge({ state }: { state: DueState }) {
   if (state === 'overdue') return <Badge type="pill-color" size="sm" color="error">Quá hạn</Badge>
   if (state === 'soon') return <Badge type="pill-color" size="sm" color="warning">Sắp hạn</Badge>
@@ -98,6 +103,7 @@ export default function DeliveryPage() {
                       : (c.blocking_issues ?? 0) > 0
                         ? `${c.blocking_issues} issue chưa xử lý`
                         : null
+                const cl12Text = formatCl12Reasons(c.cl12_reasons)
                 return (
                   <Table.Row id={c.id}>
                     <Table.Cell className="font-medium text-primary">
@@ -144,9 +150,9 @@ export default function DeliveryPage() {
                             {c.open_critical_errors} lỗi nghiêm trọng chưa xử lý
                           </span>
                         )}
-                        {c.cl12_reasons && c.cl12_reasons.length > 0 && (
-                          <span className="text-xs text-warning-primary" title={c.cl12_reasons.join(' · ')}>
-                            CL12: {c.cl12_reasons.join(' · ')}
+                        {cl12Text && (
+                          <span className="text-xs text-warning-primary" title={cl12Text}>
+                            CL12: {cl12Text}
                           </span>
                         )}
                       </div>

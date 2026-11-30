@@ -19,13 +19,19 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from accounts.datetime_utils import app_timezone
+from accounts.datetime_utils import app_timezone, format_local_datetime
 from accounts.models import Role, RoleAssignment, User
 from accounts.serializers import UserBriefSerializer
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.models import CvatAccount
-from projects.models import ActivityLog, DataStatus, EscalationPolicy, Project
-from projects.notifications import notify_assigned, unpin_qc1_assignment_needed
+from projects.models import (
+    VALID_ACTIVITY_ACTIONS,
+    ActivityLog,
+    DataStatus,
+    EscalationPolicy,
+    Project,
+    UserNotification,
+)
 from quality.qc2 import get_stage_history_bulk
 from teams.models import TeamMember
 
@@ -247,15 +253,13 @@ def _filter_eligible_candidates(
     job: Job,
     *,
     stage: str,
-    states: dict[int, _CandidateState],
+    states_by_team: dict[int | None, list[_CandidateState]],
     history: tuple[set[int], set[int], set[int]],
     respect_wip_limit: bool,
 ) -> tuple[list[_CandidateState], str]:
     ann_ids, qc1_ids, qc2_ids = history
     blocked = (qc1_ids | qc2_ids) if stage == "annotation" else (ann_ids | qc2_ids)
-    team_id = job.batch.team_id
-
-    team_pool = [st for st in states.values() if team_id is None or st.team_id == team_id]
+    team_pool = states_by_team.get(job.batch.team_id, [])
     if not team_pool:
         return [], "no_eligible_team_member"
 
@@ -272,40 +276,91 @@ def _filter_eligible_candidates(
     return headroom_pool, ""
 
 
-def _apply_assignment_records(
+def _persist_assignments_bulk(
     *,
     project: Project,
-    job: Job,
-    chosen: _CandidateState,
+    pending_writes: list[tuple[Job, _CandidateState]],
     stage: str,
     actor: Any,
     note: str,
-) -> None:
+) -> list[int]:
+    if not pending_writes:
+        return []
+    action_value = "job.assign"
+    if action_value not in VALID_ACTIVITY_ACTIONS:
+        raise ValueError(f"Unregistered ActivityLog action: {action_value!r}")
+
     field = "annotator" if stage == "annotation" else "qc1_reviewer"
     role_label = "Annotator" if stage == "annotation" else "QC1"
-    setattr(job, field, chosen.user)
-    job.save(update_fields=[field, "updated_at"])
-    ActivityLog.record(
-        project=project,
-        actor=actor,
-        action="job.assign",
-        target=job,
-        job=job,
-        before={field: None},
-        after={field: chosen.user.pk, "event": "job.auto_assign", "stage": stage},
-        note=note or "Phân bổ thông minh",
-    )
+    log_note = note or "Phân bổ thông minh"
+    clean_reason = log_note.strip()
+    resolved_actor = actor if actor and actor.is_authenticated else None
+    now = timezone.now()
+
+    changed_jobs: list[Job] = []
+    changed_ids: list[int] = []
+    activity_logs: list[ActivityLog] = []
+    notifications: list[UserNotification] = []
+
     with timezone.override(app_timezone()):
-        notify_assigned(
-            project,
-            job,
-            chosen.user,
-            role_label=role_label,
-            actor=actor,
-            reason=note or "Phân bổ thông minh",
-        )
-        if stage != "annotation":
-            unpin_qc1_assignment_needed(project, job)
+        for job, chosen in pending_writes:
+            setattr(job, field, chosen.user)
+            job.updated_at = now
+            changed_jobs.append(job)
+            changed_ids.append(job.pk)
+            activity_logs.append(
+                ActivityLog(
+                    project=project,
+                    actor=resolved_actor,
+                    action=action_value,
+                    target_type=job.__class__.__name__.lower(),
+                    target_id=job.pk,
+                    target_label=str(job)[:255],
+                    job=job,
+                    before={field: None},
+                    after={field: chosen.user.pk, "event": "job.auto_assign", "stage": stage},
+                    note=log_note,
+                )
+            )
+            recipient = chosen.user
+            if not recipient or not getattr(recipient, "is_active", True) or (actor and recipient.pk == actor.pk):
+                continue
+            action_url = (
+                f"/projects/{project.id}/annotator/jobs/{job.id}"
+                if stage == "annotation"
+                else f"/projects/{project.id}/qc1/work"
+            )
+            parts = [f"Task {job.batch.name}."]
+            if job.deadline:
+                parts.append(f"Hạn {format_local_datetime(job.deadline)}.")
+            if clean_reason:
+                parts.append(f"Lý do: {clean_reason}")
+            notifications.append(
+                UserNotification(
+                    recipient=recipient,
+                    project=project,
+                    batch=None,
+                    job=job,
+                    category=UserNotification.Category.ASSIGNED,
+                    title=f"Bạn được giao {job.name} ({role_label})"[:200],
+                    body=" ".join(parts),
+                    action_url=action_url,
+                )
+            )
+
+    Job.objects.bulk_update(changed_jobs, [field, "updated_at"], batch_size=500)
+    ActivityLog.objects.bulk_create(activity_logs, batch_size=500)
+    if notifications:
+        UserNotification.objects.bulk_create(notifications, batch_size=500)
+    if stage != "annotation":
+        UserNotification.objects.filter(
+            project=project,
+            job_id__in=changed_ids,
+            category=UserNotification.Category.REVIEW_NEEDED,
+            action_url=f"/projects/{project.id}/jobs",
+            is_pinned_pending=True,
+        ).update(is_pinned_pending=False)
+    return changed_ids
 
 
 def _run_assignment_loop(
@@ -320,15 +375,21 @@ def _run_assignment_loop(
     note: str,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[int]]:
     history_by_job = get_stage_history_bulk(jobs)
+    all_candidates = list(states.values())
+    states_by_team: dict[int | None, list[_CandidateState]] = {None: all_candidates}
+    for st in all_candidates:
+        if st.team_id is not None:
+            states_by_team.setdefault(st.team_id, []).append(st)
+
     assignments: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
-    changed_ids: list[int] = []
+    pending_writes: list[tuple[Job, _CandidateState]] = []
 
     for job in jobs:
         eligible, skip_reason = _filter_eligible_candidates(
             job,
             stage=stage,
-            states=states,
+            states_by_team=states_by_team,
             history=history_by_job[job.pk],
             respect_wip_limit=respect_wip_limit,
         )
@@ -340,15 +401,7 @@ def _run_assignment_loop(
         cap = chosen.cap_for(stage)
         chosen.record_assignment(stage, _job_frame_weight(job))
         if not dry_run:
-            _apply_assignment_records(
-                project=project,
-                job=job,
-                chosen=chosen,
-                stage=stage,
-                actor=actor,
-                note=note,
-            )
-            changed_ids.append(job.pk)
+            pending_writes.append((job, chosen))
         assignments.append({
             "job_id": job.pk,
             "job_name": job.name,
@@ -358,6 +411,18 @@ def _run_assignment_loop(
             "capacity": cap,
             "cvat_linked": chosen.cvat_linked,
         })
+
+    changed_ids = (
+        _persist_assignments_bulk(
+            project=project,
+            pending_writes=pending_writes,
+            stage=stage,
+            actor=actor,
+            note=note,
+        )
+        if not dry_run and pending_writes
+        else []
+    )
     return assignments, skipped, changed_ids
 
 

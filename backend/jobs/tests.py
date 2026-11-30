@@ -6,13 +6,13 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
-from accounts.models import Role, RoleAssignment
+from accounts.models import Role, RoleAssignment, User
 from accounts.testing import ProjectFixture, make_user
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, EscalationPolicy, UserNotification
 from quality.models import Audit, AuditSample, JobIssue, ReviewError, ReviewStage, Severity
 from teams.models import Team, TeamMember
 
-from .models import DailyOutputRecord, Job, JobStatus, ReworkScope
+from .models import AnnotatorRequest, DailyOutputRecord, Job, JobStatus, ReworkScope
 
 
 class JobManagementTests(TestCase):
@@ -1231,3 +1231,377 @@ class Worker3JobRegressionTests(TestCase):
         n_dispute.refresh_from_db()
         self.assertFalse(n_rework.is_pinned_pending)
         self.assertTrue(n_dispute.is_pinned_pending)
+
+
+class Hardening74c2d30RegressionTests(TestCase):
+    """Hồi quy H1 (lock order & job-only UserNotification.batch=None), H2 (AnnotatorRequest ownership/caps/review_error) và truy vấn giới hạn."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("H74")
+        self.pm = self.f.client(self.f.pm)
+        self.ann1 = self.f.client(self.f.ann1)
+        self.ann2 = self.f.client(self.f.ann2)
+        self.qc1 = self.f.client(self.f.qc1)
+        self.qc2 = self.f.client(self.f.qc2)
+
+    def test_qc2_historical_or_completed_auditor_cannot_file_data_issue(self) -> None:
+        job_rejected = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1, rework_round=1)
+        active_audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=20,
+            seed=0,
+            eligible_count=1,
+            status=Audit.Status.IN_PROGRESS,
+        )
+        AuditSample.objects.create(
+            audit=active_audit,
+            job=job_rejected,
+            rework_round=0,
+            auditor=self.f.qc2,
+            reviewed_by=self.f.qc2,
+            result=AuditSample.Result.REJECT,
+        )
+        res_hist = self.qc2.post(
+            self.f.url("annotator/requests/"),
+            {"job": job_rejected.id, "request_type": "data_issue", "reason": "Lỗi dữ liệu cũ"},
+            format="json",
+        )
+        self.assertEqual(res_hist.status_code, 400)
+
+        job_completed_audit = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1)
+        closed_audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=20,
+            seed=1,
+            eligible_count=1,
+            status=Audit.Status.COMPLETED,
+            completed_at=timezone.now(),
+        )
+        AuditSample.objects.create(
+            audit=closed_audit,
+            job=job_completed_audit,
+            rework_round=0,
+            auditor=self.f.qc2,
+            result=AuditSample.Result.PENDING,
+        )
+        res_closed = self.qc2.post(
+            self.f.url("annotator/requests/"),
+            {"job": job_completed_audit.id, "request_type": "data_issue", "reason": "Audit đã chốt"},
+            format="json",
+        )
+        self.assertEqual(res_closed.status_code, 400)
+
+        # Positive control: pending sample on IN_PROGRESS audit succeeds (201)
+        job_active_qc2 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1)
+        AuditSample.objects.create(
+            audit=active_audit,
+            job=job_active_qc2,
+            rework_round=0,
+            auditor=self.f.qc2,
+            result=AuditSample.Result.PENDING,
+        )
+        res_ok = self.qc2.post(
+            self.f.url("annotator/requests/"),
+            {"job": job_active_qc2.id, "request_type": "data_issue", "reason": "Thiếu point cloud"},
+            format="json",
+        )
+        self.assertEqual(res_ok.status_code, 201, res_ok.data)
+
+    def test_superuser_gets_expanded_capabilities_and_direct_roles_on_requests(self) -> None:
+        su = User.objects.create_superuser("h74_su", email="h74_su@example.com", password="pw")
+        su_client = self.f.client(su)
+
+        # Superuser without direct roles gets implied PERFORM_AUDIT (PM -> QC2) and can file data_issue on assigned pending sample
+        qc2_job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1)
+        audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=20,
+            seed=2,
+            eligible_count=1,
+            status=Audit.Status.IN_PROGRESS,
+        )
+        AuditSample.objects.create(
+            audit=audit,
+            job=qc2_job,
+            rework_round=0,
+            auditor=su,
+            result=AuditSample.Result.PENDING,
+        )
+        res_data_issue = su_client.post(
+            self.f.url("annotator/requests/"),
+            {"job": qc2_job.id, "request_type": "data_issue", "reason": "Frame bị hỏng dữ liệu"},
+            format="json",
+        )
+        self.assertEqual(res_data_issue.status_code, 201, res_data_issue.data)
+
+        # Superuser with direct Role.ANNOTATOR keeps ANNOTATE_JOBS capability and can file error_dispute
+        RoleAssignment.objects.create(user=su, project=self.f.project, role=Role.ANNOTATOR)
+        ann_job = self.f.job(status=JobStatus.REWORK, annotator=su, rework_round=1)
+        err = ReviewError.objects.create(
+            job=ann_job,
+            stage=ReviewStage.QC1,
+            rework_round=0,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+        )
+        res_dispute = su_client.post(
+            self.f.url("annotator/requests/"),
+            {
+                "job": ann_job.id,
+                "review_error": err.id,
+                "request_type": "error_dispute",
+                "reason": "Box đúng chuẩn guideline",
+            },
+            format="json",
+        )
+        self.assertEqual(res_dispute.status_code, 201, res_dispute.data)
+
+    def test_review_error_rejected_on_data_issue_and_rbac_on_resolve_and_retrieve(self) -> None:
+        job = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1, qc1_reviewer=self.f.qc1, rework_round=1)
+        err = ReviewError.objects.create(
+            job=job,
+            stage=ReviewStage.QC1,
+            rework_round=0,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+        )
+
+        bad_data_issue = self.ann1.post(
+            self.f.url("annotator/requests/"),
+            {
+                "job": job.id,
+                "review_error": err.id,
+                "request_type": "data_issue",
+                "reason": "Không được gắn review_error vào data_issue",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_data_issue.status_code, 400)
+        self.assertIn("review_error", bad_data_issue.data)
+
+        created = self.ann1.post(
+            self.f.url("annotator/requests/"),
+            {"job": job.id, "request_type": "data_issue", "reason": "Thiếu cảm biến camera"},
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        req_id = created.data["id"]
+
+        # Job-only DISPUTE notifications must keep batch_id=None (no FK lock on projects_batch)
+        self.assertFalse(
+            UserNotification.objects.filter(
+                project=self.f.project,
+                job=job,
+                category=UserNotification.Category.DISPUTE,
+                batch__isnull=False,
+            ).exists()
+        )
+
+        # QC1 & QC2 cannot resolve (403)
+        self.assertEqual(
+            self.qc1.post(
+                self.f.url(f"annotator/requests/{req_id}/resolve/"),
+                {"status": AnnotatorRequest.Status.RESOLVED},
+                format="json",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.qc2.post(
+                self.f.url(f"annotator/requests/{req_id}/resolve/"),
+                {"status": AnnotatorRequest.Status.RESOLVED},
+                format="json",
+            ).status_code,
+            403,
+        )
+
+        # Cross-user retrieve returns 404; creator & PM return 200
+        self.assertEqual(self.ann2.get(self.f.url(f"annotator/requests/{req_id}/")).status_code, 404)
+        self.assertEqual(self.qc1.get(self.f.url(f"annotator/requests/{req_id}/")).status_code, 404)
+        self.assertEqual(self.qc2.get(self.f.url(f"annotator/requests/{req_id}/")).status_code, 404)
+        self.assertEqual(self.ann1.get(self.f.url(f"annotator/requests/{req_id}/")).status_code, 200)
+        self.assertEqual(self.pm.get(self.f.url(f"annotator/requests/{req_id}/")).status_code, 200)
+
+    def test_unlock_locks_batch_before_job_and_job_notifications_omit_batch_and_skip_inactive(self) -> None:
+        from projects.notifications import (
+            notify_assigned,
+            notify_deadline_changed,
+            notify_escalated,
+            notify_job_submitted_for_qc1,
+            notify_pm_rework_unassigned,
+            notify_rework,
+            notify_unassigned,
+        )
+        from quality.issues import pm_rule_job_issue, resolve_job_issue
+
+        approved = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann1, is_locked=True)
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.pm.post(self.f.url(f"jobs/{approved.id}/unlock/"), {}, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        locks = [q["sql"] for q in ctx.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(locks), 2)
+        self.assertIn("projects_batch", locks[0])
+        self.assertIn("jobs_job", locks[1])
+
+        # resolve_job_issue and pm_rule_job_issue lock Batch -> Job -> JobIssue
+        ji1 = JobIssue.objects.create(
+            project=self.f.project,
+            job=approved,
+            cvat_issue_id=7401,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            severity=Severity.MAJOR,
+            status=JobIssue.Status.OPEN,
+        )
+        ji2 = JobIssue.objects.create(
+            project=self.f.project,
+            job=approved,
+            cvat_issue_id=7402,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            severity=Severity.MAJOR,
+            status=JobIssue.Status.OPEN,
+        )
+        with CaptureQueriesContext(connection) as ctx_res:
+            resolve_job_issue(self.f.project, ji1.id, actor=self.f.pm, can_manage_jobs=True, can_audit=True)
+        res_locks = [q["sql"] for q in ctx_res.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(res_locks), 3)
+        self.assertIn("projects_batch", res_locks[0])
+        self.assertIn("jobs_job", res_locks[1])
+        self.assertIn("quality_jobissue", res_locks[2])
+
+        with CaptureQueriesContext(connection) as ctx_rule:
+            pm_rule_job_issue(self.f.project, ji2.id, actor=self.f.pm, decision="not_an_issue")
+        rule_locks = [q["sql"] for q in ctx_rule.captured_queries if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(rule_locks), 3)
+        self.assertIn("projects_batch", rule_locks[0])
+        self.assertIn("jobs_job", rule_locks[1])
+        self.assertIn("quality_jobissue", rule_locks[2])
+
+        # Job-only notification helpers must set batch=None
+        job = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1, qc1_reviewer=None, rework_round=1)
+        notify_assigned(self.f.project, job, self.f.ann1, role_label="Annotator", actor=self.f.pm)
+        notify_unassigned(self.f.project, job, self.f.ann1, role_label="Annotator", actor=self.f.pm)
+        notify_rework(self.f.project, job, error_count=1, actor=self.f.qc1, include_qc1=True)
+        notify_escalated(self.f.project, job, actor=self.f.qc1)
+        notify_pm_rework_unassigned(self.f.project, job, previous_username="old_ann")
+        notify_job_submitted_for_qc1(self.f.project, job, actor=self.f.ann1)
+        notify_deadline_changed(
+            self.f.project,
+            old_deadline=None,
+            new_deadline=timezone.now() + timedelta(days=1),
+            actor=self.f.pm,
+            job=job,
+        )
+        job_with_qc1 = self.f.job(
+            status=JobStatus.REWORK, annotator=self.f.ann1, qc1_reviewer=self.f.qc1, rework_round=1
+        )
+        notify_rework(self.f.project, job_with_qc1, error_count=1, stage_label="QC2", actor=self.f.qc2, include_qc1=True)
+        job_notifs = list(UserNotification.objects.filter(project=self.f.project, job__in=[job, job_with_qc1]))
+        self.assertTrue(job_notifs)
+        self.assertTrue(all(n.batch_id is None for n in job_notifs))
+
+        # notify_rework skips inactive annotator and inactive qc1_reviewer
+        inactive_ann = make_user("h74_inactive_ann", Role.ANNOTATOR, project=self.f.project)
+        inactive_qc1 = make_user("h74_inactive_qc1", Role.QC1, project=self.f.project)
+        inactive_ann.is_active = False
+        inactive_qc1.is_active = False
+        inactive_ann.save(update_fields=["is_active"])
+        inactive_qc1.save(update_fields=["is_active"])
+        inactive_job = self.f.job(
+            status=JobStatus.REWORK, annotator=inactive_ann, qc1_reviewer=inactive_qc1, rework_round=1
+        )
+        notify_rework(self.f.project, inactive_job, error_count=2, stage_label="QC2", actor=self.f.qc2, include_qc1=True)
+        self.assertFalse(UserNotification.objects.filter(job=inactive_job, recipient=inactive_ann).exists())
+        self.assertFalse(UserNotification.objects.filter(job=inactive_job, recipient=inactive_qc1).exists())
+
+    def test_alerts_bounds_audit_sample_query_and_bulk_deadline_prefetches_assignees(self) -> None:
+        # Historical audit sample for qc2 on a job NOT in alerts
+        hist_job = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann1)
+        audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=20,
+            seed=3,
+            eligible_count=1,
+            status=Audit.Status.IN_PROGRESS,
+        )
+        AuditSample.objects.create(
+            audit=audit,
+            job=hist_job,
+            rework_round=0,
+            auditor=self.f.qc2,
+            result=AuditSample.Result.PASS,
+        )
+
+        # With zero job notifications and zero due items, /alerts/ must not run the sample_by_job scan at all
+        with CaptureQueriesContext(connection) as ctx_empty:
+            res_empty = self.qc2.get(self.f.url("alerts/"))
+        self.assertEqual(res_empty.status_code, 200)
+        sample_queries_empty = [q["sql"] for q in ctx_empty.captured_queries if "quality_auditsample" in q["sql"]]
+        # Only build_dynamic_deadline_items checks pending IN_PROGRESS samples; no sample_by_job scan
+        self.assertTrue(
+            all('"audit_id"' not in sql.split("FROM", 1)[0] for sql in sample_queries_empty),
+            sample_queries_empty,
+        )
+
+        # With a persisted job notification, /alerts/ filters AuditSample by job_id IN (...)
+        notif_job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2)
+        sample = AuditSample.objects.create(
+            audit=audit,
+            job=notif_job,
+            rework_round=0,
+            auditor=self.f.qc2,
+            result=AuditSample.Result.PENDING,
+        )
+        UserNotification.objects.create(
+            recipient=self.f.qc2,
+            project=self.f.project,
+            job=notif_job,
+            category=UserNotification.Category.ASSIGNED,
+            title="Bạn được giao QC2",
+            action_url=f"/projects/{self.f.project.id}/qc2/work",
+        )
+        with CaptureQueriesContext(connection) as ctx_with_notif:
+            res_notif = self.qc2.get(self.f.url("alerts/"))
+        self.assertEqual(res_notif.status_code, 200)
+        self.assertTrue(
+            any(
+                a["link"].get("type") == "qc2_audit" and a["link"].get("sample") == sample.id
+                for a in res_notif.data
+            )
+        )
+        lookup_queries = [
+            q["sql"]
+            for q in ctx_with_notif.captured_queries
+            if "quality_auditsample" in q["sql"] and '"audit_id"' in q["sql"].split("FROM", 1)[0]
+        ]
+        self.assertEqual(len(lookup_queries), 1)
+        self.assertIn("IN (", lookup_queries[0])
+
+        # bulk_deadline should not N+1 fetch annotator/qc1_reviewer users per job
+        j1 = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
+        j2 = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann2, qc1_reviewer=self.f.qc1)
+        new_dl = (timezone.now() + timedelta(days=2)).isoformat()
+        with CaptureQueriesContext(connection) as ctx_bulk:
+            res_bulk = self.pm.post(
+                self.f.url("jobs/bulk-deadline/"),
+                {"ids": [j1.id, j2.id], "deadline": new_dl, "note": "Cập nhật đồng loạt"},
+                format="json",
+            )
+        self.assertEqual(res_bulk.status_code, 200, res_bulk.data)
+        per_user_lookups = [
+            q["sql"]
+            for q in ctx_bulk.captured_queries
+            if 'FROM "accounts_user"' in q["sql"] and 'WHERE "accounts_user"."id" =' in q["sql"]
+        ]
+        self.assertEqual(per_user_lookups, [])

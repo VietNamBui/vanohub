@@ -64,7 +64,7 @@ The active local [AGENTS.md](../../AGENTS.md), scoped rules, and [CI workflow](.
 | repo root | `uv run python backend/manage.py check` | `uv run python backend/manage.py check` | Django system checks |
 | repo root | `uv run python backend/manage.py makemigrations --check --dry-run` | `uv run python backend/manage.py makemigrations --check --dry-run` | Missing migrations |
 | repo root | `uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75` | `uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75` | Parallel backend tests & branch coverage (PostgreSQL 17) |
-| repo root (`e2e` job) | `uv run pyright -p e2e && uv run pytest e2e -v` | `uv run pytest e2e -v` | 4-role Playwright browser E2E |
+| repo root (`e2e` job) | `uv run pyright -p e2e && uv run pytest e2e -n 0 -v` | `uv run pytest e2e -n 0 -v` | 4-role Playwright browser E2E |
 | `frontend/` | `npx tsc -b --noEmit` | `cd frontend && npx tsc -b --noEmit` | Type checking |
 | `frontend/` | `npm run lint` | `cd frontend && npm run lint` | Frontend lint |
 | `frontend/` | `npm test` | `cd frontend && npm test` | Vitest unit tests |

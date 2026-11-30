@@ -3,7 +3,7 @@ import { getErrorMessage } from '../../shared/api/errors'
 import { useElementSize } from '../../shared/hooks/useElementSize'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { KpiBarChart } from '../../shared/ui/charts'
-import { dayMonth, pctText } from '../../shared/ui/format'
+import { dayMonth, formatNumber, pctText } from '../../shared/ui/format'
 import { Badge, Button, Card, ErrorBox, Loading, PageHeader } from '../../shared/ui/primitives'
 import { DeltaBadge, DotRow, KpiLegend, MeterRow, MetricCard, WeeklyStepLine } from '../../shared/ui/widgets'
 import { cx } from '../../utils/cx'
@@ -34,7 +34,7 @@ export default function Qc1DashboardPage() {
   if (dash.error != null || !dash.data) return <ErrorBox message={getErrorMessage(dash.error)} onRetry={dash.retry} />
   const d = dash.data
   const today = d.kpi_today.value
-  const max = Math.max(d.target, today, d.today.waiting, 1)
+  const max = Math.max(d.target ?? 0, today, d.today.waiting, 1)
   const working = (jobs.data?.results ?? []).filter((j) => j.bucket !== 'done').slice(0, Math.min(5, fitRows))
 
   return (
@@ -43,7 +43,7 @@ export default function Qc1DashboardPage() {
       <div className="space-y-3 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:gap-3 xl:space-y-0">
         <div className="grid gap-3 xl:min-h-[170px] xl:flex-[3] xl:grid-cols-[minmax(0,1fr)_400px] xl:grid-rows-[minmax(0,1fr)]">
           <Card className="flex min-h-0 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col pt-3"
-                title="Lượt kiểm theo ngày" extra={<span className="text-xs font-semibold text-[#1570EF]">Chỉ tiêu {d.target} Job</span>}>
+                title="Lượt kiểm theo ngày" extra={<span className="text-xs font-semibold text-[#1570EF]">{d.target != null ? `Chỉ tiêu ${formatNumber(d.target)} Job` : 'Chưa đặt chỉ tiêu'}</span>}>
             <div ref={chartBox} className="min-h-[200px] min-w-0 xl:min-h-[80px] xl:flex-1">
               {chartSize && <KpiBarChart rows={d.daily} kpi={d.target} unit="lượt" width={chartSize.w} height={chartSize.h} />}
             </div>
@@ -53,7 +53,7 @@ export default function Qc1DashboardPage() {
                 title="Chỉ tiêu hôm nay">
             {/* Màn rộng: số + chú thích một dòng, 3 thanh xếp 3 cột — để ô vừa chiều cao hàng trên. */}
             <div className="xl:flex xl:items-baseline xl:gap-3">
-              <p className="flex items-baseline gap-3"><b className="text-[44px] leading-none xl:text-[36px]">{today}</b><span className="text-xl text-[#6B6B6B]">/ {d.target}</span></p>
+              <p className="flex items-baseline gap-3"><b className="text-[44px] leading-none xl:text-[36px]">{today}</b><span className="text-xl text-[#6B6B6B]">/ {formatNumber(d.target)}</span></p>
               <p className="mb-5 mt-1 text-sm text-[#6B6B6B] xl:m-0">Lượt kiểm hợp lệ</p>
             </div>
             <div className="space-y-4 xl:mt-5 xl:grid xl:grid-cols-3 xl:gap-4 xl:space-y-0">

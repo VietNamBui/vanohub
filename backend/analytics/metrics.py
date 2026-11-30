@@ -6,7 +6,7 @@ QUY ƯỚC:
 """
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -176,17 +176,15 @@ def _pending_qc2_quality_metrics() -> dict[str, dict[str, Any]]:
 
 def _latest_decided_sample_ids(samples_qs: Any) -> list[int]:
     """Trả về id mẫu QC2 đã chốt (PASS/REJECT) mới nhất cho mỗi job trong samples_qs."""
-    seen_jobs: set[int] = set()
-    latest_ids: list[int] = []
-    for sid, jid in (
-        samples_qs.filter(result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT])
-        .order_by("job_id", "-id")
-        .values_list("id", "job_id")
-    ):
-        if jid not in seen_jobs:
-            seen_jobs.add(jid)
-            latest_ids.append(int(sid))
-    return latest_ids
+    return [
+        int(sid)
+        for sid in (
+            samples_qs.filter(result__in=[AuditSample.Result.PASS, AuditSample.Result.REJECT])
+            .order_by("job_id", "-id")
+            .distinct("job_id")
+            .values_list("id", flat=True)
+        )
+    ]
 
 
 def _build_qc2_quality_metrics(
@@ -404,22 +402,16 @@ def _reworked_q() -> Q:
     return Q(total_rework_rounds__gt=0) | Q(rework_round__gt=0)
 
 
-def _count_unique_error_targets(errors: list[ReviewError]) -> tuple[int, int]:
+def _count_unique_error_targets(errors: Iterable[ReviewError | _ErrorTargetRow]) -> tuple[int, int]:
     """Đếm mục tiêu lỗi duy nhất: (existing_cuboid_targets, missing_object_targets)."""
     existing: set[tuple[object, ...]] = set()
     missing: set[tuple[object, ...]] = set()
     for err in errors:
-        if err.is_missing_object:
-            if err.frame_number is not None:
-                missing.add(("missing", err.frame_number, err.category_id))
-            else:
-                missing.add(("missing_err", err.id))
-        elif err.frame_number is not None and err.cvat_object_id is not None:
-            existing.add(("obj", err.frame_number, err.cvat_object_id))
-        elif err.location and err.location.strip():
-            existing.add(("loc", err.location.strip().lower()))
+        is_missing, key = _error_target_key(err)
+        if is_missing:
+            missing.add(key)
         else:
-            existing.add(("err", err.id))
+            existing.add(key)
     return len(existing), len(missing)
 
 

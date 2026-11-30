@@ -3,7 +3,7 @@ import { getErrorMessage } from '../../shared/api/errors'
 import { useElementSize } from '../../shared/hooks/useElementSize'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { KpiBarChart } from '../../shared/ui/charts'
-import { dayMonth } from '../../shared/ui/format'
+import { dayMonth, formatNumber } from '../../shared/ui/format'
 import { Button, Card, ErrorBox, Loading, PageHeader } from '../../shared/ui/primitives'
 import { DotRow, KpiLegend, MeterRow, MetricCard } from '../../shared/ui/widgets'
 import { MyJobsTable } from '../anno/MyJobsPage'
@@ -39,7 +39,7 @@ export default function Qc2DashboardPage() {
       <div className="space-y-3 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:gap-3 xl:space-y-0">
         <div className="grid gap-3 xl:min-h-[170px] xl:flex-[3] xl:grid-cols-[minmax(0,1fr)_400px] xl:grid-rows-[minmax(0,1fr)]">
           <Card className="flex min-h-0 flex-col" bodyClassName="flex min-h-0 flex-1 flex-col pt-3"
-                title="Job audit theo ngày" extra={<span className="text-xs font-semibold text-[#1570EF]">Chỉ tiêu {d.target} Job</span>}>
+                title="Job audit theo ngày" extra={<span className="text-xs font-semibold text-[#1570EF]">{d.target != null ? `Chỉ tiêu ${formatNumber(d.target)} Job` : 'Chưa đặt chỉ tiêu'}</span>}>
             <div ref={chartBox} className="min-h-[200px] min-w-0 xl:min-h-[80px] xl:flex-1">
               {chartSize && <KpiBarChart rows={d.daily} kpi={d.target} unit="job" width={chartSize.w} height={chartSize.h} />}
             </div>

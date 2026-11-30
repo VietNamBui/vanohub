@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -14,6 +15,8 @@ from jobs.models import STAGE_STATUSES, Job, JobStatus
 from jobs.submissions import credited_by_user, credited_daily_for_user
 from projects.models import ActivityLog, Project
 from quality.models import AuditSample
+
+from .metrics import QC1_DECISION_Q
 
 OFFLINE_AFTER = timedelta(hours=24)
 PRIMARY_ORDER = ("qc2", "qc1", "anno")
@@ -70,12 +73,27 @@ def output_between(project: Project, start: datetime, end: datetime | None = Non
     for user_id, total in credited_by_user(project, start, end).items():
         put(user_id, "anno", total)
 
-    for user_id, n in (
-        Job.objects.filter(project=project, qc1_completed_at__gte=start, qc1_completed_at__lt=end)
-        .values_list("qc1_reviewer_id")
+    qc1_log_rows = list(
+        ActivityLog.objects.filter(
+            project=project,
+            actor_id__isnull=False,
+            created_at__gte=start,
+            created_at__lt=end,
+        )
+        .filter(QC1_DECISION_Q)
+        .values_list("actor_id")
         .annotate(n=Count("id"))
-    ):
-        put(user_id, "qc1", n)
+    )
+    if qc1_log_rows or ActivityLog.objects.filter(project=project).filter(QC1_DECISION_Q).exists():
+        for user_id, n in qc1_log_rows:
+            put(user_id, "qc1", n)
+    else:
+        for user_id, n in (
+            Job.objects.filter(project=project, qc1_completed_at__gte=start, qc1_completed_at__lt=end)
+            .values_list("qc1_reviewer_id")
+            .annotate(n=Count("id"))
+        ):
+            put(user_id, "qc1", n)
 
     for user_id, n in (
         AuditSample.objects.filter(audit__project=project, reviewed_at__gte=start, reviewed_at__lt=end)
@@ -97,30 +115,30 @@ def daily_output(project: Project, user_id: int, days: int) -> list[dict[str, An
     qc1_by_day = {
         day: int(n or 0)
         for day, n in (
-            Job.objects.filter(
+            ActivityLog.objects.filter(
                 project=project,
-                qc1_reviewer_id=user_id,
-                qc1_completed_at__gte=first_start,
-                qc1_completed_at__lt=window_end,
+                actor_id=user_id,
+                created_at__gte=first_start,
+                created_at__lt=window_end,
             )
-            .annotate(day=TruncDate("qc1_completed_at", tzinfo=tz))
+            .filter(QC1_DECISION_Q)
+            .annotate(day=TruncDate("created_at", tzinfo=tz))
             .values_list("day")
             .annotate(n=Count("id"))
         )
         if day is not None
     }
-    if not qc1_by_day:
+    if not qc1_by_day and not ActivityLog.objects.filter(project=project).filter(QC1_DECISION_Q).exists():
         qc1_by_day = {
             day: int(n or 0)
             for day, n in (
-                ActivityLog.objects.filter(
+                Job.objects.filter(
                     project=project,
-                    actor_id=user_id,
-                    action__in=["qc1.pass", "qc1.reject"],
-                    created_at__gte=first_start,
-                    created_at__lt=window_end,
+                    qc1_reviewer_id=user_id,
+                    qc1_completed_at__gte=first_start,
+                    qc1_completed_at__lt=window_end,
                 )
-                .annotate(day=TruncDate("created_at", tzinfo=tz))
+                .annotate(day=TruncDate("qc1_completed_at", tzinfo=tz))
                 .values_list("day")
                 .annotate(n=Count("id"))
             )
@@ -156,11 +174,11 @@ def daily_output(project: Project, user_id: int, days: int) -> list[dict[str, An
     return result
 
 
-def kpi_targets(project: Project) -> dict[str, int]:
+def kpi_targets(project: Project) -> dict[str, int | None]:
     return {
-        "anno": int(project.kpi_annotation_target if project.kpi_annotation_target is not None else 400),
-        "qc1": int(project.kpi_qc1_target if project.kpi_qc1_target is not None else 8),
-        "qc2": int(project.kpi_qc2_target if project.kpi_qc2_target is not None else 5),
+        "anno": int(project.kpi_annotation_target) if project.kpi_annotation_target is not None else None,
+        "qc1": int(project.kpi_qc1_target) if project.kpi_qc1_target is not None else None,
+        "qc2": int(project.kpi_qc2_target) if project.kpi_qc2_target is not None else None,
     }
 
 
@@ -182,13 +200,14 @@ def member_status(user: Any, held_total: int, project: Project, now: datetime | 
     return "onboard"
 
 
-def kpi_line(key: str, output: dict[str, int], targets: dict[str, int]) -> dict[str, Any]:
+def kpi_line(key: str, output: Mapping[str, int], targets: Mapping[str, int | None]) -> dict[str, Any]:
     value = int(output.get(key, 0) or 0)
-    target = int(targets.get(key, 0) or 0)
+    raw_target = targets.get(key)
+    target = int(raw_target) if raw_target is not None and int(raw_target) > 0 else None
     return {
         "key": key,
         "value": value,
         "target": target,
         "unit": "object" if key == "anno" else "job",
-        "percent": round(value * 100 / target) if target else 0,
+        "percent": round(value * 100 / target) if target is not None else None,
     }

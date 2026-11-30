@@ -26,12 +26,13 @@ export interface DayValue {
 /** Cột theo ngày: dưới KPI màu hồng, đạt KPI xanh nhạt, ngày đang chọn xanh đậm. */
 /** width / height (px): vẽ đúng kích thước khung (mặc định 560 × 200, co giãn theo chiều ngang). */
 export function KpiBarChart({ rows, kpi, unit, yLabel, width = 560, height = 200 }: {
-  rows: DayValue[]; kpi: number; unit: string; yLabel?: string; width?: number; height?: number
+  rows: DayValue[]; kpi?: number | null; unit: string; yLabel?: string; width?: number; height?: number
 }) {
   const [selected, setSelected] = useState(rows.length - 1)
   const left = 36
   const bottom = 26
-  const max = niceMax(Math.max(kpi, ...rows.map((r) => r.value ?? 0)) * 1.1)
+  const target = kpi != null && kpi > 0 ? kpi : null
+  const max = niceMax(Math.max(target ?? 0, ...rows.map((r) => r.value ?? 0)) * 1.1)
   const plotH = height - bottom - 12
   const step = (width - left) / Math.max(rows.length, 1)
   const bar = Math.min(32, step * 0.6)
@@ -48,18 +49,18 @@ export function KpiBarChart({ rows, kpi, unit, yLabel, width = 560, height = 200
             <text x={left - 8} y={y(max * t) + 4} textAnchor="end" fontSize="11" fill={AXIS}>{short(Math.round(max * t))}</text>
           </g>
         ))}
-        {kpi > 0 && (
+        {target !== null && (
           <g>
-            <line x1={left} x2={width} y1={y(kpi)} y2={y(kpi)} stroke="#17B26A" strokeDasharray="5 4" strokeWidth="1.5" />
-            <rect x={left + 8} y={y(kpi) - 11} width={short(kpi).length * 7 + 36} height={20} rx={10} fill="#E7F6EC" />
-            <text x={left + 18} y={y(kpi) + 3} fontSize="11" fill="#067647" fontWeight="600">KPI {short(kpi)}</text>
+            <line x1={left} x2={width} y1={y(target)} y2={y(target)} stroke="#17B26A" strokeDasharray="5 4" strokeWidth="1.5" />
+            <rect x={left + 8} y={y(target) - 11} width={short(target).length * 7 + 36} height={20} rx={10} fill="#E7F6EC" />
+            <text x={left + 18} y={y(target) + 3} fontSize="11" fill="#067647" fontWeight="600">KPI {short(target)}</text>
           </g>
         )}
         {rows.map((row, i) => {
           const v = row.value ?? 0
           const x = left + i * step + (step - bar) / 2
           const active = i === selected
-          const fill = active ? '#1570EF' : v >= kpi && kpi > 0 ? '#8EC0F5' : '#E8A2CB'
+          const fill = active ? '#1570EF' : target === null ? '#8EC0F5' : v >= target ? '#8EC0F5' : '#E8A2CB'
           return (
             <g key={row.date} onMouseEnter={() => setSelected(i)} onClick={() => setSelected(i)} className="cursor-pointer">
               <rect x={left + i * step} y={12} width={step} height={plotH} fill="transparent" />

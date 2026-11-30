@@ -60,6 +60,7 @@ from ..services import (
     assign_job,
     ensure_editable,
     lock_job,
+    lock_job_with_batch,
     set_job_deadline,
 )
 from ._common import _base_job_queryset, _parse_int_list, _parse_pk
@@ -188,8 +189,9 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
 
     def _toggle_lock(self, request, pk, locked: bool):
         note_data = validated_dict(JobNoteSerializer(data=request.data))
+        job_id = _parse_pk(pk, "Không tìm thấy job trong organization.")
         with transaction.atomic():
-            job = lock_job(self.project, _parse_pk(pk, "Không tìm thấy job trong organization."))
+            job = lock_job_with_batch(self.project, job_id) if not locked else lock_job(self.project, job_id)
             if job.status == JobStatus.DELIVERED:
                 raise ValidationError("Job đã bàn giao, không thể khoá hoặc mở khoá.")
             if job.is_locked == locked:
@@ -303,7 +305,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         with transaction.atomic():
             jobs = list(
                 Job.objects.select_for_update(of=("self",))
-                .select_related("batch", "dataset", "project")
+                .select_related("batch", "dataset", "project", "annotator", "qc1_reviewer")
                 .filter(project=self.project, pk__in=data["ids"])
                 .order_by("id")
             )
@@ -500,7 +502,8 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             for row in rows:
                 if role not in row["roles"] and not (key == "qc2" and row["user"]["id"] in qc2_ids):
                     continue
-                target = row["kpi"]["target"] if row["kpi"]["key"] == key else defaults[key]
+                row_target = row["kpi"]["target"]
+                target = row_target if (row["kpi"]["key"] == key and row_target is not None) else defaults[key]
                 result.append(
                     {
                         "user": row["user"],

@@ -117,15 +117,50 @@ def _assign_org_member_roles(
             )
 
 
+def _ensure_self_annotator_on_existing_org(
+    *,
+    cvat_org_id: int,
+    target_user: User | None,
+    auth_actor: User | None,
+    members_added: list[dict[str, Any]],
+) -> None:
+    """Ensure only target_user's own Role.ANNOTATOR on an existing VanoHub Project without mutating org state."""
+    if target_user is None or not target_user.is_active:
+        return
+    with transaction.atomic():
+        project = Project.objects.filter(cvat_org_id=cvat_org_id).first()
+        if project is None or RoleAssignment.objects.filter(user=target_user, project=project).exists():
+            return
+        try:
+            with transaction.atomic():
+                _, added = RoleAssignment.objects.get_or_create(
+                    user=target_user,
+                    role=Role.ANNOTATOR,
+                    project=project,
+                    defaults={"granted_by": auth_actor},
+                )
+        except IntegrityError:
+            added = False
+        if added:
+            members_added.append(
+                {"organization": project.name, "organization_id": project.pk, "user": target_user.username}
+            )
+
+
 def sync_organizations(
     actor: Any = None,
     client: Any = None,
     *,
     only_cvat_user_id: int | None = None,
+    require_pm_role: bool = False,
 ) -> dict[str, Any]:
     """Tạo / cập nhật "Organization" VanoHub từ CVAT organization + gán vai trò theo thành viên.
 
     Chỉ tạo khi organization có ít nhất một Owner / Maintainer đã liên kết VanoHub (để có PM).
+    Khi đặt `only_cvat_user_id`:
+    - `require_pm_role=True`: chỉ đồng bộ organization mà user đó giữ vai trò Owner / Maintainer.
+    - `require_pm_role=False`: đồng bộ đầy đủ với org mà user là Owner / Maintainer; với org mà user
+      chỉ là thành viên thường (worker/supervisor), chỉ cấp `Role.ANNOTATOR` cho chính họ trên Project đã tồn tại.
     """
     pkg = _sync_pkg()
     lock_key = only_cvat_user_id or 0
@@ -150,10 +185,19 @@ def sync_organizations(
 
         for org in client.list_organizations():
             memberships = [m for m in client.list_memberships(org["id"]) if m.get("is_active", True)]
-            if only_cvat_user_id is not None and not any(
-                _user_id(m.get("user")) == only_cvat_user_id for m in memberships
-            ):
-                continue
+            if only_cvat_user_id is not None:
+                user_memberships = [m for m in memberships if _user_id(m.get("user")) == only_cvat_user_id]
+                if not user_memberships:
+                    continue
+                if not any(m.get("role") in PM_ORG_ROLES for m in user_memberships):
+                    if not require_pm_role:
+                        _ensure_self_annotator_on_existing_org(
+                            cvat_org_id=org["id"],
+                            target_user=linked.get(only_cvat_user_id),
+                            auth_actor=auth_actor,
+                            members_added=members_added,
+                        )
+                    continue
             pms = [
                 linked[uid]
                 for m in memberships
@@ -227,10 +271,19 @@ def sync_organizations(
         pkg._release_advisory_lock(_SYNC_ORGS_LOCK_NS, lock_key)
 
 
-def sync_organizations_quietly(actor: Any = None, *, only_cvat_user_id: int | None = None) -> dict[str, Any]:
+def sync_organizations_quietly(
+    actor: Any = None,
+    *,
+    only_cvat_user_id: int | None = None,
+    require_pm_role: bool = False,
+) -> dict[str, Any]:
     """Như sync_organizations nhưng không ném lỗi (dùng sau khi liên kết CVAT)."""
     try:
-        return sync_organizations(actor, only_cvat_user_id=only_cvat_user_id)
+        return sync_organizations(
+            actor,
+            only_cvat_user_id=only_cvat_user_id,
+            require_pm_role=require_pm_role,
+        )
     except (CvatError, ValidationError) as exc:
         return {"error": str(exc)}
 

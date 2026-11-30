@@ -8,7 +8,7 @@ Nguyên tắc bảo vệ biên quyền hạn (chỉ Annotator sửa nhãn; QC1/Q
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from django.db.models import F, OuterRef, Sum, Value
@@ -170,6 +170,35 @@ def credited_by_user(project: Any, start: datetime, end: datetime) -> dict[int, 
     )
     agg = rows.values_list("user_id").annotate(total=Sum("object_count"))
     return {int(uid): int(val or 0) for uid, val in agg if uid is not None}
+
+
+def credited_daily_for_project(project: Any, start: datetime, end: datetime) -> dict[date, int]:
+    """{date: credited_objects} toàn organization theo ngày giờ Việt Nam bằng 1 truy vấn nhóm."""
+    from .models import DailyOutputRecord
+
+    if end <= start:
+        return {}
+    tz = app_timezone()
+    rows = list(
+        credited_logs(project, start, end)
+        .annotate(day=TruncDate("counted_at", tzinfo=tz))
+        .values_list("day")
+        .annotate(total=Sum("credited"))
+    )
+    if rows or ObjectCountLog.objects.filter(job__project=project).exists():
+        return {day: max(0, int(val or 0)) for day, val in rows if day is not None}
+    start_day = timezone.localtime(start, tz).date()
+    end_day = timezone.localtime(end - timedelta(microseconds=1), tz).date()
+    fallback_rows = (
+        DailyOutputRecord.objects.filter(
+            project=project,
+            work_date__gte=start_day,
+            work_date__lte=end_day,
+        )
+        .values_list("work_date")
+        .annotate(total=Sum("object_count"))
+    )
+    return {day: int(val or 0) for day, val in fallback_rows if day is not None}
 
 
 def credited_daily_for_user(project: Any, user_id: int, start: datetime, end: datetime) -> dict[date, int]:

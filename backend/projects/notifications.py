@@ -97,7 +97,6 @@ def notify_assigned(
     return UserNotification.objects.create(
         recipient=recipient,
         project=project,
-        batch=job.batch,
         job=job,
         category=UserNotification.Category.ASSIGNED,
         title=f"Bạn được giao {job.name} ({role_label})"[:200],
@@ -140,7 +139,6 @@ def notify_unassigned(
     return UserNotification.objects.create(
         recipient=recipient,
         project=project,
-        batch=job.batch,
         job=job,
         category=UserNotification.Category.ASSIGNED,
         title=f"Thu hồi {job.name} ({role_label})"[:200],
@@ -275,7 +273,6 @@ def notify_qc1_assignment_needed(
         body=f"{submitter} vừa nộp bài (vòng {job.rework_round}) trên {job.batch.name} nhưng chưa có người kiểm QC1.",
         action_url=f"/projects/{project.id}/jobs",
         job=job,
-        batch=job.batch,
         actor=actor,
         dedupe_pinned=True,
     )
@@ -299,7 +296,6 @@ def notify_job_submitted_for_qc1(
         body=f"{submitter} vừa nộp bài (vòng {job.rework_round}){suffix}.",
         action_url=f"/projects/{project.id}/qc1/work",
         job=job,
-        batch=job.batch,
         actor=actor,
         dedupe_pinned=True,
     )
@@ -355,11 +351,15 @@ def notify_rework(
         parts.append(f"Lý do: {clean_reason}")
     detail = " ".join(parts)
 
-    if job.annotator and job.annotator.notify_rework and (not actor or job.annotator_id != actor.pk):
+    if (
+        job.annotator
+        and getattr(job.annotator, "is_active", True)
+        and job.annotator.notify_rework
+        and (not actor or job.annotator_id != actor.pk)
+    ):
         UserNotification.objects.create(
             recipient=job.annotator,
             project=project,
-            batch=job.batch,
             job=job,
             category=UserNotification.Category.REWORK,
             title=f"{job.name} bị trả sửa (vòng {job.rework_round})"[:200],
@@ -370,13 +370,13 @@ def notify_rework(
     if (
         include_qc1
         and job.qc1_reviewer
+        and getattr(job.qc1_reviewer, "is_active", True)
         and job.qc1_reviewer_id != job.annotator_id
         and (not actor or job.qc1_reviewer_id != actor.pk)
     ):
         UserNotification.objects.create(
             recipient=job.qc1_reviewer,
             project=project,
-            batch=job.batch,
             job=job,
             category=UserNotification.Category.REWORK,
             title=f"{job.name} bị {stage_label} trả về Rework"[:200],
@@ -409,7 +409,6 @@ def notify_escalated(project: Any, job: Any, *, actor: Any = None) -> list[UserN
             UserNotification.objects.create(
                 recipient=recipient,
                 project=project,
-                batch=job.batch,
                 job=job,
                 category=UserNotification.Category.ESCALATED,
                 title=f"Escalated: {job.name} vượt giới hạn rework ({job.rework_round}/{project.max_rework_rounds})"[:200],
@@ -436,7 +435,6 @@ def notify_pm_rework_unassigned(
             UserNotification.objects.create(
                 recipient=recipient,
                 project=project,
-                batch=job.batch,
                 job=job,
                 category=UserNotification.Category.ASSIGNED,
                 title=f"{job.name} cần phân công lại Annotator"[:200],
@@ -618,7 +616,7 @@ def notify_deadline_changed(
                 UserNotification.objects.create(
                     recipient=recipient,
                     project=project,
-                    batch=job.batch,
+                    batch=batch,
                     job=job,
                     category=UserNotification.Category.DEADLINE,
                     title=f"Deadline {job.name} thay đổi"[:200],

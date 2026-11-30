@@ -12,7 +12,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 
 from accounts.models import User
 from jobs.models import AnnotatorRequest, Job, JobStatus
-from projects.models import ActivityLog, Project, UserNotification
+from projects.models import ActivityLog, Batch, Project, UserNotification
 from projects.notifications import notify_batch_ready_for_delivery
 
 from ..models import JobIssue, ReviewError
@@ -79,7 +79,6 @@ def _finalize_linked_requests(
             UserNotification.objects.create(
                 recipient=req.created_by,
                 project=project,
-                batch=job.batch,
                 job=job,
                 category=UserNotification.Category.DISPUTE,
                 title=notif_title,
@@ -289,7 +288,17 @@ def pm_rule_job_issue(
     dispute_outcome: str | None = None,
 ) -> JobIssue:
     with transaction.atomic():
+        batch_id = (
+            JobIssue.objects.filter(pk=issue_id, project=project)
+            .values_list("job__batch_id", flat=True)
+            .first()
+        )
+        if batch_id is None:
+            raise NotFound("Không tìm thấy issue trong organization.")
+        Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id, project=project).first()
         job, issue = _lock_job_and_issue(project, issue_id)
+        if job.batch_id != batch_id:
+            raise ValidationError("Job vừa được chuyển task, vui lòng thử lại.")
         errors = list(
             ReviewError.objects.select_for_update(of=("self",))
             .filter(job=job, job_issue=issue)
@@ -330,17 +339,21 @@ def resolve_annotator_request_atomic(
     progress_note: str = "",
     resolution_note: str = "",
 ) -> AnnotatorRequest:
-    """Resolve an AnnotatorRequest under canonical lock order (Job -> JobIssue -> ReviewError -> AnnotatorRequest)."""
+    """Resolve an AnnotatorRequest under canonical lock order (Batch -> Job -> JobIssue -> ReviewError -> AnnotatorRequest)."""
     refs = (
         AnnotatorRequest.objects.filter(pk=req_id, project=project)
-        .values("job_id", "job_issue_id", "review_error_id", "review_error__job_issue_id")
+        .values("job_id", "job__batch_id", "job_issue_id", "review_error_id", "review_error__job_issue_id")
         .first()
     )
     if refs is None:
         raise NotFound("Không tìm thấy yêu cầu trong organization.")
 
     with transaction.atomic():
+        batch_id = refs["job__batch_id"]
+        Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id, project=project).first()
         job = _lock_job(project, refs["job_id"])
+        if job.batch_id != batch_id:
+            raise ValidationError("Job vừa được chuyển task, vui lòng thử lại.")
         issue_id = refs["job_issue_id"] or refs["review_error__job_issue_id"]
         issue: JobIssue | None = None
         if issue_id is not None:

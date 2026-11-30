@@ -49,7 +49,7 @@ export interface Qc2Audit {
 export interface Qc2Dashboard {
   kpi_today: KpiLine
   daily: { date: string; value: number }[]
-  target: number
+  target: number | null
   current: { id: number; task: string; rate: number; deadline: string | null; total: number; viewed: number; ok: number; error: number } | null
   pending_frames: number
   serious: { count: number; recent: string[]; total: number }

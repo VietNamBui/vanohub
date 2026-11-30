@@ -23,7 +23,7 @@ export interface Qc1JobDetail extends JobDetail {
 export interface Qc1Dashboard {
   kpi_today: KpiLine
   daily: { date: string; value: number }[]
-  target: number
+  target: number | null
   today: { first: number; recheck: number; waiting: number }
   on_time: { weeks: { week: string; value: number | null; total: number; on_time: number }[]; value: number | null; on_time: number; total: number; week: string; delta: number | null }
   missed: { value: number | null; missed: number; judged: number; jobs: number; recent: ('pass' | 'reject')[] }

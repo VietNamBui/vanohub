@@ -37,7 +37,7 @@ export default function TeamBoardPage() {
   const current = list.find((t) => String(t.id) === params.get('team')) ?? list[0]
   const rows = (members.data ?? [])
     .filter((m) => current && m.team?.id === current.id)
-    .sort((a, b) => b.kpi.percent - a.kpi.percent || a.user.full_name.localeCompare(b.user.full_name))
+    .sort((a, b) => (b.kpi.percent ?? -1) - (a.kpi.percent ?? -1) || b.kpi.value - a.kpi.value || a.user.full_name.localeCompare(b.user.full_name))
 
   async function remove(team: Team) {
     if (!window.confirm(`Xoá team ${team.name}? Thành viên vẫn ở lại organization (không thuộc team nào).`)) return
@@ -82,8 +82,17 @@ export default function TeamBoardPage() {
                     <Td><MemberStatusDot status={m.status} /></Td>
                     <Td>{m.held.total}</Td>
                     <Td>
-                      <div className="text-sm">{formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)} {m.kpi.unit} · {m.kpi.percent}%</div>
-                      <Progress className="mt-1.5 max-w-[150px]" value={m.kpi.percent} tone={m.kpi.percent >= 100 ? 'green' : 'blue'} />
+                      {m.kpi.target != null && m.kpi.percent != null ? (
+                        <>
+                          <div className="text-sm">{formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)} {m.kpi.unit} · {m.kpi.percent}%</div>
+                          <Progress className="mt-1.5 max-w-[150px]" value={m.kpi.percent} tone={m.kpi.percent >= 100 ? 'green' : 'blue'} />
+                        </>
+                      ) : (
+                        <>
+                          <div className="text-sm">{formatNumber(m.kpi.value)} {m.kpi.unit}</div>
+                          <div className="mt-1 text-xs text-[#6B6B6B]">Chưa đặt chỉ tiêu</div>
+                        </>
+                      )}
                     </Td>
                     <Td className="w-12 text-right">
                       {canManage ? (

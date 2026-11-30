@@ -1,8 +1,9 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import Role
@@ -15,7 +16,7 @@ from cvat_integration.sync.org import sync_organization
 from jobs.auto_assign import compute_member_caps, smart_auto_assign
 from jobs.models import Job, JobStatus
 from jobs.services import submit_annotation
-from projects.models import ActivityLog, Batch, Project
+from projects.models import ActivityLog, Batch, Project, UserNotification
 from teams.models import Team, TeamMember
 
 
@@ -263,6 +264,158 @@ class Qc1WipLimitAndSmartAssignTests(TestCase):
         self.assertEqual(res["assigned_count"], 0)
         self.assertEqual(res["skipped_count"], 1)
         self.assertEqual(res["skipped"][0]["reason"], "all_candidates_at_wip_limit")
+
+    def test_smart_auto_assign_uses_constant_bulk_queries_as_job_count_scales(self):
+        self.f.project.annotator_wip_limit = 20
+        self.f.project.qc1_wip_limit = 15
+        self.f.project.save(update_fields=["annotator_wip_limit", "qc1_wip_limit"])
+
+        team = Team.objects.create(project=self.f.project, name="BulkTeam")
+        qc1_b = make_user("qc1_bulk_b", Role.QC1, project=self.f.project)
+        TeamMember.objects.create(team=team, user=self.f.ann1, capacity=40)
+        TeamMember.objects.create(team=team, user=self.f.ann2, capacity=40)
+        TeamMember.objects.create(team=team, user=self.f.qc1, capacity=40)
+        TeamMember.objects.create(team=team, user=qc1_b, capacity=40)
+
+        batch_small = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="BulkSmall", team=team)
+        batch_large = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="BulkLarge", team=team)
+        due = timezone.now() + timedelta(days=2)
+
+        def _make_jobs(batch: Batch, count: int, *, stage: str) -> list[Job]:
+            jobs: list[Job] = []
+            for idx in range(count):
+                if stage == "annotation":
+                    jobs.append(
+                        Job.objects.create(
+                            project=self.f.project,
+                            dataset=self.f.dataset,
+                            batch=batch,
+                            name=f"{batch.name}-ann-{idx}",
+                            status=JobStatus.PENDING_ANNOTATION,
+                            annotator=None,
+                            deadline=due,
+                        )
+                    )
+                else:
+                    job = Job.objects.create(
+                        project=self.f.project,
+                        dataset=self.f.dataset,
+                        batch=batch,
+                        name=f"{batch.name}-qc1-{idx}",
+                        status=JobStatus.PENDING_QC1,
+                        annotator=self.f.ann1,
+                        qc1_reviewer=None,
+                        deadline=due,
+                    )
+                    UserNotification.objects.create(
+                        recipient=self.f.pm,
+                        project=self.f.project,
+                        batch=None,
+                        job=job,
+                        category=UserNotification.Category.REVIEW_NEEDED,
+                        title=f"{job.name} cần phân công QC1",
+                        body="Chờ phân công",
+                        action_url=f"/projects/{self.f.project.id}/jobs",
+                        is_pinned_pending=True,
+                    )
+                    jobs.append(job)
+            return jobs
+
+        ann_small = _make_jobs(batch_small, 2, stage="annotation")
+        ann_large = _make_jobs(batch_large, 12, stage="annotation")
+
+        with CaptureQueriesContext(connection) as ctx_ann_small:
+            res_ann_small = smart_auto_assign(
+                self.f.project,
+                stage="annotation",
+                actor=self.f.pm,
+                batch_id=batch_small.pk,
+                note="Đợt chia tải",
+                push_cvat=False,
+            )
+        with CaptureQueriesContext(connection) as ctx_ann_large:
+            res_ann_large = smart_auto_assign(
+                self.f.project,
+                stage="annotation",
+                actor=self.f.pm,
+                batch_id=batch_large.pk,
+                note="Đợt chia tải",
+                push_cvat=False,
+            )
+
+        self.assertEqual(res_ann_small["assigned_count"], 2)
+        self.assertEqual(res_ann_large["assigned_count"], 12)
+        self.assertEqual(len(ctx_ann_large), len(ctx_ann_small))
+
+        ann_large_ids = [j.pk for j in ann_large]
+        self.assertEqual(
+            ActivityLog.objects.filter(
+                project=self.f.project,
+                action="job.assign",
+                job_id__in=ann_large_ids,
+                note="Đợt chia tải",
+            ).count(),
+            12,
+        )
+        ann_notifs = list(
+            UserNotification.objects.filter(
+                project=self.f.project,
+                job_id__in=ann_large_ids,
+                category=UserNotification.Category.ASSIGNED,
+            )
+        )
+        self.assertEqual(len(ann_notifs), 12)
+        self.assertTrue(all(n.batch_id is None for n in ann_notifs))
+        self.assertTrue(
+            all(n.action_url == f"/projects/{self.f.project.id}/annotator/jobs/{n.job_id}" for n in ann_notifs)
+        )
+        self.assertTrue(all("Đợt chia tải" in n.body and "Task BulkLarge." in n.body for n in ann_notifs))
+
+        # QC1 stage also stays O(1) including single bulk unpin
+        qc1_small = _make_jobs(batch_small, 2, stage="qc1")
+        qc1_large = _make_jobs(batch_large, 12, stage="qc1")
+
+        with CaptureQueriesContext(connection) as ctx_qc1_small:
+            res_qc1_small = smart_auto_assign(
+                self.f.project,
+                stage="qc1",
+                actor=self.f.pm,
+                batch_id=batch_small.pk,
+                push_cvat=False,
+            )
+        with CaptureQueriesContext(connection) as ctx_qc1_large:
+            res_qc1_large = smart_auto_assign(
+                self.f.project,
+                stage="qc1",
+                actor=self.f.pm,
+                batch_id=batch_large.pk,
+                push_cvat=False,
+            )
+
+        self.assertEqual(res_qc1_small["assigned_count"], 2)
+        self.assertEqual(res_qc1_large["assigned_count"], 12)
+        self.assertEqual(len(ctx_qc1_large), len(ctx_qc1_small))
+
+        qc1_all_ids = [j.pk for j in [*qc1_small, *qc1_large]]
+        self.assertFalse(
+            UserNotification.objects.filter(
+                project=self.f.project,
+                job_id__in=qc1_all_ids,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                is_pinned_pending=True,
+            ).exists()
+        )
+        qc1_notifs = list(
+            UserNotification.objects.filter(
+                project=self.f.project,
+                job_id__in=[j.pk for j in qc1_large],
+                category=UserNotification.Category.ASSIGNED,
+            )
+        )
+        self.assertEqual(len(qc1_notifs), 12)
+        self.assertTrue(all(n.batch_id is None for n in qc1_notifs))
+        self.assertTrue(all(n.action_url == f"/projects/{self.f.project.id}/qc1/work" for n in qc1_notifs))
+        self.assertEqual(Job.objects.filter(pk__in=[j.pk for j in ann_small], annotator__isnull=False).count(), 2)
 
 
 class CvatAssigneeReconcileSyncTests(TestCase):

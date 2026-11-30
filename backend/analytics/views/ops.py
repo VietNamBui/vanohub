@@ -19,7 +19,7 @@ from accounts.permissions import Cap, ProjectScopedViewMixin
 from cvat_integration.workflow import sync_if_stale
 from jobs.models import OPEN_STATUSES, Job, JobStatus
 from jobs.serializers import JobSerializer
-from jobs.submissions import credited_objects
+from jobs.submissions import credited_daily_for_project, credited_objects
 from projects.models import Batch, DataStatus, Project
 from projects.services import member_row
 from quality.models import Audit, AuditSample
@@ -183,10 +183,18 @@ class DashboardAnalysisView(ProjectScopedViewMixin, APIView):
             return Response({"metric": metric, "days": days, "rows": rows[:5], "total": total, "insight": insight})
 
         if metric == "quality":
-            rows = [{"date": r["date"], "value": r["qc1"]} for r in quality_metrics.daily_quality(project, jobs, days)]
+            end = start + timedelta(days=days)
+            job_ids = list(jobs.values_list("pk", flat=True))
+            events = quality_metrics.status_events(project, job_ids, start, end)
+            passed, returned = quality_metrics.qc1_decisions(events)
+            rows = [
+                {"date": r["date"], "value": r["qc1"]}
+                for r in quality_metrics.daily_quality(project, jobs, days, job_ids=job_ids, events=events, start=start)
+            ]
             kpi = 100 - project.kpi_qc1_return_max
-            values = [r["value"] for r in rows if r["value"] is not None]
-            avg = round(sum(values) / len(values), 1) if values else None
+            total_passed = len(passed)
+            total_returned = len(returned)
+            avg = quality_metrics.pct(total_passed, total_passed + total_returned)
             insight = (
                 f"Tỉ lệ đạt trung bình {avg}%, {'cao' if avg >= kpi else 'thấp'} hơn KPI "
                 f"{abs(round(avg - kpi, 1))} điểm."
@@ -195,10 +203,12 @@ class DashboardAnalysisView(ProjectScopedViewMixin, APIView):
             )
             return Response({"metric": metric, "days": days, "rows": rows, "kpi": kpi, "insight": insight})
 
+        end = start + timedelta(days=days)
+        by_day = credited_daily_for_project(project, start, end)
         rows = [
             {
-                "date": (start + timedelta(days=i)).date().isoformat(),
-                "value": credited_objects(project, start + timedelta(days=i), start + timedelta(days=i + 1)),
+                "date": (day := (start + timedelta(days=i)).date()).isoformat(),
+                "value": by_day.get(day, 0),
             }
             for i in range(days)
         ]
@@ -225,11 +235,13 @@ class QualityOverviewView(ProjectScopedViewMixin, APIView):
         days = _days(request)
         start = quality_metrics.period_start(days)
         jobs = quality_metrics.filtered_jobs(project, **_filters(request))
+        job_ids = list(jobs.values_list("pk", flat=True))
+        events = quality_metrics.status_events(project, job_ids, start)
         return Response({
             "days": days,
-            "summary": quality_metrics.quality_summary(project, jobs, start),
-            "daily": quality_metrics.daily_quality(project, jobs, days),
-            "severity": quality_metrics.severity_counts(project, jobs, start),
+            "summary": quality_metrics.quality_summary(project, jobs, start, job_ids=job_ids, events=events),
+            "daily": quality_metrics.daily_quality(project, jobs, days, job_ids=job_ids, events=events, start=start),
+            "severity": quality_metrics.severity_counts(project, jobs, start, job_ids=job_ids),
             "targets": {
                 "fpy": project.kpi_fpy_target,
                 "qc1_return_max": project.kpi_qc1_return_max,

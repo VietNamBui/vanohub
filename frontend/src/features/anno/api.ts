@@ -42,16 +42,16 @@ export interface MyJobDetail extends JobDetail {
 
 export interface KpiLine {
   value: number
-  target: number
+  target: number | null
   unit: string
-  percent: number
+  percent: number | null
 }
 
 export interface AnnoDashboard {
   unit: string
   kpi_today: KpiLine
   daily: { date: string; value: number }[]
-  target: number
+  target: number | null
   /** Số lỗi sai: issue QC1 ghi trên CVAT vào job của mình (1 issue = 1 lỗi). */
   errors: {
     days: number; total: number; open: number; resolved: number

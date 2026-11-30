@@ -121,6 +121,31 @@ DATABASES = {
 }
 
 
+# Cache
+# Dùng chung giữa nhiều worker Gunicorn cho DRF rate throttling (mặc định PostgreSQL DatabaseCache).
+DJANGO_CACHE_BACKEND = os.getenv('DJANGO_CACHE_BACKEND', 'db').strip().lower()
+DJANGO_CACHE_LOCATION = os.getenv('DJANGO_CACHE_LOCATION', 'django_cache').strip() or 'django_cache'
+
+if DJANGO_CACHE_BACKEND == 'locmem':
+    CACHES: dict[str, dict[str, Any]] = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+            'LOCATION': DJANGO_CACHE_LOCATION,
+        }
+    }
+elif DJANGO_CACHE_BACKEND in ('', 'db'):
+    CACHES = {
+        'default': {
+            'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+            'LOCATION': DJANGO_CACHE_LOCATION,
+        }
+    }
+else:
+    raise ValueError(
+        f"Unsupported DJANGO_CACHE_BACKEND={DJANGO_CACHE_BACKEND!r}; expected 'db' or 'locmem'."
+    )
+
+
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
 

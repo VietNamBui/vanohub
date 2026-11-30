@@ -262,6 +262,8 @@ export interface Delivery {
 
 export type DueState = 'overdue' | 'soon' | 'normal' | 'none'
 
+export type Cl12Reason = { code: string; message: string } | string
+
 export interface DeliveryCandidate {
   batch: number
   batch_name: string
@@ -279,7 +281,10 @@ export interface DeliveryCandidate {
   open_audits: number
   blocking_issues?: number
   cl12_status?: string
-  cl12_reasons?: string[]
+  cl12_reasons?: Cl12Reason[]
+  cl12_measured_samples?: number
+  cl12_total_samples?: number
+  cl12_coverage_pct?: number | null
   open_critical_errors?: number
   ready: boolean
 }
@@ -418,10 +423,13 @@ export interface ProjectOverview {
   }
   quality_gate?: {
     status: string
-    reasons: string[]
+    reasons: Cl12Reason[]
     open_critical_errors: number
     quality_cl: number | null
     defect_error_rate: number | null
+    measured_samples?: number
+    total_decided_samples?: number
+    coverage_pct?: number | null
   }
   freshness?: { last_cvat_sync_at: string | null; dead_outbox_count: number }
   alerts: { level: 'error' | 'warning' | 'info'; type: string; job: number; message: string }[]

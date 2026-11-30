@@ -55,20 +55,33 @@ export default function MemberDrawer({ userId, onClose, onChangePosition, onRemo
             </div>
             <div className="flex flex-col items-center">
               <span className="relative flex items-center justify-center">
-                <Ring value={m.kpi.percent} tone={m.kpi.percent >= 100 ? 'green' : 'blue'} size={64} />
-                <span className="absolute text-sm font-bold">{m.kpi.percent}%</span>
+                <Ring
+                  value={m.kpi.percent ?? 0}
+                  tone={m.kpi.percent == null ? 'gray' : m.kpi.percent >= 100 ? 'green' : 'blue'}
+                  size={64}
+                />
+                <span className="absolute text-sm font-bold">{m.kpi.percent != null ? `${m.kpi.percent}%` : '—'}</span>
               </span>
               <span className="mt-1 text-xs text-[#6B6B6B]">KPI ngày</span>
             </div>
           </div>
           <div className="grid grid-cols-3 gap-2">
-            <Box label="Hôm nay" value={`${formatNumber(m.kpi.value)}/${formatNumber(m.kpi.target)}`} sub={unit} />
+            <Box
+              label="Hôm nay"
+              value={m.kpi.target != null ? `${formatNumber(m.kpi.value)}/${formatNumber(m.kpi.target)}` : formatNumber(m.kpi.value)}
+              sub={unit}
+            />
             <Box label={m.stat.label} value={m.stat.value === null ? '—' : `${String(m.stat.value).replace('.', ',')}${m.stat.unit === '%' ? '%' : ''}`}
                  sub={m.stat.unit === '%' ? '7 ngày' : `${m.stat.unit} · 7 ngày`} />
             <Box label="Job đang giữ" value={String(m.held.total)} sub="job" />
           </div>
           <div>
-            <p className="mb-1 flex justify-between text-sm"><b>Sản lượng 14 ngày</b><span className="text-[#6B6B6B]">KPI {m.kpi.target} {unit}/ngày</span></p>
+            <p className="mb-1 flex justify-between text-sm">
+              <b>Sản lượng 14 ngày</b>
+              <span className="text-[#6B6B6B]">
+                {m.kpi.target != null ? `KPI ${formatNumber(m.kpi.target)} ${unit}/ngày` : 'Chưa đặt chỉ tiêu'}
+              </span>
+            </p>
             <KpiBarChart rows={m.daily} kpi={m.kpi.target} unit={unit} />
           </div>
           <div>

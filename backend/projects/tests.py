@@ -325,8 +325,8 @@ class CvatSyncTests(TestCase):
             (JobStatus.ANNOTATING, self.f.ann1, 10, task),
         )
         j102 = Job.objects.get(cvat_job_id=102)
-        self.assertEqual((j102.status, j102.cvat_start_frame), (JobStatus.PENDING_QC2, 10))
-        self.assertEqual(j102.audit_samples.count(), 1)  # Luồng thẳng: vào thẳng PENDING_QC2 kèm mẫu QC2
+        self.assertEqual((j102.status, j102.cvat_start_frame), (JobStatus.QC1_REVIEWING, 10))
+        self.assertEqual(j102.audit_samples.count(), 0)  # A1-1: chặn validation/completed chưa có QC1 hợp lệ
         self.assertFalse(Job.objects.filter(cvat_job_id=103).exists())  # bỏ Ground Truth job
 
     def _linked_fixture(self):
@@ -1534,6 +1534,9 @@ class Phase1HardeningAndP2Tests(TestCase):
         cands_fail = self.pm.get(self.f.url("deliveries/candidates/")).data
         row_fail = next(r for r in cands_fail if r["batch"] == self.f.batch.id)
         self.assertEqual(row_fail["cl12_status"], "fail")
+        self.assertEqual(row_fail["cl12_measured_samples"], 1)
+        self.assertEqual(row_fail["cl12_total_samples"], 1)
+        self.assertEqual(row_fail["cl12_coverage_pct"], 100.0)
         self.assertFalse(row_fail["ready"])
         self.assertEqual(
             self.pm.post(
@@ -2303,3 +2306,53 @@ class NotificationMatrixUpdateTests(TestCase):
                 is_pinned_pending=True,
             ).exists()
         )
+
+    def test_delivery_candidates_expose_cl12_coverage_and_keep_delivery_gate_unchanged(self) -> None:
+        from decimal import Decimal
+
+        from quality.models import AuditSample
+
+        self.f.project.quality_cl_threshold = Decimal("95.00")
+        self.f.project.save(update_fields=["quality_cl_threshold"])
+
+        # Zero decided samples -> 0 / 0 / None
+        empty_rows = self.pm.get(self.f.url("deliveries/candidates/")).data
+        empty_row = next(r for r in empty_rows if r["batch"] == self.f.batch.id)
+        self.assertEqual(empty_row["cl12_measured_samples"], 0)
+        self.assertEqual(empty_row["cl12_total_samples"], 0)
+        self.assertIsNone(empty_row["cl12_coverage_pct"])
+
+        now = timezone.now()
+        j1 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        j2 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=10)
+        s1 = ensure_qc2_sample(j1)
+        s2 = ensure_qc2_sample(j2)
+        assert s1 is not None and s2 is not None
+        for sample, job in ((s1, j1), (s2, j2)):
+            sample.result = AuditSample.Result.PASS
+            sample.checked_object_count = None
+            sample.reviewed_by = self.f.qc2
+            sample.reviewed_at = now
+            sample.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+            job.status = JobStatus.APPROVED
+            job.save(update_fields=["status"])
+
+        # 0 of 2 measured -> cl12 pending, coverage 0.0%, delivery remains unblocked (Track A)
+        unmeasured_rows = self.pm.get(self.f.url("deliveries/candidates/")).data
+        unmeasured_row = next(r for r in unmeasured_rows if r["batch"] == self.f.batch.id)
+        self.assertEqual(unmeasured_row["cl12_status"], "pending")
+        self.assertEqual(unmeasured_row["cl12_measured_samples"], 0)
+        self.assertEqual(unmeasured_row["cl12_total_samples"], 2)
+        self.assertEqual(unmeasured_row["cl12_coverage_pct"], 0.0)
+        self.assertTrue(unmeasured_row["ready"])
+
+        # 1 of 2 measured -> coverage 50.0%, cl12 pass, ready=True
+        s1.checked_object_count = 10
+        s1.save(update_fields=["checked_object_count"])
+        partial_rows = self.pm.get(self.f.url("deliveries/candidates/")).data
+        partial_row = next(r for r in partial_rows if r["batch"] == self.f.batch.id)
+        self.assertEqual(partial_row["cl12_status"], "pass")
+        self.assertEqual(partial_row["cl12_measured_samples"], 1)
+        self.assertEqual(partial_row["cl12_total_samples"], 2)
+        self.assertEqual(partial_row["cl12_coverage_pct"], 50.0)
+        self.assertTrue(partial_row["ready"])

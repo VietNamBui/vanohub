@@ -30,6 +30,7 @@ from quality.qc2 import ensure_qc2_sample, get_stage_history
 from ..schemas import CvatJobMetaPayload, CvatJobPayload
 from .common import (
     GATED_CVAT_STATES,
+    POST_QC1_CVAT_STATES,
     _is_workflow_frozen,
     _map_cvat_status,
     _next_cvat_status,
@@ -111,44 +112,45 @@ def _resolve_qc1_log_actor(
 ) -> tuple[User | None, bool]:
     """Resolve independent QC1 reviewer for QC1_REVIEWING transitions; returns `(reviewer, blocked)`."""
     ann_ids, _, qc2_ids = get_stage_history(job)
+    conflicted_ids = ann_ids | qc2_ids
     assignee_user = (linked or {}).get(assignee_id) if assignee_id else None
-    # Block CVAT self-approval / conflicting assignee when no independent QC1 reviewer is recorded.
-    if (
-        assignee_user is not None
-        and job.qc1_reviewer_id is None
-        and assignee_user.pk in (ann_ids | qc2_ids)
-        and new_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2)
-    ):
-        return None, True
 
     valid_assignee_reviewer = (
         assignee_user
         if (
             assignee_user is not None
             and assignee_user.is_active
-            and assignee_user.pk not in (ann_ids | qc2_ids)
+            and assignee_user.pk not in conflicted_ids
             and Role.QC1 in assignee_user.get_project_roles(job.project)
         )
         else None
     )
     valid_existing_qc1 = (
         job.qc1_reviewer
-        if (job.qc1_reviewer is not None and job.qc1_reviewer_id not in (ann_ids | qc2_ids))
+        if (
+            job.qc1_reviewer is not None
+            and job.qc1_reviewer.is_active
+            and job.qc1_reviewer_id not in conflicted_ids
+            and Role.QC1 in job.qc1_reviewer.get_project_roles(job.project)
+        )
         else None
     )
     reviewer = valid_assignee_reviewer or valid_existing_qc1
-    after_payload["event"] = "qc1.reject" if new_status == JobStatus.REWORK else "qc1.pass"
-    if reviewer is not None and job.qc1_reviewer_id is None:
-        job.qc1_reviewer = reviewer
-        update_fields.append("qc1_reviewer")
     if new_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2) and reviewer is None:
         logger.warning(
-            "CVAT sync approved job %s (cvat_job_id=%s) to %s without a linked QC1 reviewer (remote assignee_id=%s).",
+            "CVAT sync blocked approval of job %s (cvat_job_id=%s) to %s: "
+            "no verified independent QC1 reviewer (remote assignee_id=%s).",
             job.pk,
             job.cvat_job_id,
             new_status,
             assignee_id,
         )
+        return None, True
+
+    after_payload["event"] = "qc1.reject" if new_status == JobStatus.REWORK else "qc1.pass"
+    if reviewer is not None and job.qc1_reviewer_id is None:
+        job.qc1_reviewer = reviewer
+        update_fields.append("qc1_reviewer")
     return reviewer, False
 
 
@@ -355,13 +357,21 @@ def _new_job(
     initial_status = target_status
     initial_stage = cvat_job.stage
     initial_state = cvat_job.state
-    if project.issue_gate_enabled and (cvat_job.stage, cvat_job.state) in GATED_CVAT_STATES:
-        if target_status == JobStatus.PENDING_QC1:
-            initial_status = JobStatus.ANNOTATING
-        elif target_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2):
-            initial_status = JobStatus.QC1_REVIEWING
-            initial_stage = "validation"
-            initial_state = "in progress"
+    if (cvat_job.stage, cvat_job.state) in POST_QC1_CVAT_STATES and target_status in (
+        JobStatus.QC1_PASSED,
+        JobStatus.PENDING_QC2,
+    ):
+        # Always stage brand-new post-QC1 jobs at QC1_REVIEWING until _finalize_new_synced_job
+        # verifies an independent active Role.QC1 reviewer (and acceptance issues if enabled).
+        initial_status = JobStatus.QC1_REVIEWING
+        initial_stage = "validation"
+        initial_state = "in progress"
+    elif (
+        project.issue_gate_enabled
+        and (cvat_job.stage, cvat_job.state) in GATED_CVAT_STATES
+        and target_status == JobStatus.PENDING_QC1
+    ):
+        initial_status = JobStatus.ANNOTATING
 
     initial_rework = 1 if initial_status == JobStatus.REWORK else 0
     if initial_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2):
@@ -405,6 +415,26 @@ def _new_job(
     )
 
 
+def _promote_new_post_qc1_job(
+    job: Job,
+    *,
+    target_status: str,
+    cvat_job: CvatJobPayload,
+    linked: dict[int, User] | None,
+) -> None:
+    """Promote a newly imported post-QC1 job only if an independent active Role.QC1 reviewer is verified."""
+    assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
+    promo_fields: list[str] = ["status", "first_qc1_result", "cvat_stage", "cvat_state", "updated_at"]
+    _, blocked = _resolve_qc1_log_actor(job, target_status, assignee_id, linked, promo_fields, {})
+    if not blocked:
+        job.status = target_status
+        if job.total_rework_rounds == 0 and job.rework_round == 0:
+            job.first_qc1_result = FirstQc1Result.PASS
+        job.cvat_stage = cvat_job.stage
+        job.cvat_state = cvat_job.state
+        job.save(update_fields=list(dict.fromkeys(promo_fields)))
+
+
 def _finalize_new_synced_job(
     job: Job,
     *,
@@ -429,26 +459,23 @@ def _finalize_new_synced_job(
                 "updated_at",
             ]
         )
+    target_status = _map_cvat_status(cvat_job.stage, cvat_job.state, batch=batch)
+    is_post_qc1 = (cvat_job.stage, cvat_job.state) in POST_QC1_CVAT_STATES and target_status in (
+        JobStatus.QC1_PASSED,
+        JobStatus.PENDING_QC2,
+    )
     if project.issue_gate_enabled and (cvat_job.stage, cvat_job.state) in GATED_CVAT_STATES:
         if issue_snapshot is not None:
             upsert_job_issues(job.pk, project, issue_snapshot, locked_job=job)
-        target_status = _map_cvat_status(cvat_job.stage, cvat_job.state, batch=batch)
         if issue_fetch_error is None and issue_snapshot is not None and target_status is not None:
             if target_status == JobStatus.PENDING_QC1 and not submit_blocking_issues(job):
                 job.status = JobStatus.PENDING_QC1
                 job.submitted_at = timezone.now()
                 job.save(update_fields=["status", "submitted_at", "updated_at"])
-            elif target_status in (JobStatus.QC1_PASSED, JobStatus.PENDING_QC2) and not acceptance_blocking_issues(job):
-                assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
-                promo_fields: list[str] = ["status", "first_qc1_result", "cvat_stage", "cvat_state", "updated_at"]
-                _, blocked = _resolve_qc1_log_actor(job, target_status, assignee_id, linked, promo_fields, {})
-                if not blocked:
-                    job.status = target_status
-                    if job.total_rework_rounds == 0 and job.rework_round == 0:
-                        job.first_qc1_result = FirstQc1Result.PASS
-                    job.cvat_stage = cvat_job.stage
-                    job.cvat_state = cvat_job.state
-                    job.save(update_fields=list(dict.fromkeys(promo_fields)))
+            elif is_post_qc1 and not acceptance_blocking_issues(job):
+                _promote_new_post_qc1_job(job, target_status=target_status, cvat_job=cvat_job, linked=linked)
+    elif is_post_qc1 and target_status is not None:
+        _promote_new_post_qc1_job(job, target_status=target_status, cvat_job=cvat_job, linked=linked)
 
     ActivityLog.record(
         project=project,

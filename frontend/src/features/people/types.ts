@@ -19,7 +19,7 @@ export interface OrgMember {
   active_jobs: number
   today: Record<PositionKey, number>
   /** KPI ngày ở vị trí chính của người đó. */
-  kpi: { key: PositionKey; value: number; target: number; unit: 'object' | 'job'; percent: number }
+  kpi: { key: PositionKey; value: number; target: number | null; unit: 'object' | 'job'; percent: number | null }
   cvat_linked: boolean
   cvat_username: string | null
   has_initial_password: boolean

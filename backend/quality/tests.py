@@ -3,12 +3,13 @@ from unittest.mock import patch
 
 from django.db import IntegrityError, connection
 from django.db.models import RestrictedError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from accounts.models import Role, RoleAssignment
 from accounts.testing import ProjectFixture, make_user
+from cvat_integration.client import CvatError
 from jobs.models import FirstQc1Result, Job, JobStatus, ReworkScope
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from teams.models import Team, TeamMember
@@ -971,10 +972,11 @@ class P0RegressionTests(TestCase):
             )
         self.assertEqual(ok.status_code, 200, ok.data)
         locks = [q["sql"] for q in q_assign if "FOR UPDATE" in q["sql"]]
-        self.assertGreaterEqual(len(locks), 3)
-        self.assertIn("quality_auditsample", locks[0])
-        self.assertIn("jobs_job", locks[1])
-        self.assertIn("accounts_user", locks[2])
+        self.assertGreaterEqual(len(locks), 4)
+        self.assertIn("projects_batch", locks[0])
+        self.assertIn("quality_auditsample", locks[1])
+        self.assertIn("jobs_job", locks[2])
+        self.assertIn("accounts_user", locks[3])
 
         # Nếu job không còn ở trạng thái PENDING_QC2 → chặn phân auditor (400)
         Job.objects.filter(pk=job.pk).update(status=JobStatus.APPROVED)
@@ -1207,3 +1209,240 @@ class Worker3QualityRegressionTests(TestCase):
                 format="json",
             )
         self.assertEqual(ok.status_code, 200, ok.data)
+
+
+class Qc2CountCaptureAndLockOrderTests(TestCase):
+    """Kiểm thử A2-1 (đếm checked_object_count từ CVAT ngoài transaction, fail-open) và H1 (khoá Batch → Sample → Job)."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("Q2C")
+        self.f.project.cvat_org_slug = "acme-qc2"
+        self.f.project.save(update_fields=["cvat_org_slug"])
+        self.qc2 = self.f.client(self.f.qc2)
+
+    @override_settings(CVAT_URL="http://cvat.local")
+    def test_qc2_pass_and_reject_capture_checked_object_count_outside_tx(self) -> None:
+        job_pass = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann1,
+            frame_count=10,
+            cvat_job_id=7701,
+            cvat_start_frame=100,
+            cvat_stop_frame=109,
+        )
+        sample_pass = ensure_qc2_sample(job_pass)
+        assert sample_pass is not None
+        self.assertIsNone(sample_pass.checked_object_count)
+        self.assertTrue(sample_pass.frames)
+
+        calls: list[dict[str, object]] = []
+        created_clients: list[object] = []
+        baseline_savepoints = len(connection.savepoint_ids)
+
+        class _FakeCvatClient:
+            def __init__(
+                self,
+                *,
+                organization: str | None = None,
+                timeout: int = 10,
+                max_duration_seconds: float = 12.0,
+            ) -> None:
+                self.organization = organization
+                self.timeout = timeout
+                self.max_duration_seconds = max_duration_seconds
+                self.closed = False
+                created_clients.append(self)
+
+            def count_job_objects(
+                self,
+                job_id: int,
+                *,
+                start_frame: int | None = None,
+                stop_frame: int | None = None,
+                included_frames: list[int] | None = None,
+                allow_missing_meta: bool = False,
+            ) -> int:
+                calls.append({
+                    "job_id": job_id,
+                    "start_frame": start_frame,
+                    "stop_frame": stop_frame,
+                    "included_frames": list(included_frames or []),
+                    "allow_missing_meta": allow_missing_meta,
+                    "savepoint_depth": len(connection.savepoint_ids),
+                    "organization": self.organization,
+                    "timeout": self.timeout,
+                    "max_duration_seconds": self.max_duration_seconds,
+                })
+                return 14 if job_id == 7701 else 9
+
+            def close(self) -> None:
+                self.closed = True
+
+        with (
+            patch("quality.views.audits.CvatClient", _FakeCvatClient),
+            patch("quality.views.audits.schedule_assignee_push"),
+        ):
+            res_pass = self.qc2.post(self.f.url(f"audit-samples/{sample_pass.id}/pass/"), {}, format="json")
+        self.assertEqual(res_pass.status_code, 200, res_pass.data)
+        sample_pass.refresh_from_db()
+        self.assertEqual(sample_pass.checked_object_count, 14)
+        self.assertEqual(res_pass.data["checked_object_count"], 14)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["job_id"], 7701)
+        self.assertEqual(calls[0]["start_frame"], 100)
+        self.assertEqual(calls[0]["stop_frame"], 109)
+        self.assertEqual(calls[0]["included_frames"], sample_pass.frames)
+        self.assertTrue(calls[0]["allow_missing_meta"])
+        self.assertEqual(calls[0]["organization"], "acme-qc2")
+        self.assertEqual(calls[0]["timeout"], 10)
+        self.assertEqual(calls[0]["max_duration_seconds"], 12.0)
+        self.assertEqual(calls[0]["savepoint_depth"], baseline_savepoints)
+        self.assertTrue(getattr(created_clients[0], "closed", False))
+
+        # Reject path also captures checked_object_count
+        job_reject = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann2,
+            frame_count=10,
+            cvat_job_id=7702,
+            cvat_start_frame=200,
+            cvat_stop_frame=209,
+        )
+        sample_reject = ensure_qc2_sample(job_reject)
+        assert sample_reject is not None
+        baseline_savepoints_reject = len(connection.savepoint_ids)
+
+        with (
+            patch("quality.views.audits.CvatClient", _FakeCvatClient),
+            patch("quality.views.audits.schedule_assignee_push"),
+        ):
+            res_reject = self.qc2.post(
+                self.f.url(f"audit-samples/{sample_reject.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "frame_number": sample_reject.frames[0]}]},
+                format="json",
+            )
+        self.assertEqual(res_reject.status_code, 200, res_reject.data)
+        sample_reject.refresh_from_db()
+        self.assertEqual(sample_reject.checked_object_count, 9)
+        self.assertEqual(res_reject.data["checked_object_count"], 9)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[1]["job_id"], 7702)
+        self.assertEqual(calls[1]["included_frames"], sample_reject.frames)
+        self.assertEqual(calls[1]["savepoint_depth"], baseline_savepoints_reject)
+        self.assertTrue(getattr(created_clients[1], "closed", False))
+
+    @override_settings(CVAT_URL="http://cvat.local")
+    def test_qc2_pass_and_reject_fail_open_on_cvat_error_and_guard_stale_frames(self) -> None:
+        job_pass = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10, cvat_job_id=7711)
+        sample_pass = ensure_qc2_sample(job_pass)
+        assert sample_pass is not None
+
+        job_reject = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=10, cvat_job_id=7712)
+        sample_reject = ensure_qc2_sample(job_reject)
+        assert sample_reject is not None
+
+        closed_flags: list[bool] = []
+
+        class _FailingCvatClient:
+            def __init__(self, **_kwargs: object) -> None:
+                self.closed = False
+
+            def count_job_objects(self, *_args: object, **_kwargs: object) -> int:
+                raise CvatError("CVAT unavailable")
+
+            def close(self) -> None:
+                self.closed = True
+                closed_flags.append(True)
+
+        with (
+            patch("quality.views.audits.CvatClient", _FailingCvatClient),
+            patch("quality.views.audits.schedule_assignee_push"),
+            self.assertLogs("quality.views.audits", level="WARNING") as pass_logs,
+        ):
+            r_pass = self.qc2.post(self.f.url(f"audit-samples/{sample_pass.id}/pass/"), {}, format="json")
+        self.assertEqual(r_pass.status_code, 200, r_pass.data)
+        sample_pass.refresh_from_db()
+        job_pass.refresh_from_db()
+        self.assertEqual(job_pass.status, JobStatus.APPROVED)
+        self.assertIsNone(sample_pass.checked_object_count)
+        self.assertTrue(any("checked_object_count prefetch failed" in line for line in pass_logs.output))
+
+        with (
+            patch("quality.views.audits.CvatClient", _FailingCvatClient),
+            patch("quality.views.audits.schedule_assignee_push"),
+            self.assertLogs("quality.views.audits", level="WARNING") as reject_logs,
+        ):
+            r_reject = self.qc2.post(
+                self.f.url(f"audit-samples/{sample_reject.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "frame_number": sample_reject.frames[0]}]},
+                format="json",
+            )
+        self.assertEqual(r_reject.status_code, 200, r_reject.data)
+        sample_reject.refresh_from_db()
+        job_reject.refresh_from_db()
+        self.assertEqual(job_reject.status, JobStatus.REWORK)
+        self.assertIsNone(sample_reject.checked_object_count)
+        self.assertEqual(len(closed_flags), 2)
+        self.assertTrue(any("checked_object_count prefetch failed" in line for line in reject_logs.output))
+
+        # Stale frames between prefetch and _finish() must NOT persist checked_object_count
+        job_stale = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10, cvat_job_id=7713)
+        sample_stale = ensure_qc2_sample(job_stale)
+        assert sample_stale is not None
+
+        class _MutatingFramesClient:
+            def __init__(self, **_kwargs: object) -> None:
+                pass
+
+            def count_job_objects(self, *_args: object, **_kwargs: object) -> int:
+                AuditSample.objects.filter(pk=sample_stale.pk).update(frames=[999])
+                return 25
+
+            def close(self) -> None:
+                return None
+
+        with (
+            patch("quality.views.audits.CvatClient", _MutatingFramesClient),
+            patch("quality.views.audits.schedule_assignee_push"),
+        ):
+            r_stale = self.qc2.post(self.f.url(f"audit-samples/{sample_stale.id}/pass/"), {}, format="json")
+        self.assertEqual(r_stale.status_code, 200, r_stale.data)
+        sample_stale.refresh_from_db()
+        self.assertIsNone(sample_stale.checked_object_count)
+
+    def test_qc2_pass_and_reject_lock_batch_before_audit_sample_and_job(self) -> None:
+        job_pass = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        sample_pass = ensure_qc2_sample(job_pass)
+        assert sample_pass is not None
+
+        job_reject = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=10)
+        sample_reject = ensure_qc2_sample(job_reject)
+        assert sample_reject is not None
+
+        with (
+            patch("quality.views.audits.schedule_assignee_push"),
+            CaptureQueriesContext(connection) as ctx_pass,
+        ):
+            res_pass = self.qc2.post(self.f.url(f"audit-samples/{sample_pass.id}/pass/"), {}, format="json")
+        self.assertEqual(res_pass.status_code, 200, res_pass.data)
+        pass_locks = [q["sql"] for q in ctx_pass if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(pass_locks), 3)
+        self.assertIn("projects_batch", pass_locks[0])
+        self.assertIn("quality_auditsample", pass_locks[1])
+        self.assertIn("jobs_job", pass_locks[2])
+
+        with (
+            patch("quality.views.audits.schedule_assignee_push"),
+            CaptureQueriesContext(connection) as ctx_reject,
+        ):
+            res_reject = self.qc2.post(
+                self.f.url(f"audit-samples/{sample_reject.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "frame_number": sample_reject.frames[0]}]},
+                format="json",
+            )
+        self.assertEqual(res_reject.status_code, 200, res_reject.data)
+        reject_locks = [q["sql"] for q in ctx_reject if "FOR UPDATE" in q["sql"]]
+        self.assertGreaterEqual(len(reject_locks), 3)
+        self.assertIn("projects_batch", reject_locks[0])
+        self.assertIn("quality_auditsample", reject_locks[1])
+        self.assertIn("jobs_job", reject_locks[2])

@@ -455,13 +455,21 @@ class CvatSyncValidationTests(TestCase):
         with self.assertRaises(DrfValidationError):
             import_task_jobs(self.f.batch, 200, self.f.pm, client=MismatchClient())
 
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=33, cvat_username="cvat_qc1")
+
         class MixedJobsClient:
             def get_task(self, task_id):
                 return {"id": task_id, "name": "Mixed Task", "project_id": 77}
 
             def list_task_jobs(self, task_id):
                 return [
-                    {"id": 601, "type": "annotation", "stage": "acceptance", "state": "completed"},
+                    {
+                        "id": 601,
+                        "type": "annotation",
+                        "stage": "acceptance",
+                        "state": "completed",
+                        "assignee": {"id": 33},
+                    },
                     {"id": 602, "type": "ground_truth", "stage": "annotation", "state": "new"},
                     {"id": 603, "type": "consensus_replica", "stage": "annotation", "state": "new"},
                     {"id": 604, "type": "annotation", "stage": "validation", "state": "rejected"},
@@ -470,8 +478,9 @@ class CvatSyncValidationTests(TestCase):
         res = import_task_jobs(self.f.batch, 201, self.f.pm, client=MixedJobsClient())
         self.assertEqual(res, {"task_name": "Mixed Task", "created": 2, "updated": 0, "total": 2})
         j = Job.objects.get(cvat_job_id=601)
-        # Luồng thẳng Anno → QC1 → QC2 → PM: acceptance/completed trên CVAT vào thẳng PENDING_QC2 kèm 1 AuditSample
+        # Luồng thẳng Anno → QC1 → QC2 → PM: acceptance/completed có QC1 hợp lệ vào thẳng PENDING_QC2 kèm 1 AuditSample
         self.assertEqual(j.status, JobStatus.PENDING_QC2)
+        self.assertEqual(j.qc1_reviewer, self.f.qc1)
         self.assertEqual(j.audit_samples.count(), 1)
         j_rej = Job.objects.get(cvat_job_id=604)
         self.assertEqual((j_rej.status, j_rej.first_qc1_result, j_rej.total_rework_rounds), (JobStatus.REWORK, "reject", 1))
@@ -985,12 +994,22 @@ class CvatSyncWorkflowSafetyTests(TestCase):
         self.assertEqual(job.status, JobStatus.QC1_PASSED)
 
     def test_hybrid_a2_gate_respects_batch_qc2_confirmed_at(self):
-        # Luồng thẳng Anno → QC1 → QC2 → PM: post-QC1 từ CVAT vào thẳng PENDING_QC2 và tạo AuditSample ngay cả trước confirm-qc2
-        existing_unconfirmed = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=405)
+        # Luồng thẳng Anno → QC1 → QC2 → PM: post-QC1 có QC1 hợp lệ từ CVAT vào thẳng PENDING_QC2 và tạo AuditSample
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=33, cvat_username="cvat_qc1")
+        existing_unconfirmed = self.f.job(
+            status=JobStatus.QC1_REVIEWING, qc1_reviewer=self.f.qc1, cvat_job_id=405
+        )
         client_unconfirmed = _FakeSyncClient(
             [
-                {"id": 405, "stage": "validation", "state": "completed"},
-                {"id": 406, "stage": "acceptance", "state": "completed", "start_frame": 0, "stop_frame": 9},
+                {"id": 405, "stage": "validation", "state": "completed", "assignee": {"id": 33}},
+                {
+                    "id": 406,
+                    "stage": "acceptance",
+                    "state": "completed",
+                    "start_frame": 0,
+                    "stop_frame": 9,
+                    "assignee": {"id": 33},
+                },
             ]
         )
         sync.sync_organization(self.f.project, self.f.pm, client=client_unconfirmed)
@@ -998,6 +1017,7 @@ class CvatSyncWorkflowSafetyTests(TestCase):
         new_unconfirmed = Job.objects.get(cvat_job_id=406)
         self.assertEqual(existing_unconfirmed.status, JobStatus.PENDING_QC2)
         self.assertEqual(new_unconfirmed.status, JobStatus.PENDING_QC2)
+        self.assertEqual(new_unconfirmed.qc1_reviewer, self.f.qc1)
         self.assertEqual(existing_unconfirmed.audit_samples.count(), 1)
         self.assertEqual(new_unconfirmed.audit_samples.count(), 1)
 
@@ -1005,13 +1025,29 @@ class CvatSyncWorkflowSafetyTests(TestCase):
         self.f.batch.qc2_confirmed_by = self.f.pm
         self.f.batch.qc2_confirmed_at = timezone.now()
         self.f.batch.save(update_fields=["qc2_confirmed_by", "qc2_confirmed_at"])
-        existing_confirmed = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=407, frame_count=10)
+        existing_confirmed = self.f.job(
+            status=JobStatus.QC1_REVIEWING, qc1_reviewer=self.f.qc1, cvat_job_id=407, frame_count=10
+        )
         client_confirmed = _FakeSyncClient(
             [
-                {"id": 405, "stage": "validation", "state": "completed"},
-                {"id": 406, "stage": "acceptance", "state": "completed", "start_frame": 0, "stop_frame": 9},
-                {"id": 407, "stage": "validation", "state": "completed", "frame_count": 10},
-                {"id": 408, "stage": "acceptance", "state": "completed", "start_frame": 10, "stop_frame": 19},
+                {"id": 405, "stage": "validation", "state": "completed", "assignee": {"id": 33}},
+                {
+                    "id": 406,
+                    "stage": "acceptance",
+                    "state": "completed",
+                    "start_frame": 0,
+                    "stop_frame": 9,
+                    "assignee": {"id": 33},
+                },
+                {"id": 407, "stage": "validation", "state": "completed", "frame_count": 10, "assignee": {"id": 33}},
+                {
+                    "id": 408,
+                    "stage": "acceptance",
+                    "state": "completed",
+                    "start_frame": 10,
+                    "stop_frame": 19,
+                    "assignee": {"id": 33},
+                },
             ]
         )
         sync.sync_organization(self.f.project, self.f.pm, client=client_confirmed, cooldown_seconds=0)
@@ -1019,6 +1055,7 @@ class CvatSyncWorkflowSafetyTests(TestCase):
         new_confirmed = Job.objects.get(cvat_job_id=408)
         self.assertEqual(existing_confirmed.status, JobStatus.PENDING_QC2)
         self.assertEqual(new_confirmed.status, JobStatus.PENDING_QC2)
+        self.assertEqual(new_confirmed.qc1_reviewer, self.f.qc1)
         self.assertEqual(existing_confirmed.audit_samples.count(), 1)
         self.assertEqual(new_confirmed.audit_samples.count(), 1)
 
@@ -1296,7 +1333,7 @@ class JobsHeldByAndSyncOrgsRbacTests(TestCase):
 
         pm_res = self.f.client(self.f.pm).post("/api/cvat/sync-organizations/", {}, format="json")
         self.assertEqual(pm_res.status_code, 200, pm_res.data)
-        mock_sync.assert_called_once_with(self.f.pm, only_cvat_user_id=701)
+        mock_sync.assert_called_once_with(self.f.pm, only_cvat_user_id=701, require_pm_role=True)
         self.assertEqual(pm_res.data["created"], [self.f.project.name])
         self.assertEqual(pm_res.data["updated"], [])
         self.assertEqual(pm_res.data["pm_added"], [{"organization": self.f.project.name, "user": self.f.pm.username}])
@@ -1828,8 +1865,14 @@ class Phase1CvatHardeningRegressionTests(TestCase):
         self.assertIn("LỖI boom", stderr.getvalue())
 
     def test_cvat_sync_notifies_pm_once_when_batch_becomes_ready_for_qc2(self) -> None:
-        job = self.f.job(status=JobStatus.QC1_REVIEWING, annotator=self.f.ann1, cvat_job_id=960)
-        client = _FakeSyncClient([{"id": 960, "stage": "validation", "state": "completed"}])
+        CvatAccount.objects.get_or_create(user=self.f.qc1, defaults={"cvat_user_id": 33, "cvat_username": "cvat_qc1"})
+        job = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=960,
+        )
+        client = _FakeSyncClient([{"id": 960, "stage": "validation", "state": "completed", "assignee": {"id": 33}}])
         sync.sync_organization(self.f.project, self.f.pm, client=client, cooldown_seconds=0)
         job.refresh_from_db()
         self.assertEqual(job.status, JobStatus.PENDING_QC2)
@@ -2420,7 +2463,7 @@ class Worker2CvatHardeningRegressionTests(TestCase):
         ):
             sync.sync_organization(self.f.project, self.f.pm, client=client_slow, cooldown_seconds=0, timeout_seconds=90.0)
 
-        # 2. _resolve_qc1_log_actor logs warning when QC1 approval has no linked QC1 reviewer
+        # 2. _resolve_qc1_log_actor blocks & logs warning when QC1 approval has no linked QC1 reviewer
         job = self.f.job(status=JobStatus.QC1_REVIEWING, annotator=self.f.ann1, qc1_reviewer=None, cvat_job_id=9920)
         client_unlinked = _FakeSyncClient(
             [{"id": 9920, "stage": "validation", "state": "completed", "assignee": {"id": 888}}]
@@ -2428,6 +2471,10 @@ class Worker2CvatHardeningRegressionTests(TestCase):
         with self.assertLogs("cvat_integration.sync.state", level="WARNING") as logs:
             sync.sync_organization(self.f.project, self.f.pm, client=client_unlinked, cooldown_seconds=0)
         self.assertTrue(any(str(job.pk) in msg and "888" in msg for msg in logs.output))
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.QC1_REVIEWING)
+        self.assertIsNone(job.qc1_reviewer)
+        self.assertEqual(job.audit_samples.count(), 0)
 
         # 3. sync_cvat handles CvatError in sync_organizations() without skipping org sync loop
         stdout = io.StringIO()
@@ -2736,3 +2783,453 @@ class Worker2CvatHardeningRegressionTests(TestCase):
         ji = JobIssue.objects.get(job=j_rework, cvat_issue_id=99601)
         self.assertEqual(ji.authority_status, JobIssue.AuthorityStatus.VALID)
         self.assertEqual(ji.status, JobIssue.Status.ADDRESSED)
+
+
+class TrackA1AndA3SecurityRegressionTests(TestCase):
+    """Regression tests for Track A1-1 (strict QC1 sync authorization & initial import) and Track A3 (org-sync RBAC)."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("SEC")
+        self.f.project.cvat_org_id = 70
+        self.f.project.cvat_org_slug = "org-a"
+        self.f.project.issue_gate_enabled = False
+        self.f.project.save(update_fields=["cvat_org_id", "cvat_org_slug", "issue_gate_enabled"])
+        self.f.dataset.cvat_project_id = 900
+        self.f.dataset.save(update_fields=["cvat_project_id"])
+        self.f.batch.cvat_task_id = 5
+        self.f.batch.save(update_fields=["cvat_task_id"])
+
+    def test_qc1_sync_blocks_unassigned_unlinked_non_qc1_inactive_and_recovers_with_valid_qc1(self) -> None:
+        inactive_qc1 = User.objects.create_user("inactive_qc1", password="pw", is_active=False)
+        RoleAssignment.objects.create(user=inactive_qc1, role=Role.QC1, project=self.f.project)
+        revoked_qc1 = User.objects.create_user("revoked_qc1", password="pw")
+
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=11, cvat_username="a1")
+        CvatAccount.objects.create(user=self.f.ann2, cvat_user_id=12, cvat_username="a2")
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=33, cvat_username="q1")
+        CvatAccount.objects.create(user=inactive_qc1, cvat_user_id=34, cvat_username="q1_inactive")
+        CvatAccount.objects.create(user=self.f.pm, cvat_user_id=50, cvat_username="pm_only")
+
+        j_unassigned = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=None,
+            cvat_job_id=9101,
+            cvat_stage="validation",
+            cvat_state="in progress",
+        )
+        j_unlinked = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=None,
+            cvat_job_id=9102,
+            cvat_stage="validation",
+            cvat_state="in progress",
+        )
+        j_non_qc1_pm = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=None,
+            cvat_job_id=9103,
+            cvat_stage="validation",
+            cvat_state="in progress",
+        )
+        j_non_qc1_ann = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=None,
+            cvat_job_id=9104,
+            cvat_stage="validation",
+            cvat_state="in progress",
+        )
+        j_inactive_qc1 = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=None,
+            cvat_job_id=9105,
+            cvat_stage="validation",
+            cvat_state="in progress",
+        )
+        j_revoked_existing = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=revoked_qc1,
+            cvat_job_id=9106,
+            cvat_stage="validation",
+            cvat_state="in progress",
+        )
+
+        client = _FakeSyncClient(
+            [
+                {"id": 9101, "stage": "validation", "state": "completed", "assignee": None},
+                {"id": 9102, "stage": "validation", "state": "completed", "assignee": {"id": 999}},
+                {"id": 9103, "stage": "validation", "state": "completed", "assignee": {"id": 50}},
+                {"id": 9104, "stage": "acceptance", "state": "completed", "assignee": {"id": 12}},
+                {"id": 9105, "stage": "validation", "state": "completed", "assignee": {"id": 34}},
+                {"id": 9106, "stage": "validation", "state": "completed", "assignee": None},
+            ]
+        )
+        with self.assertLogs("cvat_integration.sync.state", level="WARNING") as logs:
+            sync.sync_organization(self.f.project, self.f.pm, client=client, cooldown_seconds=0)
+        self.assertGreaterEqual(len(logs.output), 6)
+
+        for blocked_job in (
+            j_unassigned,
+            j_unlinked,
+            j_non_qc1_pm,
+            j_non_qc1_ann,
+            j_inactive_qc1,
+            j_revoked_existing,
+        ):
+            blocked_job.refresh_from_db()
+            self.assertEqual(blocked_job.status, JobStatus.QC1_REVIEWING, blocked_job.name)
+            self.assertEqual((blocked_job.cvat_stage, blocked_job.cvat_state), ("validation", "in progress"))
+            self.assertEqual(blocked_job.first_qc1_result, "")
+            self.assertEqual(blocked_job.audit_samples.count(), 0)
+
+        # Assigning a valid active linked QC1 reviewer on a later sync unblocks cleanly.
+        recovery_client = _FakeSyncClient(
+            [{"id": 9101, "stage": "validation", "state": "completed", "assignee": {"id": 33}}]
+        )
+        sync.sync_organization(self.f.project, self.f.pm, client=recovery_client, cooldown_seconds=0)
+        j_unassigned.refresh_from_db()
+        self.assertEqual(j_unassigned.status, JobStatus.PENDING_QC2)
+        self.assertEqual(j_unassigned.qc1_reviewer, self.f.qc1)
+        self.assertEqual(j_unassigned.first_qc1_result, "pass")
+        self.assertEqual(j_unassigned.audit_samples.count(), 1)
+        log = ActivityLog.objects.filter(job=j_unassigned, action="job.status").latest("id")
+        self.assertEqual(log.actor, self.f.qc1)
+        assert isinstance(log.after, dict)
+        self.assertEqual(log.after.get("event"), "qc1.pass")
+
+    def test_new_job_post_qc1_with_issue_gate_disabled_blocks_unverified_and_self_approval(self) -> None:
+        from .sync.state import _finalize_new_synced_job, _new_job
+
+        self.assertFalse(self.f.project.issue_gate_enabled)
+        dual = User.objects.create_user("dual_ann_qc1", password="pw")
+        RoleAssignment.objects.create(user=dual, role=Role.ANNOTATOR, project=self.f.project)
+        RoleAssignment.objects.create(user=dual, role=Role.QC1, project=self.f.project)
+
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=11, cvat_username="a1")
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=33, cvat_username="q1")
+        CvatAccount.objects.create(user=dual, cvat_user_id=44, cvat_username="dual")
+
+        client = _FakeSyncClient(
+            [
+                {"id": 9201, "stage": "validation", "state": "completed", "assignee": None},
+                {"id": 9202, "stage": "acceptance", "state": "completed", "assignee": {"id": 888}},
+                {"id": 9203, "stage": "validation", "state": "completed", "assignee": {"id": 11}},
+                {
+                    "id": 9204,
+                    "stage": "validation",
+                    "state": "completed",
+                    "start_frame": 0,
+                    "stop_frame": 9,
+                    "assignee": {"id": 33},
+                },
+            ]
+        )
+        sync.sync_organization(self.f.project, self.f.pm, client=client, cooldown_seconds=0)
+
+        for blocked_id in (9201, 9202, 9203):
+            held = Job.objects.get(cvat_job_id=blocked_id)
+            self.assertEqual(held.status, JobStatus.QC1_REVIEWING, f"cvat_job_id={blocked_id}")
+            self.assertEqual(held.first_qc1_result, "")
+            self.assertEqual((held.cvat_stage, held.cvat_state), ("validation", "in progress"))
+            self.assertIsNone(held.qc1_reviewer)
+            self.assertEqual(held.audit_samples.count(), 0)
+
+        promoted = Job.objects.get(cvat_job_id=9204)
+        self.assertEqual(promoted.status, JobStatus.PENDING_QC2)
+        self.assertEqual(promoted.first_qc1_result, "pass")
+        self.assertEqual((promoted.cvat_stage, promoted.cvat_state), ("validation", "completed"))
+        self.assertEqual(promoted.qc1_reviewer, self.f.qc1)
+        self.assertEqual(promoted.audit_samples.count(), 1)
+
+        # Direct _new_job + _finalize_new_synced_job self-approval block when issue_gate_enabled=False
+        self_payload = CvatJobPayload.model_validate(
+            {
+                "id": 9205,
+                "type": "annotation",
+                "stage": "validation",
+                "state": "completed",
+                "assignee": {"id": 44, "username": "dual"},
+            }
+        )
+        new_self_job = _new_job(
+            self.f.project,
+            self.f.dataset,
+            self.f.batch,
+            self_payload,
+            {44: dual},
+            {self.f.ann1.pk, dual.pk},
+        )
+        self.assertEqual(new_self_job.status, JobStatus.QC1_REVIEWING)
+        self.assertEqual(new_self_job.first_qc1_result, "")
+        self.assertEqual((new_self_job.cvat_stage, new_self_job.cvat_state), ("validation", "in progress"))
+        new_self_job.annotator = dual
+        new_self_job.save()
+        _finalize_new_synced_job(
+            new_self_job,
+            project=self.f.project,
+            batch=self.f.batch,
+            cvat_job=self_payload,
+            actor=None,
+            note="Test self-approval",
+            linked={44: dual},
+        )
+        new_self_job.refresh_from_db()
+        self.assertEqual(new_self_job.status, JobStatus.QC1_REVIEWING)
+        self.assertEqual(new_self_job.first_qc1_result, "")
+        self.assertEqual((new_self_job.cvat_stage, new_self_job.cvat_state), ("validation", "in progress"))
+        self.assertIsNone(new_self_job.qc1_reviewer)
+        self.assertEqual(new_self_job.audit_samples.count(), 0)
+
+    def test_sync_organizations_view_isolates_pm_from_worker_orgs(self) -> None:
+        CvatAccount.objects.create(user=self.f.pm, cvat_user_id=701, cvat_username="pm_org_a")
+        self.f.project.cvat_synced_at = timezone.now()
+        self.f.project.save(update_fields=["cvat_synced_at"])
+
+        org_b_pm = User.objects.create_user("org_b_pm", password="pw")
+        CvatAccount.objects.create(user=org_b_pm, cvat_user_id=702, cvat_username="org_b_pm")
+        org_b = Project.objects.create(
+            name="Org B Original",
+            cvat_org_id=80,
+            cvat_org_slug="org-b",
+            cvat_synced_at=None,
+        )
+        RoleAssignment.objects.create(
+            user=org_b_pm,
+            role=Role.PROJECT_MANAGER,
+            project=org_b,
+            is_cvat_managed=True,
+        )
+        initial_pm_version = org_b_pm.token_version
+
+        org_projects_called: list[int] = []
+
+        class _MultiOrgClient:
+            def __init__(self, **kwargs: Any) -> None:
+                pass
+
+            def list_organizations(self) -> list[dict[str, Any]]:
+                return [
+                    {"id": 70, "slug": "org-a", "name": "Org A Updated"},
+                    {"id": 80, "slug": "org-b-hijacked", "name": "Org B Hijacked"},
+                    {"id": 90, "slug": "org-c", "name": "Org C Supervisor Only"},
+                ]
+
+            def list_memberships(self, org_id: int) -> list[dict[str, Any]]:
+                return {
+                    70: [{"user": {"id": 701}, "role": "owner", "is_active": True}],
+                    # org_b_pm is intentionally absent from Org B's owner list so any accidental sync would revoke it.
+                    80: [{"user": {"id": 701}, "role": "worker", "is_active": True}],
+                    90: [
+                        {"user": {"id": 702}, "role": "owner", "is_active": True},
+                        {"user": {"id": 701}, "role": "supervisor", "is_active": True},
+                    ],
+                }[org_id]
+
+            def list_org_projects(self, org_id: int) -> list[dict[str, Any]]:
+                org_projects_called.append(org_id)
+                return [{"id": 9000 + org_id, "name": f"Proj {org_id}"}]
+
+            def list_project_tasks(self, project_id: int) -> list[dict[str, Any]]:
+                return []
+
+            def close(self) -> None:
+                pass
+
+        with patch("cvat_integration.sync.CvatClient", _MultiOrgClient):
+            res = self.f.client(self.f.pm).post("/api/cvat/sync-organizations/", {}, format="json")
+
+        self.assertEqual(res.status_code, 200, res.data)
+        self.f.project.refresh_from_db()
+        org_b.refresh_from_db()
+        org_b_pm.refresh_from_db()
+
+        # Org A (PM is owner) synced cleanly.
+        self.assertEqual(self.f.project.name, "Org A Updated")
+        self.assertEqual(res.data["updated"], ["Org A Updated"])
+
+        # Org B (PM is only worker) must be completely untouched.
+        self.assertEqual(org_b.name, "Org B Original")
+        self.assertEqual(org_b.cvat_org_slug, "org-b")
+        self.assertIsNone(org_b.cvat_synced_at)
+        self.assertTrue(
+            RoleAssignment.objects.filter(
+                user=org_b_pm, role=Role.PROJECT_MANAGER, project=org_b, is_cvat_managed=True
+            ).exists()
+        )
+        self.assertEqual(org_b_pm.token_version, initial_pm_version)
+        self.assertFalse(RoleAssignment.objects.filter(user=self.f.pm, project=org_b).exists())
+        self.assertNotIn(80, org_projects_called)
+        self.assertEqual(org_b.datasets.count(), 0)
+        self.assertEqual(res.data["pm_removed"], [])
+        self.assertEqual(res.data["members_added"], [])
+
+        # Org C (PM is only supervisor) must not be created.
+        self.assertFalse(Project.objects.filter(cvat_org_id=90).exists())
+
+    def test_cvat_link_grants_self_annotator_on_worker_org_without_mutating_org_and_preserves_pm_sync(self) -> None:
+        org_b_pm = User.objects.create_user("link_org_b_pm", password="pw")
+        other_worker = User.objects.create_user("link_other_worker", password="pw")
+        other_owner = User.objects.create_user("link_other_owner", password="pw")
+        linking_worker = User.objects.create_user("linking_worker", password="pw")
+        existing_qc1_user = User.objects.create_user("existing_qc1_org_b", password="pw")
+        dual_owner_worker = User.objects.create_user("dual_owner_worker", password="pw")
+
+        CvatAccount.objects.create(user=org_b_pm, cvat_user_id=801, cvat_username="org_b_pm")
+        CvatAccount.objects.create(user=other_worker, cvat_user_id=804, cvat_username="other_worker")
+        CvatAccount.objects.create(user=other_owner, cvat_user_id=805, cvat_username="other_owner")
+
+        org_b = Project.objects.create(
+            name="Org B Original",
+            cvat_org_id=80,
+            cvat_org_slug="org-b",
+            cvat_synced_at=None,
+        )
+        RoleAssignment.objects.create(
+            user=org_b_pm,
+            role=Role.PROJECT_MANAGER,
+            project=org_b,
+            is_cvat_managed=True,
+        )
+        RoleAssignment.objects.create(user=existing_qc1_user, role=Role.QC1, project=org_b)
+        initial_pm_version = org_b_pm.token_version
+
+        org_projects_called: list[int] = []
+        tokens = {
+            "tok-worker": {"id": 802, "username": "cvat_worker"},
+            "tok-qc1": {"id": 803, "username": "cvat_qc1_b"},
+            "tok-dual": {"id": 806, "username": "cvat_dual"},
+        }
+
+        class _LinkFlowCvatClient:
+            def __init__(self, token: str | None = None, **kwargs: Any) -> None:
+                self.token = token
+
+            def get_self(self) -> dict[str, Any]:
+                assert self.token in tokens
+                return tokens[self.token]
+
+            def list_organizations(self) -> list[dict[str, Any]]:
+                return [
+                    {"id": 80, "slug": "org-b-renamed", "name": "Org B Renamed"},
+                    {"id": 90, "slug": "org-c-uncreated", "name": "Org C Uncreated"},
+                    {"id": 95, "slug": "org-d-owned", "name": "Org D Owned"},
+                ]
+
+            def list_memberships(self, org_id: int) -> list[dict[str, Any]]:
+                return {
+                    80: [
+                        # org_b_pm omitted to prove worker link never revokes stale CVAT-managed PMs.
+                        {"user": {"id": 802}, "role": "worker", "is_active": True},
+                        {"user": {"id": 803}, "role": "worker", "is_active": True},
+                        {"user": {"id": 804}, "role": "worker", "is_active": True},
+                        {"user": {"id": 806}, "role": "worker", "is_active": True},
+                    ],
+                    90: [
+                        {"user": {"id": 805}, "role": "owner", "is_active": True},
+                        {"user": {"id": 802}, "role": "worker", "is_active": True},
+                    ],
+                    95: [
+                        {"user": {"id": 806}, "role": "owner", "is_active": True},
+                    ],
+                }[org_id]
+
+            def list_org_projects(self, org_id: int) -> list[dict[str, Any]]:
+                org_projects_called.append(org_id)
+                return [{"id": 9500 + org_id, "name": f"CVAT Project {org_id}"}]
+
+            def list_project_tasks(self, project_id: int) -> list[dict[str, Any]]:
+                return [{"id": 9600 + project_id, "name": "Task 1"}]
+
+            def list_task_jobs(self, task_id: int) -> list[dict[str, Any]]:
+                return [{"id": 9700 + task_id, "type": "annotation", "stage": "annotation", "state": "new"}]
+
+            def set_job_assignee(self, job_id: int, cvat_user_id: int | None) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
+
+        with (
+            patch("cvat_integration.views.CvatClient", _LinkFlowCvatClient),
+            patch("cvat_integration.sync.CvatClient", _LinkFlowCvatClient),
+            patch("cvat_integration.assignee.CvatClient", _LinkFlowCvatClient),
+            patch("cvat_integration.membership.CvatClient", _LinkFlowCvatClient),
+        ):
+            # 1. Pure worker links -> gets ONLY self Role.ANNOTATOR on existing Org B, zero org mutation.
+            res_worker = self.f.client(linking_worker).post("/api/cvat/link/", {"token": "tok-worker"}, format="json")
+            self.assertEqual(res_worker.status_code, 200, res_worker.data)
+            self.assertEqual(
+                set(RoleAssignment.objects.filter(user=linking_worker, project=org_b).values_list("role", flat=True)),
+                {Role.ANNOTATOR},
+            )
+            self.assertEqual(
+                res_worker.data["organizations"],
+                {
+                    "created": [],
+                    "updated": [],
+                    "pm_added": [],
+                    "pm_removed": [],
+                    "members_added": [{"organization": "Org B Original", "user": linking_worker.username}],
+                    "waiting": [],
+                },
+            )
+            org_b.refresh_from_db()
+            org_b_pm.refresh_from_db()
+            self.assertEqual(org_b.name, "Org B Original")
+            self.assertEqual(org_b.cvat_org_slug, "org-b")
+            self.assertIsNone(org_b.cvat_synced_at)
+            self.assertTrue(
+                RoleAssignment.objects.filter(
+                    user=org_b_pm, role=Role.PROJECT_MANAGER, project=org_b, is_cvat_managed=True
+                ).exists()
+            )
+            self.assertEqual(org_b_pm.token_version, initial_pm_version)
+            self.assertFalse(RoleAssignment.objects.filter(user=other_worker, project=org_b).exists())
+            self.assertFalse(Project.objects.filter(cvat_org_id=90).exists())
+            self.assertNotIn(80, org_projects_called)
+            self.assertEqual(org_b.datasets.count(), 0)
+
+            # 2. Existing QC1 member on Org B linking as CVAT worker keeps Role.QC1 without adding Role.ANNOTATOR.
+            res_qc1 = self.f.client(existing_qc1_user).post("/api/cvat/link/", {"token": "tok-qc1"}, format="json")
+            self.assertEqual(res_qc1.status_code, 200, res_qc1.data)
+            self.assertEqual(
+                set(
+                    RoleAssignment.objects.filter(user=existing_qc1_user, project=org_b).values_list("role", flat=True)
+                ),
+                {Role.QC1},
+            )
+            self.assertEqual(res_qc1.data["organizations"]["members_added"], [])
+
+            # 3. User who is owner of Org D AND worker of Org B gets full sync on Org D, self-only on Org B.
+            res_dual = self.f.client(dual_owner_worker).post("/api/cvat/link/", {"token": "tok-dual"}, format="json")
+            self.assertEqual(res_dual.status_code, 200, res_dual.data)
+            org_d = Project.objects.get(cvat_org_id=95)
+            self.assertEqual(org_d.name, "Org D Owned")
+            self.assertIsNotNone(org_d.cvat_synced_at)
+            self.assertEqual(
+                set(RoleAssignment.objects.filter(user=dual_owner_worker, project=org_d).values_list("role", flat=True)),
+                {Role.PROJECT_MANAGER},
+            )
+            self.assertIn(95, org_projects_called)
+            self.assertEqual(org_d.datasets.count(), 1)
+            self.assertEqual(org_d.jobs.count(), 1)
+
+            # Org B still completely unmutated except dual_owner_worker's own Role.ANNOTATOR.
+            org_b.refresh_from_db()
+            self.assertEqual(org_b.name, "Org B Original")
+            self.assertIsNone(org_b.cvat_synced_at)
+            self.assertNotIn(80, org_projects_called)
+            self.assertEqual(
+                set(RoleAssignment.objects.filter(user=dual_owner_worker, project=org_b).values_list("role", flat=True)),
+                {Role.ANNOTATOR},
+            )
+            self.assertTrue(
+                RoleAssignment.objects.filter(
+                    user=org_b_pm, role=Role.PROJECT_MANAGER, project=org_b, is_cvat_managed=True
+                ).exists()
+            )

@@ -122,14 +122,37 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
             .select_related("job", "batch")
             .order_by("-is_pinned_pending", "-created_at", "-id")[:40]
         )
+
+        due_items: list[dict[str, Any]] = []
+        if not is_pm:
+            notified_deadline_job_ids = {
+                n.job_id
+                for n in persisted
+                if n.category == UserNotification.Category.DEADLINE and n.job_id and n.is_pinned_pending
+            }
+            due_items = build_dynamic_deadline_items(
+                self.project,
+                user,
+                has_cap=self.has_cap,
+                now=now,
+                exclude_job_ids=notified_deadline_job_ids,
+            )
+
         sample_by_job: dict[int, tuple[int, int]] = {}
         if can_audit:
-            for jid, aid, sid in (
-                AuditSample.objects.filter(audit__project=self.project, auditor=user)
-                .order_by("id")
-                .values_list("job_id", "audit_id", "id")
-            ):
-                sample_by_job[jid] = (aid, sid)
+            job_ids = {n.job_id for n in persisted if n.job_id is not None}
+            job_ids.update(int(due["job_id"]) for due in due_items if due.get("job_id") is not None)
+            if job_ids:
+                for jid, aid, sid in (
+                    AuditSample.objects.filter(
+                        audit__project=self.project,
+                        auditor=user,
+                        job_id__in=job_ids,
+                    )
+                    .order_by("id")
+                    .values_list("job_id", "audit_id", "id")
+                ):
+                    sample_by_job[jid] = (aid, sid)
 
         if is_pm:
             items = build_project_alerts(self.project, for_pm=True)
@@ -172,18 +195,7 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
             return Response(items[:50])
 
         items: list[dict[str, Any]] = []
-        notified_deadline_job_ids = {
-            n.job_id
-            for n in persisted
-            if n.category == UserNotification.Category.DEADLINE and n.job_id and n.is_pinned_pending
-        }
-        for due in build_dynamic_deadline_items(
-            self.project,
-            user,
-            has_cap=self.has_cap,
-            now=now,
-            exclude_job_ids=notified_deadline_job_ids,
-        ):
+        for due in due_items:
             items.append(
                 {
                     "key": due["id"],

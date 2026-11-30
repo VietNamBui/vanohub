@@ -214,7 +214,7 @@ def sync_organizations_view(request: Request) -> Response:
     """POST /api/cvat/sync-organizations/ — kéo CVAT organization (và vai trò thành viên) về VanoHub.
 
     Superuser đồng bộ toàn hệ thống; PM thông thường chỉ đồng bộ các CVAT organization mà tài khoản
-    CVAT đã liên kết của chính mình là thành viên (tránh side-effect sang organization khác).
+    CVAT đã liên kết của chính mình giữ vai trò Owner / Maintainer (tránh side-effect sang organization khác).
     """
     user = cast(User, request.user)
     if not user.is_pm():
@@ -229,7 +229,7 @@ def sync_organizations_view(request: Request) -> Response:
         result = (
             sync_organizations(user)
             if only_cvat_user_id is None
-            else sync_organizations(user, only_cvat_user_id=only_cvat_user_id)
+            else sync_organizations(user, only_cvat_user_id=only_cvat_user_id, require_pm_role=True)
         )
         return Response(_filter_sync_result_for_user(user, result))
     except CvatError as exc:

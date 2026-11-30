@@ -88,8 +88,16 @@ export default function MembersPage() {
                   <Td><MemberStatusDot status={m.status} /></Td>
                   <Td>{m.held.total}</Td>
                   <Td>
-                    <div className="text-sm">{formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)} {m.kpi.unit === 'object' ? 'object' : 'job'}</div>
-                    <Progress className="mt-1.5 max-w-[150px]" value={m.kpi.percent} tone={m.kpi.percent >= 100 ? 'green' : 'blue'} />
+                    <div className="text-sm">
+                      {m.kpi.target != null
+                        ? `${formatNumber(m.kpi.value)}/${formatNumber(m.kpi.target)} ${m.kpi.unit === 'object' ? 'object' : 'job'}`
+                        : `${formatNumber(m.kpi.value)} ${m.kpi.unit === 'object' ? 'object' : 'job'}`}
+                    </div>
+                    {m.kpi.percent != null ? (
+                      <Progress className="mt-1.5 max-w-[150px]" value={m.kpi.percent} tone={m.kpi.percent >= 100 ? 'green' : 'blue'} />
+                    ) : (
+                      <div className="mt-1 text-xs text-[#6B6B6B]">Chưa đặt chỉ tiêu</div>
+                    )}
                   </Td>
                   <Td className="w-10">
                     {canManage && (

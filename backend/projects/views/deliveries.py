@@ -153,6 +153,9 @@ class DeliveryViewSet(
                 "cl12_status": cl12["status"],
                 "cl12_reasons": cl12["reasons"],
                 "open_critical_errors": cl12["open_critical_errors"],
+                "cl12_measured_samples": cl12.get("measured_samples", 0),
+                "cl12_total_samples": cl12.get("total_decided_samples", 0),
+                "cl12_coverage_pct": cl12.get("coverage_pct"),
                 "ready": (
                     b.status == DataStatus.ACTIVE
                     and b.dataset.status == DataStatus.ACTIVE
