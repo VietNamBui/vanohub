@@ -58,6 +58,14 @@
 - **`BL-AUTH-01` (`AUTH_MODE=cvat`):** Design locked ([`docs/auth-new/README.md`](./auth-new/README.md)); implement `CvatIdentityClient`, disable local password/PAT screens in `cvat` mode, auto-provision/revoke org members via `sync_cvat`, and add `cutover_cvat_auth` CLI.
 - **`BL-AUTH-02` (True Browser SSO & MFA):** Standard OIDC/SAML IdP (Keycloak/Authentik) in front of both CVAT and VanoHub.
 
+### `BL-P2-ARCH` — Deferred v2 Evidence, Readiness & Ledger Hardening (`#2`, `#4`–`#8`)
+> Explicitly deferred out of MVP (`2026-11-30`) to avoid breaking migrations, FE/OpenAPI churn, and `PV04` violations during pilot launch; see accepted MVP residual risks in [`docs/refactoring/decisions.md`](./refactoring/decisions.md).
+1. **Reviewer Content Confirmation & PM Adjudication Queue (`#2`):** Bind authoritative `JobIssue` evidence to an explicit independent reviewer confirmation over an immutable content fingerprint (`imported_unconfirmed → confirmed | modified_after_confirm | disputed | voided`), leveraging stock CVAT `Comment.updated_date > created_date` as a pre-import edit signal without blocking routine typo fixes prematurely.
+2. **`S0` Baseline Snapshots & Per-Actor Attribution (`#4`, `#5`):** Replace the non-identifiable count-delta heuristic (`max(0, A_t - H_{t-1})`) with immutable `S0` baseline snapshots + `BL-P2-T08` per-actor `create|update|delete:shapes/tracks` attribution, fix reassignment high-water attribution across rounds, and keep elapsed workflow intervals strictly separate from provisional active time (`send:working_time`).
+3. **Full CVAT Assignment Readiness & Outage Policy (`#6`):** Graduate `B4-A` visibility (`assignment_sync_status`) to full `R = L ∧ M ∧ A ∧ H ∧ V` pre-start readiness enforcement with explicit PM outage override/lockout controls once live CVAT pilot SLOs are calibrated.
+4. **In-App QC1 Pass/Reject UI & Inbound Transition Retirement (`#7`):** Ship dedicated in-app QC1 Pass/Reject controls (`Qc1JobDrawer.tsx`) and retire inbound CVAT `POST_QC1_CVAT_STATES` (`validation/completed`) auto-approval; preserve `PV04` (verified on `cvat-base`: stock CVAT webhooks lack a unique delivery ID, immutable annotation digest, and separate QC verdict field, so webhooks cannot substitute for VanoHub-owned QC confirmation).
+5. **Immutable Ledger Schema & Archival Governance (`#8`):** Migrate `DailyOutputRecord.job` to nullable `on_delete=SET_NULL` with frozen job/batch/project identity snapshot columns, update four-eyes queries (`backend/quality/qc1.py`, `backend/quality/qc2.py`) for nullable `job_id`, retire mutable `legacy_objects` fallback in `analytics/views/pm.py` after cutoff/backfill, and implement retention/GDPR archival rules (`PQ05`).
+
 ---
 
 ## 3. Cleanup & Documentation Debt

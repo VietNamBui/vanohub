@@ -3034,3 +3034,97 @@ class TrackBAnalyticsTests(TestCase):
         self.assertEqual(cl_ov["edge_rate"]["value"], 50.0)
         for key in ("quality_cl", "edge_rate", "defect_error_rate", "defect_rate_by_severity"):
             self.assertTrue(cl_ov[key]["evidence_overflow"])
+
+    def test_zero_checked_object_count_empty_population_and_overflow_cl12(self) -> None:
+        from analytics.kpi import evaluate_single_batch_cl12
+        from analytics.metrics import _qc2_quality_metrics_for_sample_ids
+        from projects.models import Batch
+
+        self.f.project.quality_cl_threshold = Decimal("95.0")
+        self.f.project.defect_rate_threshold = Decimal("5.0")
+        self.f.project.save(update_fields=["quality_cl_threshold", "defect_rate_threshold"])
+        now = timezone.now()
+
+        # 1. 100%-measured empty CVAT batch (checked_object_count=0, 0 errors): value=None, empty_measured_population=True, CL12=pass.
+        b_empty = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Empty-0")
+        j_empty = self.f.job(
+            batch=b_empty, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9750
+        )
+        s_empty = ensure_qc2_sample(j_empty)
+        assert s_empty is not None
+        AuditSample.objects.filter(pk=s_empty.pk).update(
+            result=AuditSample.Result.PASS,
+            checked_object_count=0,
+            reviewed_by=self.f.qc2,
+            reviewed_at=now,
+        )
+        cl_empty = _qc2_quality_metrics_for_sample_ids([s_empty.id])
+        for key in ("quality_cl", "edge_rate", "defect_error_rate", "defect_rate_by_severity"):
+            self.assertIsNone(cl_empty[key]["value"])
+            self.assertEqual(cl_empty[key]["status"], "pending_definition")
+            self.assertEqual(cl_empty[key]["checked_objects"], 0)
+            self.assertFalse(cl_empty[key]["evidence_overflow"])
+            self.assertTrue(cl_empty[key]["empty_measured_population"])
+
+        gate_empty = evaluate_single_batch_cl12(self.f.project, b_empty.id)
+        self.assertEqual(gate_empty["status"], "pass")
+        self.assertEqual(gate_empty["reasons"], [])
+        self.assertIsNone(gate_empty["quality_cl"])
+        self.assertIsNone(gate_empty["defect_error_rate"])
+        self.assertEqual(gate_empty["coverage_pct"], 100.0)
+
+        # 2. Mixed CVAT batch (sample 1: checked=0, sample 2: checked=None) -> remains pending with incomplete_sample_coverage.
+        b_mixed = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Empty-Mixed")
+        j_m1 = self.f.job(
+            batch=b_mixed, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9751
+        )
+        j_m2 = self.f.job(
+            batch=b_mixed, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=5, cvat_job_id=9752
+        )
+        s_m1 = ensure_qc2_sample(j_m1)
+        s_m2 = ensure_qc2_sample(j_m2)
+        assert s_m1 is not None and s_m2 is not None
+        AuditSample.objects.filter(pk=s_m1.pk).update(
+            result=AuditSample.Result.PASS, checked_object_count=0, reviewed_by=self.f.qc2, reviewed_at=now
+        )
+        AuditSample.objects.filter(pk=s_m2.pk).update(
+            result=AuditSample.Result.PASS, checked_object_count=None, reviewed_by=self.f.qc2, reviewed_at=now
+        )
+        gate_mixed = evaluate_single_batch_cl12(self.f.project, b_mixed.id)
+        self.assertEqual(gate_mixed["status"], "pending")
+        self.assertTrue(any(r["code"] == "incomplete_sample_coverage" for r in gate_mixed["reasons"]))
+
+        # 3. Zero checked objects with non-missing FAIL error -> evidence_overflow=True, CL12=fail.
+        b_bad = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Empty-Overflow")
+        j_bad = self.f.job(
+            batch=b_bad, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9753
+        )
+        s_bad = ensure_qc2_sample(j_bad)
+        assert s_bad is not None
+        AuditSample.objects.filter(pk=s_bad.pk).update(
+            result=AuditSample.Result.REJECT, checked_object_count=0, reviewed_by=self.f.qc2, reviewed_at=now
+        )
+        ReviewError.objects.create(
+            job=j_bad,
+            audit_sample=s_bad,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s_bad.frames[0],
+            cvat_object_id=42,
+            is_missing_object=False,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+        )
+        cl_bad = _qc2_quality_metrics_for_sample_ids([s_bad.id])
+        for key in ("quality_cl", "edge_rate", "defect_error_rate", "defect_rate_by_severity"):
+            self.assertIsNone(cl_bad[key]["value"])
+            self.assertEqual(cl_bad[key]["status"], "pending_definition")
+            self.assertTrue(cl_bad[key]["evidence_overflow"])
+            self.assertFalse(cl_bad[key]["empty_measured_population"])
+        self.assertEqual(cl_bad["quality_cl"]["fail_objects"], 1)
+        self.assertEqual(cl_bad["defect_rate_by_severity"]["major_count"], 1)
+
+        gate_bad = evaluate_single_batch_cl12(self.f.project, b_bad.id)
+        self.assertEqual(gate_bad["status"], "fail")
+        self.assertTrue(any(r["code"] == "inconsistent_zero_population_errors" for r in gate_bad["reasons"]))

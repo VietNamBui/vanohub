@@ -552,6 +552,17 @@ def _evaluate_cl12(
             "message": f"Còn {open_critical} lỗi nghiêm trọng chưa xử lý",
         })
 
+    if (
+        bool(q_metric.get("evidence_overflow"))
+        and q_metric.get("checked_objects") == 0
+        and int(q_metric.get("fail_objects") or 0) > 0
+    ):
+        zero_pop_fails = int(q_metric.get("fail_objects") or 0)
+        reasons.append({
+            "code": "inconsistent_zero_population_errors",
+            "message": f"Có {zero_pop_fails} lỗi FAIL trên mẫu đo 0 cuboid (dữ liệu đối chiếu không nhất quán)",
+        })
+
     has_fail = bool(reasons)
     incomplete_cvat_coverage = (
         (q_thresh is not None or d_thresh is not None)
@@ -564,9 +575,21 @@ def _evaluate_cl12(
             "message": f"Mới đo được {cvat_measured_samples}/{cvat_decided_samples} mẫu QC2 CVAT",
         })
 
+    is_valid_empty_population = bool(
+        not incomplete_cvat_coverage
+        and measured_samples > 0
+        and measured_samples == total_decided_samples
+        and q_metric.get("empty_measured_population") is True
+        and not q_metric.get("evidence_overflow")
+    )
     has_pending = (
-        (q_thresh is not None and q_metric.get("status") != "ok")
-        or (d_thresh is not None and d_metric.get("status") != "ok")
+        (
+            not is_valid_empty_population
+            and (
+                (q_thresh is not None and q_metric.get("status") != "ok")
+                or (d_thresh is not None and d_metric.get("status") != "ok")
+            )
+        )
         or incomplete_cvat_coverage
     )
     if has_fail:

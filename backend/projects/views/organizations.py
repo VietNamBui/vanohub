@@ -1,6 +1,7 @@
 import inspect
 from typing import Any, cast
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Prefetch, Q
 from django.utils import timezone
@@ -461,14 +462,17 @@ class ProjectCvatOutboxRetryView(ProjectScopedViewMixin, APIView):
                     target=self.project,
                     after={"retried": len(retried_ids), "job_ids": retry_job_ids},
                 )
-                on_commit_jobs = list(retry_job_ids[:20])
-                transaction.on_commit(
-                    lambda: drain_cvat_outbox_quietly(
-                        job_ids=on_commit_jobs,
-                        batch_limit=20,
-                        timeout=5,
-                        max_duration_seconds=3.0,
+                limit = int(getattr(settings, "CVAT_OUTBOX_ON_COMMIT_LIMIT", 0))
+                if limit > 0:
+                    on_commit_jobs = list(retry_job_ids[:limit])
+                    timeout = int(getattr(settings, "CVAT_OUTBOX_ON_COMMIT_TIMEOUT", 5))
+                    transaction.on_commit(
+                        lambda: drain_cvat_outbox_quietly(
+                            job_ids=on_commit_jobs,
+                            batch_limit=limit,
+                            timeout=timeout,
+                            max_duration_seconds=3.0,
+                        )
                     )
-                )
 
         return Response({"retried": len(retried_ids), "outbox_ids": retried_ids, "job_ids": retry_job_ids})

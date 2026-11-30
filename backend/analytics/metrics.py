@@ -221,7 +221,50 @@ def _build_qc2_quality_metrics(
 
     gt_denom = denom + fail_missing + edge_missing
     if gt_denom <= 0:
-        return _pending_qc2_quality_metrics()
+        evidence_overflow = bool(total_fail + total_edge > 0)
+        empty_measured_population = bool(total_fail == 0 and total_edge == 0)
+        return {
+            "quality_cl": _metric(
+                None,
+                status="pending_definition",
+                formula="Chờ định nghĩa phân loại Cuboid Pass / Edge / Fail trên các frame được kiểm (CL11).",
+                passed_objects=0,
+                edge_objects=total_edge,
+                fail_objects=total_fail,
+                checked_objects=0,
+                evidence_overflow=evidence_overflow,
+                empty_measured_population=empty_measured_population,
+            ),
+            "edge_rate": _metric(
+                None,
+                status="pending_definition",
+                formula="Chờ dữ liệu cuboid đã kiểm (Edge %).",
+                edge_objects=total_edge,
+                checked_objects=0,
+                evidence_overflow=evidence_overflow,
+                empty_measured_population=empty_measured_population,
+            ),
+            "defect_error_rate": _metric(
+                None,
+                status="pending_definition",
+                formula="Chờ định nghĩa mẫu số cuboid trên các frame được kiểm (CL02).",
+                fail_objects=total_fail,
+                checked_objects=0,
+                evidence_overflow=evidence_overflow,
+                empty_measured_population=empty_measured_population,
+            ),
+            "defect_rate_by_severity": _metric(
+                None,
+                status="pending_definition",
+                formula="Chờ định nghĩa mẫu số cuboid theo mức độ trên các frame được kiểm (CL05).",
+                minor_count=sev_counts[Severity.MINOR.value],
+                major_count=sev_counts[Severity.MAJOR.value],
+                critical_count=sev_counts[Severity.CRITICAL.value],
+                checked_objects=0,
+                evidence_overflow=evidence_overflow,
+                empty_measured_population=empty_measured_population,
+            ),
+        }
 
     pass_objects = max(0, gt_denom - total_fail - total_edge)
     evidence_overflow = bool(total_fail + total_edge > gt_denom)

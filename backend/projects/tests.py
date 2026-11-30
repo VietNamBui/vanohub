@@ -2541,3 +2541,225 @@ class NotificationMatrixUpdateTests(TestCase):
         self.assertEqual(res.data["all_count"], 70)
         self.assertEqual(res.data["unread_count"], 62)
         self.assertLessEqual(len(res.data["items"]), 50)
+
+
+class MvpHardeningRegressionTests(TestCase):
+    """Hồi quy cho các lớp bảo vệ MVP: outbox retry worker-first, mẫu đo 0 cuboid, và DL06 Django Admin."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("MVPH")
+        self.pm = self.f.client(self.f.pm)
+
+    def test_cvat_outbox_retry_respects_on_commit_limit_setting(self) -> None:
+        from django.conf import settings
+        from django.test import override_settings
+
+        from cvat_integration.models import CvatAssigneeOutbox
+
+        self.assertEqual(settings.CVAT_OUTBOX_ON_COMMIT_LIMIT, 0)
+        job1 = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=9801)
+        dead1 = CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=job1,
+            cvat_job_id=9801,
+            target_holder=self.f.ann1,
+            target_cvat_user_id=201,
+            status=CvatAssigneeOutbox.Status.DEAD,
+            attempts=10,
+            last_error="503 timeout",
+        )
+
+        # Default CVAT_OUTBOX_ON_COMMIT_LIMIT=0: resets DEAD -> PENDING for scheduled worker without inline drain.
+        with (
+            patch("projects.views.organizations.drain_cvat_outbox_quietly") as mock_drain,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            res_default = self.pm.post(self.f.url("cvat-outbox/retry/"), {}, format="json")
+        self.assertEqual(res_default.status_code, 200, res_default.data)
+        self.assertEqual(res_default.data["retried"], 1)
+        dead1.refresh_from_db()
+        self.assertEqual((dead1.status, dead1.attempts), (CvatAssigneeOutbox.Status.PENDING, 0))
+        mock_drain.assert_not_called()
+
+        # Explicit opt-in CVAT_OUTBOX_ON_COMMIT_LIMIT=20 still drains on commit.
+        job2 = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann2, cvat_job_id=9802)
+        dead2 = CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=job2,
+            cvat_job_id=9802,
+            target_holder=self.f.ann2,
+            target_cvat_user_id=202,
+            status=CvatAssigneeOutbox.Status.DEAD,
+            attempts=10,
+            last_error="502 bad gateway",
+        )
+        with (
+            override_settings(CVAT_OUTBOX_ON_COMMIT_LIMIT=20, CVAT_OUTBOX_ON_COMMIT_TIMEOUT=7),
+            patch("projects.views.organizations.drain_cvat_outbox_quietly") as mock_drain_enabled,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            res_enabled = self.pm.post(self.f.url("cvat-outbox/retry/"), {"outbox_ids": [dead2.pk]}, format="json")
+        self.assertEqual(res_enabled.status_code, 200, res_enabled.data)
+        self.assertEqual(res_enabled.data["retried"], 1)
+        dead2.refresh_from_db()
+        self.assertEqual((dead2.status, dead2.attempts), (CvatAssigneeOutbox.Status.PENDING, 0))
+        mock_drain_enabled.assert_called_once_with(
+            job_ids=[job2.pk],
+            batch_limit=20,
+            timeout=7,
+            max_duration_seconds=3.0,
+        )
+
+    def test_delivery_cl12_empty_measured_population_and_zero_denom_overflow(self) -> None:
+        from decimal import Decimal
+
+        from quality.models import ErrorVerdict, ReviewError, ReviewStage
+
+        self.f.project.quality_cl_threshold = Decimal("95.0")
+        self.f.project.defect_rate_threshold = Decimal("5.0")
+        self.f.project.save(update_fields=["quality_cl_threshold", "defect_rate_threshold"])
+        now = timezone.now()
+
+        # 1. 100%-measured CVAT batch with 0 cuboids & 0 errors -> CL12=pass, delivers without override reason.
+        b_empty = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Empty-Deliver")
+        j_empty = self.f.job(
+            batch=b_empty, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9811
+        )
+        s_empty = ensure_qc2_sample(j_empty)
+        assert s_empty is not None
+        AuditSample.objects.filter(pk=s_empty.pk).update(
+            result=AuditSample.Result.PASS,
+            checked_object_count=0,
+            reviewed_by=self.f.qc2,
+            reviewed_at=now,
+        )
+        j_empty.status = JobStatus.APPROVED
+        j_empty.save(update_fields=["status"])
+
+        cands = self.pm.get(self.f.url("deliveries/candidates/")).data
+        row_empty = next(r for r in cands if r["batch"] == b_empty.id)
+        self.assertEqual(row_empty["cl12_status"], "pass")
+        self.assertFalse(row_empty["cl12_requires_override"])
+        self.assertTrue(row_empty["ready"])
+
+        res_empty = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": b_empty.id, "recipient": "Client Empty", "output_path": "s3://empty"},
+            format="json",
+        )
+        self.assertEqual(res_empty.status_code, 201, res_empty.data)
+        self.assertEqual(res_empty.data["note"], "")
+
+        # 2. Mixed CVAT batch (0 + None) -> CL12=pending + requires cl12_override_reason.
+        b_mixed = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Mixed-0-None")
+        j_m1 = self.f.job(
+            batch=b_mixed, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9812
+        )
+        j_m2 = self.f.job(
+            batch=b_mixed, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=5, cvat_job_id=9813
+        )
+        s_m1 = ensure_qc2_sample(j_m1)
+        s_m2 = ensure_qc2_sample(j_m2)
+        assert s_m1 is not None and s_m2 is not None
+        for sample, job, count in ((s_m1, j_m1, 0), (s_m2, j_m2, None)):
+            AuditSample.objects.filter(pk=sample.pk).update(
+                result=AuditSample.Result.PASS,
+                checked_object_count=count,
+                reviewed_by=self.f.qc2,
+                reviewed_at=now,
+            )
+            job.status = JobStatus.APPROVED
+            job.save(update_fields=["status"])
+
+        res_mixed = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": b_mixed.id, "recipient": "Client Mixed", "output_path": "s3://mixed"},
+            format="json",
+        )
+        self.assertEqual(res_mixed.status_code, 400)
+        self.assertIn("cl12_override_reason", res_mixed.data)
+
+        # 3. Zero checked objects with non-missing FAIL -> CL12=fail, hard-blocked even with override reason.
+        b_overflow = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Zero-Overflow")
+        j_ov = self.f.job(
+            batch=b_overflow, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9814
+        )
+        s_ov = ensure_qc2_sample(j_ov)
+        assert s_ov is not None
+        AuditSample.objects.filter(pk=s_ov.pk).update(
+            result=AuditSample.Result.PASS,
+            checked_object_count=0,
+            reviewed_by=self.f.qc2,
+            reviewed_at=now,
+        )
+        ReviewError.objects.create(
+            job=j_ov,
+            audit_sample=s_ov,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s_ov.frames[0],
+            cvat_object_id=77,
+            is_missing_object=False,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+        )
+        j_ov.status = JobStatus.APPROVED
+        j_ov.save(update_fields=["status"])
+
+        res_ov = self.pm.post(
+            self.f.url("deliveries/"),
+            {
+                "batch": b_overflow.id,
+                "recipient": "Client Overflow",
+                "output_path": "s3://overflow",
+                "cl12_override_reason": "Thử vượt cổng khi có lỗi trên mẫu 0 cuboid",
+            },
+            format="json",
+        )
+        self.assertEqual(res_ov.status_code, 400)
+        self.assertIn("CL12", str(res_ov.data))
+
+    def test_django_admin_disables_hard_delete_for_operational_and_audit_models(self) -> None:
+        from django.contrib import admin
+        from django.test import RequestFactory
+
+        from projects.models import Delivery
+        from quality.admin import AuditSampleInline
+        from quality.models import ErrorCategory, ReviewError
+
+        superuser = User.objects.create_superuser("admin_dl06", "admin@example.com", "pw")
+        request = RequestFactory().get("/admin/")
+        request.user = superuser
+
+        guarded_models = (
+            Project,
+            Dataset,
+            Batch,
+            Delivery,
+            ActivityLog,
+            Job,
+            ErrorCategory,
+            Audit,
+            JobIssue,
+            ReviewError,
+        )
+        for model in guarded_models:
+            model_admin = admin.site._registry[model]
+            self.assertFalse(
+                model_admin.has_delete_permission(request),
+                f"{model.__name__} admin must disable delete permission (DL06)",
+            )
+            self.assertNotIn(
+                "delete_selected",
+                model_admin.get_actions(request),
+                f"{model.__name__} admin must exclude delete_selected bulk action (DL06)",
+            )
+
+        activity_admin = admin.site._registry[ActivityLog]
+        self.assertFalse(activity_admin.has_add_permission(request))
+        self.assertFalse(activity_admin.has_change_permission(request))
+
+        audit_inline = AuditSampleInline(Audit, admin.site)
+        self.assertFalse(audit_inline.can_delete)
+        self.assertFalse(audit_inline.has_delete_permission(request))
