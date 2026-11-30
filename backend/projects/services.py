@@ -145,6 +145,10 @@ def release_member_jobs(project: Project, user: User) -> list[int]:
 
 def build_project_alerts(project: Project, *, for_pm: bool = True) -> list[dict[str, Any]]:
     """Tổng hợp danh sách thông báo vận hành theo thời gian thực (tôn trọng notification_prefs)."""
+    from analytics.kpi import evaluate_batch_delivery_cl12
+    from quality.issues import acceptance_blocking_batch_ids
+
+    from .notifications import batch_deadline_impact_map
     from .serializers import notification_prefs
 
     prefs = notification_prefs(project)
@@ -154,35 +158,53 @@ def build_project_alerts(project: Project, *, for_pm: bool = True) -> list[dict[
     items: list[dict[str, Any]] = []
 
     jobs = Job.objects.filter(project=project).select_related("batch", "annotator", "qc1_reviewer")
-    if "overdue" in enabled:
-        for job in jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("deadline")[:15]:
-            code = f"J-{job.cvat_job_id or job.pk}"
-            items.append(
-                {
-                    "key": f"overdue:{job.pk}",
-                    "kind": "overdue",
-                    "title": f"{code} quá hạn",
-                    "subtitle": f"{job.batch.name} · {job.get_status_display()}",
-                    "at": job.deadline or job.updated_at,
-                    "link": {"type": "job", "id": job.pk},
-                }
-            )
+    overdue_jobs = (
+        list(jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("deadline")[:15])
+        if "overdue" in enabled
+        else []
+    )
+    due_soon_jobs = (
+        list(
+            jobs.filter(deadline__gte=now, deadline__lte=soon_cutoff, status__in=OPEN_STATUSES).order_by("deadline")[
+                :10
+            ]
+        )
+        if "due_soon" in enabled
+        else []
+    )
+    impacts = batch_deadline_impact_map(project, [*overdue_jobs, *due_soon_jobs], now)
 
-    if "due_soon" in enabled:
-        for job in jobs.filter(deadline__gte=now, deadline__lte=soon_cutoff, status__in=OPEN_STATUSES).order_by(
-            "deadline"
-        )[:10]:
-            code = f"J-{job.cvat_job_id or job.pk}"
-            items.append(
-                {
-                    "key": f"due_soon:{job.pk}:{job.deadline.date() if job.deadline else ''}",
-                    "kind": "due_soon",
-                    "title": f"{code} sắp đến hạn",
-                    "subtitle": job.batch.name,
-                    "at": job.updated_at,
-                    "link": {"type": "job", "id": job.pk},
-                }
-            )
+    for job in overdue_jobs:
+        code = f"J-{job.cvat_job_id or job.pk}"
+        impact = impacts.get(job.batch_id, "")
+        subtitle = f"{job.batch.name} · {job.get_status_display()}"
+        if impact:
+            subtitle = f"{subtitle} · {impact}"
+        items.append(
+            {
+                "key": f"overdue:{job.pk}",
+                "kind": "overdue",
+                "title": f"{code} quá hạn",
+                "subtitle": subtitle,
+                "at": job.deadline or job.updated_at,
+                "link": {"type": "job", "id": job.pk, "task": job.batch_id},
+            }
+        )
+
+    for job in due_soon_jobs:
+        code = f"J-{job.cvat_job_id or job.pk}"
+        impact = impacts.get(job.batch_id, "")
+        subtitle = f"{job.batch.name} · {impact}" if impact else job.batch.name
+        items.append(
+            {
+                "key": f"due_soon:{job.pk}:{job.deadline.date() if job.deadline else ''}",
+                "kind": "due_soon",
+                "title": f"{code} sắp đến hạn",
+                "subtitle": subtitle,
+                "at": job.updated_at,
+                "link": {"type": "job", "id": job.pk, "task": job.batch_id},
+            }
+        )
 
     if "rework" in enabled:
         for job in jobs.filter(rework_round__gte=project.max_rework_rounds, status__in=OPEN_STATUSES).order_by(
@@ -196,7 +218,7 @@ def build_project_alerts(project: Project, *, for_pm: bool = True) -> list[dict[
                     "title": f"{code} trả về vòng {job.rework_round}",
                     "subtitle": job.batch.name,
                     "at": job.status_changed_at or job.updated_at,
-                    "link": {"type": "job", "id": job.pk},
+                    "link": {"type": "job", "id": job.pk, "task": job.batch_id},
                 }
             )
 
@@ -205,23 +227,44 @@ def build_project_alerts(project: Project, *, for_pm: bool = True) -> list[dict[
         return items[:40]
 
     if "ready" in enabled:
+        pending_sample_batch_ids = set(
+            AuditSample.objects.filter(
+                audit__project=project,
+                result=AuditSample.Result.PENDING,
+            ).values_list("audit__batch_id", flat=True)
+        )
+        issue_blocked_batch_ids = acceptance_blocking_batch_ids(project) if project.issue_gate_enabled else set()
+        ready_candidates: list[tuple[Batch, int]] = []
         for batch in (
-            Batch.objects.filter(project=project, status=DataStatus.ACTIVE)
+            Batch.objects.filter(project=project, status=DataStatus.ACTIVE, dataset__status=DataStatus.ACTIVE)
             .annotate(
                 total=Count("jobs"),
                 approved=Count("jobs", filter=Q(jobs__status=JobStatus.APPROVED)),
+                locked=Count("jobs", filter=Q(jobs__is_locked=True)),
             )
             .filter(total__gt=0)
         ):
             total_jobs = int(getattr(batch, "total", 0) or 0)
             approved_jobs = int(getattr(batch, "approved", 0) or 0)
-            if total_jobs == approved_jobs:
+            locked_jobs = int(getattr(batch, "locked", 0) or 0)
+            if (
+                total_jobs == approved_jobs
+                and locked_jobs == 0
+                and batch.pk not in pending_sample_batch_ids
+                and batch.pk not in issue_blocked_batch_ids
+            ):
+                ready_candidates.append((batch, total_jobs))
+        cl12_by_batch = (
+            evaluate_batch_delivery_cl12(project, [b.pk for b, _ in ready_candidates]) if ready_candidates else {}
+        )
+        for batch, total_jobs in ready_candidates:
+            if cl12_by_batch.get(batch.pk, {}).get("status") != "fail":
                 items.append(
                     {
                         "key": f"ready:{batch.pk}",
                         "kind": "ready",
                         "title": f"{batch.name} sẵn sàng Deliver",
-                        "subtitle": f"{total_jobs} job đã duyệt",
+                        "subtitle": f"{total_jobs} job đã duyệt và đạt cổng bàn giao",
                         "at": batch.last_synced_at or batch.created_at,
                         "link": {"type": "deliver", "id": batch.pk},
                     }

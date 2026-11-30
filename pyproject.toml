@@ -79,6 +79,7 @@ DJANGO_SETTINGS_MODULE = "config.settings"
 pythonpath = [".", "backend"]
 testpaths = ["backend"]
 python_files = ["test_*.py", "*_test.py", "tests.py"]
+addopts = ["-n", "auto"]
 
 [tool.coverage.run]
 branch = true

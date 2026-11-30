@@ -1,14 +1,18 @@
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied
 
 from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField, format_rfc3339_utc
 from accounts.models import Role, User
+from accounts.permissions import Cap, capabilities_for_roles
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
 from projects.models import DataStatus
 from projects.serializers import ActivityLogSerializer
-from quality.models import JobIssue, ReviewError
+from quality.models import AuditSample, JobIssue, ReviewError
+from teams.models import TeamMember
 
 from .models import AnnotatorRequest, Job, JobStatus
 
@@ -328,6 +332,7 @@ class AssignSerializer(serializers.Serializer):
 
 class AssignQc2Serializer(serializers.Serializer):
     auditor = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
+    note = serializers.CharField(allow_blank=True, required=False, default="", max_length=2000)
 
     def validate_auditor(self, value: int) -> User:
         project = self.context["project"]
@@ -482,6 +487,39 @@ class AnnotatorRequestSerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+def check_can_submit_job_request(project: Any, job: Job, user: User, *, req_type: str, caps: AbstractSet[str]) -> None:
+    """Kiểm tra quyền gửi yêu cầu trên job:
+    - error_dispute: chỉ Annotator đang được giao job.
+    - data_issue: Annotator, QC1 phụ trách (hoặc pool QC1 hợp lệ), hoặc QC2 đang giữ mẫu audit trên job.
+    """
+    if req_type == AnnotatorRequest.RequestType.ERROR_DISPUTE:
+        if Cap.ANNOTATE_JOBS not in caps:
+            raise PermissionDenied("Chỉ Annotator mới được gửi phản hồi lỗi.")
+        if job.annotator_id != user.id:
+            raise serializers.ValidationError({"job": "Bạn chỉ có thể gửi yêu cầu trên job được giao cho mình."})
+        return
+
+    if Cap.ANNOTATE_JOBS in caps and job.annotator_id == user.id:
+        return
+    if Cap.PERFORM_QC1 in caps:
+        if job.qc1_reviewer_id == user.id:
+            return
+        if job.qc1_reviewer_id is None and job.status in (JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING):
+            in_team = (
+                job.batch.team_id is None
+                or TeamMember.objects.filter(team_id=job.batch.team_id, user=user).exists()
+            )
+            if in_team:
+                from quality.qc2 import get_stage_history
+
+                ann_ids, _, qc2_ids = get_stage_history(job)
+                if user.id not in (ann_ids | qc2_ids):
+                    return
+    if Cap.PERFORM_AUDIT in caps and AuditSample.objects.filter(job=job, auditor=user).exists():
+        return
+    raise serializers.ValidationError({"job": "Bạn chỉ có thể báo dữ liệu bị chặn trên job mình đang phụ trách."})
+
+
 class AnnotatorRequestCreateSerializer(serializers.Serializer):
     job = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
     review_error = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX, required=False, allow_null=True)
@@ -496,8 +534,13 @@ class AnnotatorRequestCreateSerializer(serializers.Serializer):
         job = Job.objects.select_related("batch", "dataset").filter(pk=attrs["job"], project=project).first()
         if not job:
             raise serializers.ValidationError({"job": "Không tìm thấy job trong organization."})
-        if job.annotator_id != user.id:
-            raise serializers.ValidationError({"job": "Bạn chỉ có thể gửi yêu cầu trên job được giao cho mình."})
+        req_type = attrs["request_type"]
+        caps = (
+            set(capabilities_for_roles([Role.PROJECT_MANAGER]))
+            if getattr(user, "is_superuser", False)
+            else set(capabilities_for_roles(user.get_project_roles(project)))
+        )
+        check_can_submit_job_request(project, job, user, req_type=req_type, caps=caps)
         if job.status in (JobStatus.APPROVED, JobStatus.DELIVERED):
             raise serializers.ValidationError({"job": "Không thể gửi yêu cầu trên job đã duyệt hoặc đã bàn giao."})
         attrs["job_obj"] = job
@@ -512,7 +555,6 @@ class AnnotatorRequestCreateSerializer(serializers.Serializer):
                 raise serializers.ValidationError({"review_error": "Lỗi này đã được gỡ bỏ, không thể phản hồi lại."})
         attrs["review_error_obj"] = review_error
 
-        req_type = attrs["request_type"]
         issue_id = attrs.get("job_issue")
         job_issue = None
         if issue_id is not None:

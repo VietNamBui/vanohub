@@ -26,9 +26,14 @@ from jobs.submissions import record_qc_baseline
 from projects.models import ActivityLog, Batch, UserNotification
 from projects.notifications import (
     notify_assigned,
+    notify_batch_audit_completed,
+    notify_batch_ready_for_delivery,
     notify_escalated,
     notify_pm_rework_unassigned,
+    notify_qc2_audit_assigned,
     notify_rework,
+    notify_unassigned,
+    summarize_review_errors,
 )
 
 from ..issues import acceptance_blocking_issues, materialize_reject_errors
@@ -108,6 +113,8 @@ class AuditViewSet(
         chosen_method = v["method"] or self.project.sampling_method
         chosen_stratify = v["stratify_by"] or self.project.stratify_by
         created: list[Audit] = []
+        assigned_by_audit: list[tuple[Audit, list[Job]]] = []
+        replaced_auditors: list[tuple[Job, User]] = []
         pushed_job_ids: list[int] = []
 
         with transaction.atomic():
@@ -170,6 +177,7 @@ class AuditViewSet(
                             auditor=auditor,
                             created_by=request.user,
                         )
+                    audit_jobs: list[Job] = []
                     for job in jobs_by_batch.get(batch.pk, []):
                         if auditor.pk in four_eyes_conflicts(job) or acceptance_blocking_issues(job):
                             continue
@@ -183,8 +191,11 @@ class AuditViewSet(
                             actor=request.user,
                             audit=audit,
                         )
+                        audit_jobs.append(job)
                         pushed_job_ids.append(job.pk)
                     created.append(audit)
+                    if audit_jobs:
+                        assigned_by_audit.append((audit, audit_jobs))
             else:
                 requested_job_ids = list(dict.fromkeys(v["jobs"]))
                 batch_ids = list(
@@ -200,6 +211,7 @@ class AuditViewSet(
                 pending_samples = {
                     s.job_id: s
                     for s in AuditSample.objects.select_for_update(of=("self",))
+                    .select_related("auditor")
                     .filter(
                         job__project=self.project,
                         job_id__in=requested_job_ids,
@@ -249,6 +261,8 @@ class AuditViewSet(
                     )
                     existing_pending = pending_samples.get(job.pk)
                     if existing_pending is not None:
+                        if existing_pending.auditor is not None and existing_pending.auditor_id != auditor.pk:
+                            replaced_auditors.append((job, existing_pending.auditor))
                         existing_pending.delete()
                     ensure_qc2_sample(
                         job,
@@ -258,9 +272,22 @@ class AuditViewSet(
                     )
                     pushed_job_ids.append(job.pk)
                     created.append(audit)
+                    assigned_by_audit.append((audit, [job]))
 
             if pushed_job_ids:
                 schedule_assignee_push(pushed_job_ids)
+            with timezone.override(app_timezone()):
+                for job, prev_auditor in replaced_auditors:
+                    notify_unassigned(
+                        self.project,
+                        job,
+                        prev_auditor,
+                        role_label="QC2",
+                        reason="Đã tạo đợt audit QC2 mới cho job.",
+                        actor=request.user,
+                    )
+                for audit, audit_jobs in assigned_by_audit:
+                    notify_qc2_audit_assigned(self.project, audit, audit_jobs, auditor, actor=request.user)
             for audit in created:
                 ActivityLog.record(
                     project=self.project,
@@ -294,6 +321,13 @@ class AuditViewSet(
             audit.status = Audit.Status.IN_PROGRESS
             audit.completed_at = None
             audit.save(update_fields=["status", "completed_at"])
+            UserNotification.objects.filter(
+                project=self.project,
+                batch=audit.batch,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url=f"/projects/{self.project.id}/quality/audits/{audit.id}",
+                is_pinned_pending=True,
+            ).update(is_pinned_pending=False)
             ActivityLog.record(
                 project=self.project,
                 actor=request.user,
@@ -441,7 +475,8 @@ class AuditSampleViewSet(
                 category=UserNotification.Category.REVIEW_NEEDED,
                 is_pinned_pending=True,
             ).filter(
-                Q(batch=batch)
+                Q(batch=batch, action_url__contains="/qc2/")
+                | Q(batch=batch, action_url="")
                 | Q(
                     job__isnull=True,
                     batch__isnull=True,
@@ -468,7 +503,7 @@ class AuditSampleViewSet(
             job.status_changed_at = now
             job.save(update_fields=["status", "status_changed_at", "updated_at"])
             record_qc_baseline(job, job.object_count, now)
-            maybe_close(sample.audit)
+            audit_closed = maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
             ActivityLog.record(
@@ -481,6 +516,14 @@ class AuditSampleViewSet(
                 after={"status": JobStatus.APPROVED},
                 note=data["comment"],
             )
+            notify_batch_audit_completed(
+                self.project,
+                job.batch,
+                sample.audit,
+                audit_closed=audit_closed,
+                actor=request.user,
+            )
+            notify_batch_ready_for_delivery(self.project, job.batch, actor=request.user)
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
 
     @extend_schema(request=RejectSerializer, responses={200: AuditSampleSerializer})
@@ -497,6 +540,7 @@ class AuditSampleViewSet(
             now = timezone.now()
             self._finish(sample, AuditSample.Result.REJECT, comment)
 
+            round_at_review = max(job.total_rework_rounds, job.rework_round)
             err_count = materialize_reject_errors(
                 job,
                 project=self.project,
@@ -505,6 +549,7 @@ class AuditSampleViewSet(
                 errors=errors,
                 sample=sample,
             )
+            error_summary = summarize_review_errors(job, stage=ReviewStage.QC2, rework_round=round_at_review)
 
             cleared_inactive = False
             prev_annotator_name = ""
@@ -538,7 +583,7 @@ class AuditSampleViewSet(
                 update_fields.append("annotator")
             job.save(update_fields=update_fields)
             record_qc_baseline(job, job.object_count, now)
-            maybe_close(sample.audit)
+            audit_closed = maybe_close(sample.audit)
             self._unpin_qc2_notifications(job)
             schedule_assignee_push([job.pk])
             after_payload: dict[str, Any] = {
@@ -567,6 +612,8 @@ class AuditSampleViewSet(
                     error_count=err_count,
                     stage_label="QC2",
                     reason=comment,
+                    error_summary=error_summary,
+                    rework_scope=rework_scope,
                     actor=request.user,
                     include_qc1=True,
                 )
@@ -574,6 +621,13 @@ class AuditSampleViewSet(
                 notify_pm_rework_unassigned(self.project, job, previous_username=prev_annotator_name)
             if newly_escalated:
                 notify_escalated(self.project, job, actor=request.user)
+            notify_batch_audit_completed(
+                self.project,
+                job.batch,
+                sample.audit,
+                audit_closed=audit_closed,
+                actor=request.user,
+            )
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
 
     @extend_schema(request=None, responses={200: OpenApiTypes.OBJECT})
@@ -647,11 +701,13 @@ class AuditSampleViewSet(
             if job.status != JobStatus.PENDING_QC2:
                 raise ValidationError("Job không còn ở trạng thái Chờ QC2.")
             data = validated_dict(AssignAuditorSerializer(data=request.data))
+            note = (data.get("note") or "").strip()
             auditor = User.objects.select_for_update().filter(pk=data["auditor"], is_active=True).first()
             if not auditor or Role.QC2 not in auditor.get_project_roles(self.project):
                 raise ValidationError("Auditor phải có quyền QC2 trong dự án.")
             if auditor.id in four_eyes_conflicts(job):
                 raise ValidationError("Luật bốn mắt: người này đã annotate hoặc QC1 job.")
+            prev_auditor = sample.auditor
             sample.auditor = auditor
             sample.save(update_fields=["auditor"])
             schedule_assignee_push([sample.job_id])
@@ -661,10 +717,29 @@ class AuditSampleViewSet(
                 action="qc2.assign_auditor",
                 target=job,
                 job=job,
+                before={"auditor": prev_auditor.username if prev_auditor else None},
                 after={"auditor": auditor.username},
+                note=note,
             )
             with timezone.override(app_timezone()):
-                notify_assigned(self.project, job, auditor, role_label="QC2", actor=request.user)
+                if prev_auditor is not None and prev_auditor.pk != auditor.pk:
+                    notify_unassigned(
+                        self.project,
+                        job,
+                        prev_auditor,
+                        role_label="QC2",
+                        reason=note,
+                        actor=request.user,
+                    )
+                if prev_auditor is None or prev_auditor.pk != auditor.pk:
+                    notify_assigned(
+                        self.project,
+                        job,
+                        auditor,
+                        role_label="QC2",
+                        actor=request.user,
+                        reason=note,
+                    )
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
 
 

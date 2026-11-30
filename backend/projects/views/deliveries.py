@@ -12,7 +12,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
-from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
+from accounts.datetime_utils import app_timezone, format_rfc3339_utc, parse_int_param
 from accounts.pagination import OptionalPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
@@ -394,6 +394,11 @@ class DeliveryViewSet(
                         note=reason,
                     )
 
+            scope_note = (
+                "Phạm vi: toàn bộ task"
+                if not other_jobs
+                else f"Phạm vi: {len(target_jobs)}/{len(jobs)} job trong task"
+            )
             rework_job_ids: list[int] = []
             for job in target_jobs:
                 prev_status = job.status
@@ -448,14 +453,17 @@ class DeliveryViewSet(
                     after=after_payload,
                     note=reason,
                 )
-                notify_rework(
-                    self.project,
-                    job,
-                    stage_label="Bàn giao (mở lại)",
-                    reason=reason,
-                    actor=request.user,
-                    include_qc1=True,
-                )
+                with timezone.override(app_timezone()):
+                    notify_rework(
+                        self.project,
+                        job,
+                        stage_label="Bàn giao (mở lại)",
+                        reason=reason,
+                        rework_scope=rework_scope,
+                        scope_note=scope_note,
+                        actor=request.user,
+                        include_qc1=True,
+                    )
                 if cleared_inactive:
                     notify_pm_rework_unassigned(self.project, job, previous_username=prev_annotator_name)
                 if newly_escalated:

@@ -17,6 +17,7 @@ from projects.notifications import (
     notify_escalated,
     notify_pm_rework_unassigned,
     notify_rework,
+    summarize_review_errors,
     user_team_ids,
 )
 
@@ -266,6 +267,7 @@ def qc1_reject(
     prev_status = job.status
     was_first_qc1 = not job.first_qc1_result and job.total_rework_rounds == 0 and job.rework_round == 0
 
+    round_at_review = max(job.total_rework_rounds, job.rework_round)
     err_count = materialize_reject_errors(
         job,
         project=project,
@@ -273,6 +275,7 @@ def qc1_reject(
         actor=actor,
         errors=errors,
     )
+    error_summary = summarize_review_errors(job, stage=ReviewStage.QC1, rework_round=round_at_review)
 
     cleared_inactive = False
     prev_annotator_name = ""
@@ -344,7 +347,16 @@ def qc1_reject(
         note=comment,
     )
     with timezone.override(app_timezone()):
-        notify_rework(project, job, error_count=err_count, stage_label="QC1", reason=comment, actor=actor)
+        notify_rework(
+            project,
+            job,
+            error_count=err_count,
+            stage_label="QC1",
+            reason=comment,
+            error_summary=error_summary,
+            rework_scope=rework_scope,
+            actor=actor,
+        )
     if cleared_inactive:
         notify_pm_rework_unassigned(project, job, previous_username=prev_annotator_name)
     if newly_escalated:

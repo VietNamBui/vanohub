@@ -13,6 +13,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from accounts.models import User
 from jobs.models import AnnotatorRequest, Job, JobStatus
 from projects.models import ActivityLog, Project, UserNotification
+from projects.notifications import notify_batch_ready_for_delivery
 
 from ..models import JobIssue, ReviewError
 from ..qc2 import get_stage_history
@@ -63,13 +64,26 @@ def _finalize_linked_requests(
             ]
         )
         if req.created_by.notify_request_updates:
+            if req.request_type == AnnotatorRequest.RequestType.DATA_ISSUE:
+                outcome_prefix = (
+                    "PM đã xử lý dữ liệu bị chặn"
+                    if new_status == AnnotatorRequest.Status.RESOLVED
+                    else "PM đã từ chối báo cáo dữ liệu"
+                )
+                note_txt = req.resolution_note or req.progress_note or req.title
+                notif_title = f"{outcome_prefix} · {job.name}"[:200]
+                notif_body = f"Task {job.batch.name}: {note_txt}"
+            else:
+                notif_title = f"{req.get_status_display()} · {job.name}"[:200]
+                notif_body = req.resolution_note or req.title
             UserNotification.objects.create(
                 recipient=req.created_by,
                 project=project,
+                batch=job.batch,
                 job=job,
                 category=UserNotification.Category.DISPUTE,
-                title=f"{req.get_status_display()} · {job.name}",
-                body=req.resolution_note or req.title,
+                title=notif_title,
+                body=notif_body,
                 action_url=_request_action_url(project.pk),
             )
         ActivityLog.record(
@@ -258,6 +272,8 @@ def _apply_pm_issue_ruling_locked(
             title=f"PM đã phán quyết issue #{issue.cvat_issue_id}{label_info}",
             body=ruling_note or f"{job.name}: {issue.get_status_display()}",
         )
+    if decision in ("not_an_issue", "resolved") and job.status == JobStatus.APPROVED:
+        notify_batch_ready_for_delivery(project, job.batch, actor=actor)
     return issue
 
 

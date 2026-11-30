@@ -13,7 +13,12 @@ from accounts.models import Role, User
 from jobs.models import AnnotationSubmission, FirstQc1Result, Job, JobStatus
 from jobs.submissions import cvat_time, record_qc_baseline, record_submission
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Project
-from projects.notifications import notify_assigned, notify_escalated
+from projects.notifications import (
+    notify_assigned,
+    notify_escalated,
+    notify_job_submitted_for_qc1,
+    notify_rework,
+)
 from quality.issues import (
     CvatIssueSnapshot,
     acceptance_blocking_issues,
@@ -317,6 +322,17 @@ def _apply_cvat_state(
         after=after_payload,
         note="Đồng bộ từ CVAT",
     )
+    if before != JobStatus.PENDING_QC1 and new_status == JobStatus.PENDING_QC1:
+        notify_job_submitted_for_qc1(job.project, job, actor=log_actor, source_note="đồng bộ CVAT")
+    if before != JobStatus.REWORK and new_status == JobStatus.REWORK:
+        with timezone.override(app_timezone()):
+            notify_rework(
+                job.project,
+                job,
+                stage_label="CVAT",
+                reason="Đồng bộ trạng thái trả sửa từ CVAT",
+                actor=log_actor,
+            )
     if newly_escalated:
         notify_escalated(job.project, job, actor=actor)
     return True

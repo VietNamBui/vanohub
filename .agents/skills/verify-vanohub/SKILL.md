@@ -42,7 +42,7 @@ cd frontend && npm test && npx tsc -b --noEmit && npm run lint && npm run build
 Run the automated 4-role Playwright suite from repo root (`uv sync --group dev --group e2e` + `uv run playwright install --with-deps chromium` once):
 
 ```bash
-uv run pytest e2e -v
+uv run pytest e2e -n 0 -v
 ```
 
 For views outside the `e2e/` suite, verify against running local dev servers (`:8000` and `:5173`) using the `browser` subagent (`/browser`):

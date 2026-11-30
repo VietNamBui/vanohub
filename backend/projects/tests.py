@@ -15,6 +15,7 @@ from cvat_integration import sync
 from cvat_integration.models import CvatAccount
 from jobs.models import DailyOutputRecord, Job, JobStatus
 from quality.models import Audit, AuditSample, JobIssue, Severity
+from quality.qc2 import ensure_qc2_sample
 from teams.models import Team
 
 from .models import (
@@ -965,6 +966,7 @@ class Phase1HardeningAndP2Tests(TestCase):
             project=self.f.project,
             batch=self.f.batch,
             category=UserNotification.Category.REVIEW_NEEDED,
+            action_url__contains="/qc2/",
             is_pinned_pending=True,
         )
         self.assertTrue(pinned.exists())
@@ -975,8 +977,18 @@ class Phase1HardeningAndP2Tests(TestCase):
         # Còn s2 pending → vẫn ghim
         self.assertTrue(pinned.exists())
         self.assertEqual(self.qc2.post(self.f.url(f"audit-samples/{s2.id}/pass/"), {}, format="json").status_code, 200)
-        # Hết mẫu pending & hết PENDING_QC2 → tự gỡ ghim
+        # Hết mẫu pending & hết PENDING_QC2 → tự gỡ ghim thông báo confirm-qc2 và báo PM audit xong + sẵn sàng bàn giao
         self.assertFalse(pinned.exists())
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.pm,
+                project=self.f.project,
+                batch=self.f.batch,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url__endswith="/delivery",
+                is_pinned_pending=True,
+            ).exists()
+        )
 
         # Trường hợp còn thông báo ghim trên batch khác khi bàn giao → bàn giao cũng tự gỡ ghim
         b2 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B2")
@@ -1817,3 +1829,477 @@ class Worker3ProjectRegressionTests(TestCase):
         UserNotification.objects.filter(batch=self.f.batch).delete()
         after_confirm = notify_batch_ready_for_qc2(self.f.project, self.f.batch, actor=self.f.qc1)
         self.assertEqual(after_confirm, [])
+
+
+class NotificationMatrixUpdateTests(TestCase):
+    """Kiểm thử toàn diện các sự kiện thông báo cập nhật (#1–#10, #12–#14), đồng bộ CVAT và /alerts/ hợp nhất."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture()
+        self.pm = self.f.client(self.f.pm)
+        self.ann1 = self.f.client(self.f.ann1)
+        self.ann2 = self.f.client(self.f.ann2)
+        self.qc1 = self.f.client(self.f.qc1)
+        self.qc2 = self.f.client(self.f.qc2)
+
+    def test_reassignment_and_revocation_notify_both_old_and_new_assignees_with_reason(self) -> None:
+        qc2_b = make_user("qc2_second", Role.QC2, project=self.f.project)
+        due = timezone.now() + timedelta(days=2)
+        job = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            deadline=due,
+            rework_round=1,
+        )
+        old_pinned = UserNotification.objects.create(
+            recipient=self.f.ann1,
+            project=self.f.project,
+            job=job,
+            category=UserNotification.Category.REWORK,
+            title="Cũ đang ghim",
+            is_pinned_pending=True,
+        )
+
+        # #1 Giao lại Annotator có lý do -> người mới nhận thông báo kèm hạn & lý do, người cũ bị thu hồi + gỡ ghim
+        res = self.pm.post(
+            self.f.url(f"jobs/{job.id}/assign/"),
+            {"annotator": self.f.ann2.id, "note": "Cân bằng tải ca chiều"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        old_pinned.refresh_from_db()
+        self.assertFalse(old_pinned.is_pinned_pending)
+        new_notif = UserNotification.objects.filter(
+            recipient=self.f.ann2, job=job, category=UserNotification.Category.ASSIGNED
+        ).first()
+        revoked_notif = UserNotification.objects.filter(
+            recipient=self.f.ann1, job=job, category=UserNotification.Category.ASSIGNED
+        ).first()
+        self.assertIsNotNone(new_notif)
+        self.assertIsNotNone(revoked_notif)
+        assert new_notif is not None and revoked_notif is not None
+        self.assertIn("Cân bằng tải ca chiều", new_notif.body)
+        self.assertIn("Hạn", new_notif.body)
+        self.assertIn("Thu hồi", revoked_notif.title)
+        self.assertIn("Cân bằng tải ca chiều", revoked_notif.body)
+
+        # #1 Giao lại QC2 auditor kèm lý do -> báo cả auditor cũ & mới
+        qjob = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        sample = ensure_qc2_sample(qjob, auditor=self.f.qc2)
+        assert sample is not None
+        reassign_qc2 = self.pm.post(
+            self.f.url(f"audit-samples/{sample.id}/assign/"),
+            {"auditor": qc2_b.id, "note": "Đổi ca QC2"},
+            format="json",
+        )
+        self.assertEqual(reassign_qc2.status_code, 200, reassign_qc2.data)
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.qc2,
+                job=qjob,
+                category=UserNotification.Category.ASSIGNED,
+                title__startswith="Thu hồi",
+                body__contains="Đổi ca QC2",
+            ).exists()
+        )
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=qc2_b,
+                job=qjob,
+                category=UserNotification.Category.ASSIGNED,
+                body__contains="Đổi ca QC2",
+            ).exists()
+        )
+
+    def test_qc1_reject_escalated_and_delivery_reopen_include_error_summary_and_scope(self) -> None:
+        self.f.project.max_rework_rounds = 1
+        self.f.project.save(update_fields=["max_rework_rounds"])
+
+        job = self.f.job(
+            status=JobStatus.QC1_REVIEWING,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            rework_round=1,
+            total_rework_rounds=1,
+            deadline=timezone.now() + timedelta(days=1),
+        )
+        # #3 + #9: QC1 reject vượt max_rework_rounds -> rework có tên lỗi + mức độ sửa, escalated có tên lỗi + policy
+        rej = self.qc1.post(
+            self.f.url(f"qc1/jobs/{job.id}/reject/"),
+            {
+                "comment": "Lệch box nhiều frame",
+                "rework_scope": "full",
+                "errors": [{"category": self.f.category.id, "description": "Sai khung"}],
+            },
+            format="json",
+        )
+        self.assertEqual(rej.status_code, 200, rej.data)
+        rw_notif = UserNotification.objects.filter(
+            recipient=self.f.ann1, job=job, category=UserNotification.Category.REWORK
+        ).first()
+        esc_notif = UserNotification.objects.filter(
+            recipient=self.f.pm, job=job, category=UserNotification.Category.ESCALATED
+        ).first()
+        self.assertIsNotNone(rw_notif)
+        self.assertIsNotNone(esc_notif)
+        assert rw_notif is not None and esc_notif is not None
+        self.assertIn(self.f.category.name, rw_notif.body)
+        self.assertIn("Làm lại toàn bộ", rw_notif.body)
+        self.assertIn("Hạn sửa", rw_notif.body)
+        self.assertIn(self.f.category.name, esc_notif.body)
+        self.assertIn("đã bị khóa", esc_notif.body.lower())
+
+        # #7: Delivery.reopen partial -> báo Annotator & QC1 kèm mức độ sửa + phạm vi N/M job
+        b2 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Reopen-Notif")
+        j1 = self.f.job(batch=b2, status=JobStatus.APPROVED, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
+        j2 = self.f.job(batch=b2, status=JobStatus.APPROVED, annotator=self.f.ann2, qc1_reviewer=self.f.qc1)
+        deliv = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": b2.id, "recipient": "Client", "output_path": "s3://out"},
+            format="json",
+        )
+        self.assertEqual(deliv.status_code, 201, deliv.data)
+        reopen = self.pm.post(
+            self.f.url(f"deliveries/{deliv.data['id']}/reopen/"),
+            {"reason": "Khách hàng báo lệch chiều Z", "job_ids": [j1.id], "rework_scope": "partial"},
+            format="json",
+        )
+        self.assertEqual(reopen.status_code, 200, reopen.data)
+        reopen_notif = UserNotification.objects.filter(
+            recipient=self.f.ann1, job=j1, category=UserNotification.Category.REWORK
+        ).first()
+        self.assertIsNotNone(reopen_notif)
+        assert reopen_notif is not None
+        self.assertIn("1/2 job", reopen_notif.body)
+        self.assertIn("Sửa một phần", reopen_notif.body)
+        self.assertFalse(UserNotification.objects.filter(recipient=self.f.ann2, job=j2).exists())
+
+    def test_audit_create_completion_and_delivery_ready_gate_notifications(self) -> None:
+        qc2_b = make_user("qc2_audit_b", Role.QC2, project=self.f.project)
+        b_aud = Batch.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            name="B-Audit-Notif",
+            deadline=timezone.now() + timedelta(days=3),
+        )
+        j1 = self.f.job(batch=b_aud, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        j2 = self.f.job(batch=b_aud, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=10)
+
+        # #5 Tạo đợt audit cấp Task -> gửi 1 thông báo tổng hợp cho QC2 kèm danh sách job và hạn
+        created = self.pm.post(
+            self.f.url("audits/"),
+            {"scope": "task", "tasks": [b_aud.id], "rate": 20, "auditor": self.f.qc2.id},
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        audit_id = created.data[0]["id"]
+        qc2_notifs = list(
+            UserNotification.objects.filter(
+                recipient=self.f.qc2,
+                batch=b_aud,
+                category=UserNotification.Category.ASSIGNED,
+            )
+        )
+        self.assertEqual(len(qc2_notifs), 1)
+        self.assertIn("2 job", qc2_notifs[0].title)
+        self.assertIn("Hạn", qc2_notifs[0].body)
+        self.assertEqual(qc2_notifs[0].action_url, f"/projects/{self.f.project.id}/qc2/audits/{audit_id}")
+
+        # Tạo đợt audit cấp Job đè mẫu đang pending -> thông báo thu hồi cho auditor cũ và giao mới cho auditor mới
+        recreated = self.pm.post(
+            self.f.url("audits/"),
+            {"scope": "job", "jobs": [j1.id], "rate": 30, "auditor": qc2_b.id},
+            format="json",
+        )
+        self.assertEqual(recreated.status_code, 201, recreated.data)
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.qc2,
+                job=j1,
+                category=UserNotification.Category.ASSIGNED,
+                title__startswith="Thu hồi",
+            ).exists()
+        )
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=qc2_b,
+                job=j1,
+                category=UserNotification.Category.ASSIGNED,
+            ).exists()
+        )
+
+        # #6 & #8 Pass cả 2 mẫu -> PM nhận thông báo hoàn tất audit + sẵn sàng bàn giao (khi không bị khóa/CL12 fail)
+        s1 = AuditSample.objects.get(job=j1, result=AuditSample.Result.PENDING)
+        s2 = AuditSample.objects.get(job=j2, result=AuditSample.Result.PENDING)
+        self.assertEqual(
+            self.f.client(qc2_b).post(self.f.url(f"audit-samples/{s1.id}/pass/"), {}, format="json").status_code,
+            200,
+        )
+        # Khoá j1 trước khi pass j2 để kiểm tra cổng sẵn sàng bàn giao KHÔNG báo sớm khi còn job khóa
+        j1.is_locked = True
+        j1.save(update_fields=["is_locked"])
+        self.assertEqual(self.qc2.post(self.f.url(f"audit-samples/{s2.id}/pass/"), {}, format="json").status_code, 200)
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.pm,
+                batch=b_aud,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url__contains="/quality/audits/",
+                is_pinned_pending=True,
+            ).exists()
+        )
+        self.assertFalse(
+            UserNotification.objects.filter(
+                recipient=self.f.pm,
+                batch=b_aud,
+                action_url__endswith="/delivery",
+                is_pinned_pending=True,
+            ).exists()
+        )
+        # /alerts/ PM cũng KHÔNG báo sẵn sàng Deliver khi còn job bị khóa
+        pm_alerts_locked = self.pm.get(self.f.url("alerts/")).data
+        self.assertFalse(any(a["key"] == f"ready:{b_aud.id}" for a in pm_alerts_locked))
+
+        # Mở khóa j1 -> kích hoạt thông báo sẵn sàng bàn giao (và unpin khi deliver)
+        self.assertEqual(self.pm.post(self.f.url(f"jobs/{j1.id}/unlock/"), {}, format="json").status_code, 200)
+        pm_alerts_ready = self.pm.get(self.f.url("alerts/")).data
+        self.assertTrue(any(a["key"] == f"ready:{b_aud.id}" for a in pm_alerts_ready))
+        # Không trùng lặp giữa ready alert và UserNotification /delivery trên /alerts/
+        delivery_alerts = [a for a in pm_alerts_ready if a["link"].get("type") == "deliver" and a["link"].get("id") == b_aud.id]
+        self.assertEqual(len(delivery_alerts), 1)
+        # Bàn giao qua jobs/deliver/ cũng gỡ ghim thông báo chờ duyệt cấp batch
+        self.assertEqual(
+            self.pm.post(self.f.url("jobs/deliver/"), {"ids": [j1.id, j2.id]}, format="json").status_code,
+            200,
+        )
+        self.assertFalse(
+            UserNotification.objects.filter(
+                project=self.f.project,
+                batch=b_aud,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                is_pinned_pending=True,
+            ).exists()
+        )
+
+    def test_qc1_and_qc2_data_issue_reporting_and_pm_resolution_callback(self) -> None:
+        job_qc1 = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
+        job_qc2 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        ensure_qc2_sample(job_qc2, auditor=self.f.qc2)
+        other_job = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann2)
+        other_job.qc1_reviewer = None
+        other_job.save(update_fields=["qc1_reviewer"])
+
+        # QC1 không được gửi error_dispute (403) và không được báo data_issue trên job không phụ trách (400)
+        self.assertEqual(
+            self.qc1.post(
+                self.f.url("annotator/requests/"),
+                {"job": job_qc1.id, "request_type": "error_dispute", "reason": "Không hợp lệ"},
+                format="json",
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.qc1.post(
+                self.f.url("annotator/requests/"),
+                {"job": other_job.id, "request_type": "data_issue", "reason": "Ảnh lỗi"},
+                format="json",
+            ).status_code,
+            400,
+        )
+
+        # #12 QC1 & QC2 đều báo được data_issue trên job mình phụ trách -> báo PM & PM xử lý xong báo lại
+        r_qc1 = self.qc1.post(
+            self.f.url("annotator/requests/"),
+            {"job": job_qc1.id, "request_type": "data_issue", "reason": "Thiếu point cloud frame 4"},
+            format="json",
+        )
+        self.assertEqual(r_qc1.status_code, 201, r_qc1.data)
+        r_qc2 = self.qc2.post(
+            self.f.url("annotator/requests/"),
+            {"job": job_qc2.id, "request_type": "data_issue", "reason": "Calibration camera lệch"},
+            format="json",
+        )
+        self.assertEqual(r_qc2.status_code, 201, r_qc2.data)
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.pm,
+                job=job_qc1,
+                category=UserNotification.Category.DISPUTE,
+                body__contains="Thiếu point cloud frame 4",
+                is_pinned_pending=True,
+            ).exists()
+        )
+        # QC1 chỉ thấy yêu cầu của chính mình
+        self.assertEqual([item["id"] for item in self.qc1.get(self.f.url("annotator/requests/")).data], [r_qc1.data["id"]])
+
+        # PM xử lý xong -> báo lại QC1 và gỡ ghim
+        resolved = self.pm.post(
+            self.f.url(f"annotator/requests/{r_qc1.data['id']}/resolve/"),
+            {"status": "resolved", "resolution_note": "Đã nạp lại frame 4 trên CVAT"},
+            format="json",
+        )
+        self.assertEqual(resolved.status_code, 200, resolved.data)
+        callback = UserNotification.objects.filter(
+            recipient=self.f.qc1,
+            job=job_qc1,
+            category=UserNotification.Category.DISPUTE,
+            is_pinned_pending=False,
+        ).first()
+        self.assertIsNotNone(callback)
+        assert callback is not None
+        self.assertIn("PM đã xử lý dữ liệu bị chặn", callback.title)
+        self.assertIn("Đã nạp lại frame 4 trên CVAT", callback.body)
+
+    def test_deadline_changed_impact_and_unified_alerts_bell(self) -> None:
+        pm2 = make_user("pm_dl_2", Role.PROJECT_MANAGER, project=self.f.project)
+        old_dl = timezone.now() + timedelta(hours=10)
+        new_dl = timezone.now() + timedelta(hours=5)
+        job = self.f.job(
+            status=JobStatus.ANNOTATING,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            deadline=old_dl,
+        )
+        self.f.batch.deadline = timezone.now() + timedelta(hours=12)
+        self.f.batch.save(update_fields=["deadline"])
+
+        # #14 Đổi deadline job -> báo Annotator, QC1 và PM khác kèm hạn cũ → hạn mới và lý do
+        res = self.pm.post(
+            self.f.url(f"jobs/{job.id}/deadline/"),
+            {"deadline": new_dl.isoformat(), "note": "Khách hàng cần giao sớm"},
+            format="json",
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        for recipient in (self.f.ann1, self.f.qc1, pm2):
+            dl_notif = UserNotification.objects.filter(
+                recipient=recipient, job=job, category=UserNotification.Category.DEADLINE, is_pinned_pending=False
+            ).first()
+            self.assertIsNotNone(dl_notif, f"Missing deadline-changed notification for {recipient.username}")
+            assert dl_notif is not None
+            self.assertIn("Hạn cũ:", dl_notif.body)
+            self.assertIn("Hạn mới:", dl_notif.body)
+            self.assertIn("Khách hàng cần giao sớm", dl_notif.body)
+        # Không tự gửi cho PM thao tác
+        self.assertFalse(
+            UserNotification.objects.filter(
+                recipient=self.f.pm, job=job, category=UserNotification.Category.DEADLINE
+            ).exists()
+        )
+
+        # #14 không che khuất cảnh báo hạn động #13 và #13 có mức độ ảnh hưởng task
+        ann_feed = self.ann1.get(self.f.url("notifications/")).data["items"]
+        due_items = [i for i in ann_feed if i["source"] == "deadline" and i["job_id"] == job.id]
+        self.assertEqual(len(due_items), 1)
+        self.assertIn("Ảnh hưởng:", due_items[0]["body"])
+
+        # Đổi deadline cấp task -> gom 1 thông báo mỗi người kèm deadline_note
+        batch_dl = timezone.now() + timedelta(hours=8)
+        b_res = self.pm.patch(
+            self.f.url(f"batches/{self.f.batch.id}/"),
+            {"deadline": batch_dl.isoformat(), "deadline_note": "Điều chỉnh mốc sprint"},
+            format="json",
+        )
+        self.assertEqual(b_res.status_code, 200, b_res.data)
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.ann1,
+                batch=self.f.batch,
+                category=UserNotification.Category.DEADLINE,
+                body__contains="Điều chỉnh mốc sprint",
+            ).exists()
+        )
+
+        # A2: /alerts/ cho Annotator gồm cả due_soon động + UserNotification với link đúng vai trò (my_job)
+        ann_alerts = self.ann1.get(self.f.url("alerts/")).data
+        self.assertTrue(any(a["kind"] == "due_soon" and a["link"]["type"] == "my_job" for a in ann_alerts))
+        self.assertTrue(any(a["kind"] == "deadline" and a["link"]["type"] == "my_job" for a in ann_alerts))
+
+        # A2: /alerts/ cho PM gồm cả cảnh báo vận hành (job link có task) và UserNotification (escalated/dispute)
+        UserNotification.objects.create(
+            recipient=self.f.pm,
+            project=self.f.project,
+            batch=self.f.batch,
+            job=job,
+            category=UserNotification.Category.ESCALATED,
+            title="Escalated test",
+            body="Test",
+            action_url=f"/projects/{self.f.project.id}/jobs?escalated=1",
+            is_pinned_pending=True,
+        )
+        pm_alerts = self.pm.get(self.f.url("alerts/")).data
+        self.assertTrue(any(a["kind"] == "escalated" and a["link"].get("task") == self.f.batch.id for a in pm_alerts))
+        due_pm = [a for a in pm_alerts if a["kind"] == "due_soon" and a["link"].get("id") == job.id]
+        self.assertTrue(due_pm)
+        self.assertEqual(due_pm[0]["link"].get("task"), self.f.batch.id)
+        self.assertIn("Ảnh hưởng:", due_pm[0]["subtitle"])
+
+    def test_cvat_sync_state_transitions_emit_review_needed_and_rework_notifications(self) -> None:
+        from cvat_integration.schemas import CvatJobPayload
+        from cvat_integration.sync.state import _apply_cvat_state
+
+        job = self.f.job(
+            status=JobStatus.ANNOTATING,
+            annotator=self.f.ann1,
+            qc1_reviewer=None,
+            cvat_job_id=9101,
+            cvat_stage="annotation",
+            cvat_state="in progress",
+        )
+        payload_submit = CvatJobPayload.model_validate(
+            {
+                "id": 9101,
+                "stage": "validation",
+                "state": "new",
+                "start_frame": 0,
+                "stop_frame": 9,
+                "type": "annotation",
+            }
+        )
+        changed = _apply_cvat_state(job, payload_submit, actor=self.f.pm)
+        self.assertTrue(changed)
+        self.assertEqual(job.status, JobStatus.PENDING_QC1)
+        # A5 + #2: Báo cả QC1 pool và PM cần phân công QC1
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.qc1,
+                job=job,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url__endswith="/qc1/work",
+            ).exists()
+        )
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.pm,
+                job=job,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url__endswith="/jobs",
+            ).exists()
+        )
+
+        # Chuyển sang QC1_REVIEWING rồi CVAT sync trả về REWORK -> A5 + #3 báo Annotator
+        job.status = JobStatus.QC1_REVIEWING
+        job.cvat_stage = "validation"
+        job.cvat_state = "in progress"
+        job.save(update_fields=["status", "cvat_stage", "cvat_state"])
+        payload_rework = CvatJobPayload.model_validate(
+            {
+                "id": 9101,
+                "stage": "validation",
+                "state": "rejected",
+                "start_frame": 0,
+                "stop_frame": 9,
+                "type": "annotation",
+            }
+        )
+        changed_rw = _apply_cvat_state(job, payload_rework, actor=self.f.pm)
+        self.assertTrue(changed_rw)
+        self.assertEqual(job.status, JobStatus.REWORK)
+        self.assertTrue(
+            UserNotification.objects.filter(
+                recipient=self.f.ann1,
+                job=job,
+                category=UserNotification.Category.REWORK,
+                is_pinned_pending=True,
+            ).exists()
+        )

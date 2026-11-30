@@ -28,6 +28,7 @@ from ..models import (
     Project,
     UserNotification,
 )
+from ..notifications import batch_deadline_impact_map
 from ..serializers import (
     ActivityLogSerializer,
     AnnouncementSerializer,
@@ -156,6 +157,121 @@ class GuidelineViewSet(
         )
 
 
+def build_dynamic_deadline_items(
+    project: Project,
+    user: Any,
+    *,
+    has_cap: Any,
+    now: Any,
+    exclude_job_ids: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Tính danh sách cảnh báo hạn động (<= 24h hoặc quá hạn) theo vai trò, kèm mức độ ảnh hưởng task/dự án."""
+    if not getattr(user, "notify_deadline", True):
+        return []
+    cutoff = now + timedelta(hours=24)
+    seen_deadline_jobs: set[int] = set(exclude_job_ids or ())
+    collected: list[tuple[Job, str, str, str]] = []
+
+    def _collect(job: Job, action_url: str, suffix: str, role_key: str) -> None:
+        if job.id in seen_deadline_jobs or job.deadline is None:
+            return
+        seen_deadline_jobs.add(job.id)
+        collected.append((job, action_url, suffix, role_key))
+
+    if has_cap(Cap.ANNOTATE_JOBS):
+        for j in (
+            Job.objects.select_related("batch")
+            .filter(
+                project=project,
+                annotator=user,
+                status__in=ACTIVE_ANNOTATOR_STATUSES,
+                deadline__isnull=False,
+                deadline__lte=cutoff,
+            )
+            .order_by("deadline", "id")[:8]
+        ):
+            _collect(j, f"/projects/{project.id}/annotator/jobs/{j.id}", "ưu tiên xử lý ngay.", "annotator")
+
+    if has_cap(Cap.PERFORM_QC1):
+        for j in (
+            Job.objects.select_related("batch")
+            .filter(
+                project=project,
+                qc1_reviewer=user,
+                status__in=[JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING],
+                deadline__isnull=False,
+                deadline__lte=cutoff,
+            )
+            .order_by("deadline", "id")[:8]
+        ):
+            _collect(j, f"/projects/{project.id}/qc1/work", "cần kiểm tra QC1 trước hạn.", "qc1")
+
+    if has_cap(Cap.PERFORM_AUDIT):
+        qc2_job_ids = list(
+            AuditSample.objects.filter(
+                audit__project=project,
+                audit__status=Audit.Status.IN_PROGRESS,
+                auditor=user,
+                result=AuditSample.Result.PENDING,
+            ).values_list("job_id", flat=True)
+        )
+        if qc2_job_ids:
+            for j in (
+                Job.objects.select_related("batch")
+                .filter(pk__in=qc2_job_ids, deadline__isnull=False, deadline__lte=cutoff)
+                .order_by("deadline", "id")[:8]
+            ):
+                _collect(j, f"/projects/{project.id}/qc2/work", "mẫu QC2 sắp/quá hạn.", "qc2")
+
+    if has_cap(Cap.MANAGE_JOBS):
+        for j in (
+            Job.objects.select_related("batch")
+            .filter(
+                project=project,
+                status__in=OPEN_STATUSES,
+                deadline__isnull=False,
+                deadline__lte=cutoff,
+            )
+            .order_by("deadline", "id")[:6]
+        ):
+            url = (
+                f"/projects/{project.id}/jobs?"
+                f"{'overdue=1' if (j.deadline is not None and j.deadline < now) else 'due_soon=1'}"
+            )
+            _collect(j, url, "job sắp/quá hạn.", "pm")
+
+    if not collected:
+        return []
+
+    impacts = batch_deadline_impact_map(project, [j for j, _, _, _ in collected], now)
+    items: list[dict[str, Any]] = []
+    for job, action_url, suffix, role_key in collected:
+        assert job.deadline is not None
+        overdue = job.deadline < now
+        hours = max(1, round(abs((job.deadline - now).total_seconds()) / 3600))
+        impact_txt = impacts.get(job.batch_id, "")
+        base_body = f"Quá hạn {hours} giờ — {suffix}" if overdue else f"Còn {hours} giờ — {suffix}"
+        body = f"{base_body} {impact_txt}".strip()
+        items.append({
+            "id": f"due-{project.id}-{job.id}",
+            "notification_id": None,
+            "source": "deadline",
+            "category": UserNotification.Category.DEADLINE,
+            "title": f"{job.name} đã quá hạn" if overdue else f"{job.name} sắp đến hạn",
+            "body": body,
+            "job_id": job.id,
+            "batch_id": job.batch_id,
+            "overdue": overdue,
+            "role_key": role_key,
+            "action_url": action_url,
+            "is_read": False,
+            "is_pinned_pending": True,
+            "created_at": format_rfc3339_utc(job.updated_at),
+            "at": job.deadline if overdue else job.updated_at,
+        })
+    return items
+
+
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
     """GET /api/projects/{id}/notifications/ — Thông báo hợp nhất (sự kiện cá nhân, cảnh báo hạn, thông báo chung)."""
@@ -173,8 +289,11 @@ class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
         pinned_persisted = list(base_persisted_qs.filter(is_pinned_pending=True)[:200])
         other_persisted = list(base_persisted_qs.filter(is_pinned_pending=False)[:40])
         persisted = [*pinned_persisted, *other_persisted]
+        # Chỉ ẩn cảnh báo hạn động nếu đã có thông báo hạn đang ghim (không ẩn bởi thông báo đổi deadline không ghim).
         notified_deadline_job_ids = {
-            n.job_id for n in persisted if n.category == UserNotification.Category.DEADLINE and n.job_id
+            n.job_id
+            for n in persisted
+            if n.category == UserNotification.Category.DEADLINE and n.job_id and n.is_pinned_pending
         }
         for n in persisted:
             if n.action_url:
@@ -202,79 +321,26 @@ class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
             })
 
         # 2. Cảnh báo job sắp / quá hạn (<= 24h) theo phạm vi từng vai trò
-        if user.notify_deadline:
-            cutoff = now + timedelta(hours=24)
-            seen_deadline_jobs: set[int] = set(notified_deadline_job_ids)
-
-            def _append_deadline(job: Job, action_url: str, suffix: str) -> None:
-                if job.id in seen_deadline_jobs or job.deadline is None:
-                    return
-                seen_deadline_jobs.add(job.id)
-                overdue = job.deadline < now
-                hours = max(1, round(abs((job.deadline - now).total_seconds()) / 3600))
-                items.append({
-                    "id": f"due-{self.project.id}-{job.id}",
-                    "notification_id": None,
-                    "source": "deadline",
-                    "category": UserNotification.Category.DEADLINE,
-                    "title": f"{job.name} đã quá hạn" if overdue else f"{job.name} sắp đến hạn",
-                    "body": (
-                        f"Quá hạn {hours} giờ — {suffix}" if overdue else f"Còn {hours} giờ — {suffix}"
-                    ),
-                    "job_id": job.id,
-                    "action_url": action_url,
-                    "is_read": False,
-                    "is_pinned_pending": True,
-                    "created_at": format_rfc3339_utc(job.updated_at),
-                })
-
-            if can_annotate:
-                for j in Job.objects.filter(
-                    project=self.project,
-                    annotator=user,
-                    status__in=ACTIVE_ANNOTATOR_STATUSES,
-                    deadline__isnull=False,
-                    deadline__lte=cutoff,
-                ).order_by("deadline", "id")[:8]:
-                    _append_deadline(j, f"/projects/{self.project.id}/annotator/jobs/{j.id}", "ưu tiên xử lý ngay.")
-
-            if self.has_cap(Cap.PERFORM_QC1):
-                for j in Job.objects.filter(
-                    project=self.project,
-                    qc1_reviewer=user,
-                    status__in=[JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING],
-                    deadline__isnull=False,
-                    deadline__lte=cutoff,
-                ).order_by("deadline", "id")[:8]:
-                    _append_deadline(j, f"/projects/{self.project.id}/qc1/work", "cần kiểm tra QC1 trước hạn.")
-
-            if self.has_cap(Cap.PERFORM_AUDIT):
-                qc2_job_ids = list(
-                    AuditSample.objects.filter(
-                        audit__project=self.project,
-                        audit__status=Audit.Status.IN_PROGRESS,
-                        auditor=user,
-                        result=AuditSample.Result.PENDING,
-                    ).values_list("job_id", flat=True)
-                )
-                if qc2_job_ids:
-                    for j in Job.objects.filter(
-                        pk__in=qc2_job_ids, deadline__isnull=False, deadline__lte=cutoff
-                    ).order_by("deadline", "id")[:8]:
-                        _append_deadline(j, f"/projects/{self.project.id}/qc2/work", "mẫu QC2 sắp/quá hạn.")
-
-            if self.has_cap(Cap.MANAGE_JOBS):
-                for j in Job.objects.filter(
-                    project=self.project,
-                    status__in=OPEN_STATUSES,
-                    deadline__isnull=False,
-                    deadline__lte=cutoff,
-                ).order_by("deadline", "id")[:6]:
-                    url = (
-                        f"/projects/{self.project.id}/jobs?"
-                        f"{'overdue=1' if (j.deadline is not None and j.deadline < now) else 'due_soon=1'}"
-                    )
-                    _append_deadline(j, url, "job sắp/quá hạn.")
+        for due in build_dynamic_deadline_items(
+            self.project,
+            user,
+            has_cap=self.has_cap,
+            now=now,
+            exclude_job_ids=notified_deadline_job_ids,
+        ):
+            items.append({
+                "id": due["id"],
+                "notification_id": None,
+                "source": "deadline",
+                "category": UserNotification.Category.DEADLINE,
+                "title": due["title"],
+                "body": due["body"],
+                "job_id": due["job_id"],
+                "action_url": due["action_url"],
+                "is_read": False,
+                "is_pinned_pending": True,
+                "created_at": due["created_at"],
+            })
 
         # 3. Thông báo organization (Announcement) phù hợp vai trò / team — lọc trước rồi mới cắt 20 mục
         visible_announcements = _visible_announcements(

@@ -607,6 +607,9 @@ class BatchSerializer(ProjectScopedSerializer):
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
     dataset_deadline = RFC3339DateTimeField(source="dataset.deadline", read_only=True)
     deadline = RFC3339DateTimeField(allow_null=True, required=False)
+    deadline_note = serializers.CharField(
+        write_only=True, required=False, allow_blank=True, default="", max_length=2000
+    )
     assigned_at = RFC3339DateTimeField(allow_null=True, required=False)
     last_synced_at = RFC3339DateTimeField(read_only=True)
     qc2_confirmed_at = RFC3339DateTimeField(read_only=True)
@@ -635,6 +638,7 @@ class BatchSerializer(ProjectScopedSerializer):
             "dataset_deadline",
             "status",
             "deadline",
+            "deadline_note",
             "team",
             "team_name",
             "assigned_at",

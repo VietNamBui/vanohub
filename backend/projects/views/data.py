@@ -9,7 +9,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
 
-from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
+from accounts.datetime_utils import app_timezone, format_rfc3339_utc, parse_int_param
 from accounts.models import Role
 from accounts.pagination import OptionalPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
@@ -31,7 +31,12 @@ from ..models import (
     DataStatus,
     UserNotification,
 )
-from ..notifications import BLOCKING_QC2_STATUSES, notify_review_needed, project_users_with_roles
+from ..notifications import (
+    BLOCKING_QC2_STATUSES,
+    notify_deadline_changed,
+    notify_review_needed,
+    project_users_with_roles,
+)
 from ..serializers import (
     BatchNoteSerializer,
     BatchSerializer,
@@ -365,6 +370,7 @@ class BatchViewSet(
                 before_team = locked_batch.team
                 serializer.instance = locked_batch
                 vdata = serializer.validated_data
+                deadline_note = (vdata.pop("deadline_note", "") or "").strip()
                 extra_save: dict[str, Any] = {}
                 if "team" in vdata and vdata["team"] != before_team:
                     if not vdata["team"]:
@@ -372,10 +378,12 @@ class BatchViewSet(
                     elif not vdata.get("assigned_at"):
                         extra_save["assigned_at"] = timezone.now()
                 batch = cast(Batch, serializer.save(**extra_save))
+                target_jobs: list[Job] = []
                 if batch.deadline != before_deadline:
                     # Deadline đặt theo task → khoá Batch → Job theo thứ tự id trước khi cập nhật.
                     target_jobs = list(
                         Job.objects.select_for_update(of=("self",))
+                        .select_related("annotator", "qc1_reviewer", "batch")
                         .filter(batch=batch, is_locked=False)
                         .exclude(status__in=[JobStatus.APPROVED, JobStatus.DELIVERED])
                         .order_by("id")
@@ -399,7 +407,18 @@ class BatchViewSet(
                         target=batch,
                         before={"deadline": format_rfc3339_utc(before_deadline)},
                         after={"deadline": format_rfc3339_utc(batch.deadline)},
+                        note=deadline_note,
                     )
+                    with timezone.override(app_timezone()):
+                        notify_deadline_changed(
+                            self.project,
+                            old_deadline=before_deadline,
+                            new_deadline=batch.deadline,
+                            reason=deadline_note,
+                            actor=self.request.user,
+                            batch=batch,
+                            affected_jobs=target_jobs,
+                        )
         except IntegrityError as exc:
             raise ValidationError("Không thể cập nhật task do dữ liệu tham chiếu không hợp lệ.") from exc
 

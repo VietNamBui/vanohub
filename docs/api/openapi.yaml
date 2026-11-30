@@ -497,8 +497,8 @@ paths:
   /api/projects/{project_id}/alerts/:
     get:
       operationId: projects_alerts_retrieve
-      description: GET /api/projects/{id}/alerts/ — danh sách cảnh báo trên chuông
-        thông báo.
+      description: GET /api/projects/{id}/alerts/ — danh sách cảnh báo hợp nhất trên
+        chuông thông báo.
       parameters:
       - name: project_id
         in: path
@@ -4849,6 +4849,10 @@ components:
           type: integer
           maximum: 2147483647
           minimum: 1
+        note:
+          type: string
+          default: ''
+          maxLength: 2000
       required:
       - auditor
     Audit:
@@ -5293,6 +5297,11 @@ components:
           type: string
           format: date-time
           nullable: true
+        deadline_note:
+          type: string
+          writeOnly: true
+          default: ''
+          maxLength: 2000
         team:
           type: integer
           nullable: true
@@ -6886,6 +6895,11 @@ components:
           type: string
           format: date-time
           nullable: true
+        deadline_note:
+          type: string
+          writeOnly: true
+          default: ''
+          maxLength: 2000
         team:
           type: integer
           nullable: true

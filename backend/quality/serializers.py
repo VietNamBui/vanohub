@@ -470,6 +470,7 @@ class Qc1ReturnSerializer(serializers.Serializer):
 
 class AssignAuditorSerializer(serializers.Serializer):
     auditor = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
+    note = serializers.CharField(allow_blank=True, required=False, default="", max_length=2000)
 
 
 class PassSerializer(serializers.Serializer):

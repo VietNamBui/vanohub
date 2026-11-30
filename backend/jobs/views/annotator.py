@@ -18,7 +18,7 @@ from accounts.datetime_utils import (
 )
 from accounts.models import Role, RoleAssignment, User
 from accounts.pagination import OptionalPagination, StandardPagination
-from accounts.permissions import Cap, ProjectScopedViewMixin
+from accounts.permissions import Cap, ProjectScopedViewMixin, capabilities_for_roles
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
 from projects.models import ActivityLog, DataStatus, Project, UserNotification
@@ -41,6 +41,7 @@ from ..serializers import (
     JobDetailSerializer,
     JobSerializer,
     JobWithErrorsSerializer,
+    check_can_submit_job_request,
 )
 from ..services import (
     SubmitBlockedByIssuesError,
@@ -294,11 +295,11 @@ class AnnotatorRequestViewSet(
     pagination_class = OptionalPagination
     lookup_value_regex = r"\d+"
     required_capabilities = {
-        "list": [Cap.ANNOTATE_JOBS, Cap.MANAGE_JOBS],
-        "retrieve": [Cap.ANNOTATE_JOBS, Cap.MANAGE_JOBS],
-        "create": Cap.ANNOTATE_JOBS,
+        "list": [Cap.ANNOTATE_JOBS, Cap.PERFORM_QC1, Cap.PERFORM_AUDIT, Cap.MANAGE_JOBS],
+        "retrieve": [Cap.ANNOTATE_JOBS, Cap.PERFORM_QC1, Cap.PERFORM_AUDIT, Cap.MANAGE_JOBS],
+        "create": [Cap.ANNOTATE_JOBS, Cap.PERFORM_QC1, Cap.PERFORM_AUDIT],
         "resolve": Cap.MANAGE_JOBS,
-        "*": [Cap.ANNOTATE_JOBS, Cap.MANAGE_JOBS],
+        "*": [Cap.ANNOTATE_JOBS, Cap.PERFORM_QC1, Cap.PERFORM_AUDIT, Cap.MANAGE_JOBS],
     }
 
     def _base_queryset(self):
@@ -341,8 +342,12 @@ class AnnotatorRequestViewSet(
 
         with transaction.atomic():
             job = lock_job(self.project, job_id)
-            if job.annotator_id != request.user.id:
-                raise ValidationError({"job": "Bạn chỉ có thể gửi yêu cầu trên job được giao cho mình."})
+            caps = (
+                set(capabilities_for_roles([Role.PROJECT_MANAGER]))
+                if getattr(request.user, "is_superuser", False)
+                else set(capabilities_for_roles(request.user.get_project_roles(self.project)))
+            )
+            check_can_submit_job_request(self.project, job, request.user, req_type=req_type, caps=caps)
             if job.status in (JobStatus.APPROVED, JobStatus.DELIVERED):
                 raise ValidationError({"job": "Không thể gửi yêu cầu trên job đã duyệt hoặc đã bàn giao."})
 
@@ -372,7 +377,10 @@ class AnnotatorRequestViewSet(
             review_error = None
             if review_error_id is not None:
                 review_error = (
-                    ReviewError.objects.select_for_update(of=("self",)).filter(pk=review_error_id, job=job).first()
+                    ReviewError.objects.select_for_update(of=("self",))
+                    .select_related("category")
+                    .filter(pk=review_error_id, job=job)
+                    .first()
                 )
                 if review_error is None:
                     raise ValidationError({"review_error": "Lỗi không thuộc job này."})
@@ -447,11 +455,25 @@ class AnnotatorRequestViewSet(
                 after=after_payload,
                 note=req.title,
             )
+            reporter_name = request.user.get_full_name() or request.user.username
+            if req_type == AnnotatorRequest.RequestType.ERROR_DISPUTE:
+                detail_parts = [f"{reporter_name} phản hồi lỗi trên {job.batch.name}."]
+                if review_error is not None:
+                    loc = f" ({review_error.location})" if review_error.location else ""
+                    detail_parts.append(f"Lỗi: {review_error.category.name}{loc}.")
+                elif job_issue is not None:
+                    detail_parts.append(f"Issue #{job_issue.cvat_issue_id} ({job_issue.defect_code or 'CVAT'}).")
+                detail_parts.append(f"Lý do: {clean_reason}")
+                pm_body = " ".join(detail_parts)
+            else:
+                pm_body = f"{reporter_name} báo dữ liệu lỗi/bị chặn trên {job.batch.name}: {clean_reason}"
+
             if request.user.notify_request_updates:
                 handler_name = handler.get_full_name() or handler.username if handler else handler_role
                 UserNotification.objects.create(
                     recipient=request.user,
                     project=self.project,
+                    batch=job.batch,
                     job=job,
                     category=UserNotification.Category.DISPUTE,
                     title=f"{handler_role} đã nhận {req.get_request_type_display().lower()}",
@@ -464,10 +486,11 @@ class AnnotatorRequestViewSet(
                     UserNotification.objects.create(
                         recipient=pm,
                         project=self.project,
+                        batch=job.batch,
                         job=job,
                         category=UserNotification.Category.DISPUTE,
                         title=f"{req.get_request_type_display()} · {job.name}",
-                        body=req.title,
+                        body=pm_body,
                         action_url=f"/projects/{self.project.id}/annotator/requests",
                         is_pinned_pending=True,
                     )

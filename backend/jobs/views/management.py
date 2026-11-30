@@ -14,6 +14,7 @@ from rest_framework.views import APIView
 
 from accounts.datetime_utils import (
     PG_INT32_MAX,
+    app_timezone,
     parse_int_param,
     parse_query_date_range,
 )
@@ -23,7 +24,11 @@ from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.workflow import sync_if_stale
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery, UserNotification
-from projects.notifications import notify_assigned
+from projects.notifications import (
+    notify_assigned,
+    notify_batch_ready_for_delivery,
+    notify_unassigned,
+)
 from projects.services import member_rows
 from quality.issues import acceptance_blocking_issues, acceptance_blocking_issues_for_jobs
 from quality.models import Audit, AuditSample
@@ -199,6 +204,8 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 job=job,
                 note=note_data["note"],
             )
+            if not locked and job.status == JobStatus.APPROVED:
+                notify_batch_ready_for_delivery(self.project, job.batch, actor=request.user)
         return self._detail(job)
 
     @action(detail=True, methods=["post"])
@@ -225,7 +232,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                     )
                 assign_data = validated_dict(
                     AssignSerializer(
-                        data={"annotator": res_data["annotator"]},
+                        data={"annotator": res_data["annotator"], "note": res_data["note"]},
                         context=self.get_serializer_context(),
                     )
                 )
@@ -395,6 +402,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         job_id = _parse_pk(pk, "Không tìm thấy job trong organization.")
         data = validated_dict(AssignQc2Serializer(data=request.data, context=self.get_serializer_context()))
         auditor = data["auditor"]
+        note = (data.get("note") or "").strip()
         with transaction.atomic():
             batch_id = Job.objects.filter(pk=job_id, project=self.project).values_list("batch_id", flat=True).first()
             if batch_id is None:
@@ -402,12 +410,13 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
 
                 raise NotFound("Không tìm thấy job trong organization.")
             Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id).first()
-            list(
+            existing_pending = list(
                 AuditSample.objects.select_for_update(of=("self",))
+                .select_related("auditor")
                 .filter(job_id=job_id, result=AuditSample.Result.PENDING)
                 .order_by("id")
-                .values_list("id", flat=True)
             )
+            prev_auditor = existing_pending[0].auditor if existing_pending else None
             job = lock_job(self.project, job_id)
             ensure_editable(job)
             if job.status not in (JobStatus.PENDING_QC2, JobStatus.QC1_PASSED):
@@ -434,9 +443,29 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 action="qc2.assign_auditor",
                 target=job,
                 job=job,
+                before={"auditor_id": prev_auditor.pk if prev_auditor else None},
                 after={"auditor": auditor.username, "auditor_id": auditor.pk, "frames": len(sample.frames)},
+                note=note,
             )
-            notify_assigned(self.project, job, auditor, role_label="QC2", actor=request.user)
+            with timezone.override(app_timezone()):
+                if prev_auditor is not None and prev_auditor.pk != auditor.pk:
+                    notify_unassigned(
+                        self.project,
+                        job,
+                        prev_auditor,
+                        role_label="QC2",
+                        reason=note,
+                        actor=request.user,
+                    )
+                if prev_auditor is None or prev_auditor.pk != auditor.pk:
+                    notify_assigned(
+                        self.project,
+                        job,
+                        auditor,
+                        role_label="QC2",
+                        actor=request.user,
+                        reason=note,
+                    )
             schedule_assignee_push([job.pk])
         return self._detail(job)
 
@@ -577,6 +606,11 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                         status=Audit.Status.COMPLETED,
                         completed_at=now,
                     )
+                    UserNotification.objects.filter(
+                        project=self.project,
+                        category=UserNotification.Category.REVIEW_NEEDED,
+                        is_pinned_pending=True,
+                    ).filter(Q(batch=batch) | Q(job__batch=batch)).update(is_pinned_pending=False)
                     ActivityLog.record(
                         project=self.project,
                         actor=request.user,

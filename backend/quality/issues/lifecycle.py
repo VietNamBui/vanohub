@@ -8,6 +8,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from accounts.models import User
 from jobs.models import ACTIVE_ANNOTATOR_STATUSES, AnnotatorRequest, Job, JobStatus
 from projects.models import ActivityLog, DataStatus, Project, UserNotification
+from projects.notifications import notify_batch_ready_for_delivery
 
 from ..models import JobIssue, ReviewError
 from .common import (
@@ -107,15 +108,20 @@ def _create_or_link_dispute_request(
             action_url=_request_action_url(project.pk),
             is_pinned_pending=True,
         )
+    reporter_name = actor.get_full_name() or actor.username
+    frame_txt = f" (frame {issue.frame_number})" if issue.frame_number is not None else ""
+    code_txt = f" [{issue.defect_code}]" if issue.defect_code else ""
+    pm_dispute_body = f"{reporter_name} phản hồi issue #{issue.cvat_issue_id}{code_txt}{frame_txt}: {clean_reason}"
     for pm in pms:
         if pm.pk != actor.pk and pm.notify_request_updates:
             UserNotification.objects.create(
                 recipient=pm,
                 project=project,
+                batch=job.batch,
                 job=job,
                 category=UserNotification.Category.DISPUTE,
                 title=f"Phản hồi issue #{issue.cvat_issue_id} · {job.name}",
-                body=clean_reason,
+                body=pm_dispute_body,
                 action_url=_request_action_url(project.pk),
                 is_pinned_pending=True,
             )
@@ -243,6 +249,8 @@ def resolve_job_issue(
             },
             note=note,
         )
+        if job.status == JobStatus.APPROVED:
+            notify_batch_ready_for_delivery(project, job.batch, actor=actor)
         return issue
 
 

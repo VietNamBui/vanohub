@@ -12,3 +12,27 @@ repos:
         entry: bash -c 'cd frontend && exec ./node_modules/.bin/eslint -- "${@#frontend/}"' _
         language: system
         files: ^frontend/src/.*\.(ts|tsx|js|jsx|mjs|cjs)$
+      - id: spectacular-validate
+        name: OpenAPI schema validate (spectacular)
+        entry: >-
+          bash -c 'export PATH="$HOME/.local/bin:$PATH";
+          tmp=$(mktemp) && trap "rm -f \"$tmp\"" EXIT &&
+          uv run python backend/manage.py spectacular --validate --fail-on-warn --file "$tmp" &&
+          diff -u docs/api/openapi.yaml "$tmp"'
+        language: system
+        pass_filenames: false
+        files: ^(backend/|docs/api/openapi\.yaml$|pyproject\.toml$|uv\.lock$)
+      - id: backend-pytest
+        name: backend test suite (pytest)
+        entry: >-
+          bash -c 'export PATH="$HOME/.local/bin:$PATH";
+          exec uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75'
+        language: system
+        pass_filenames: false
+        files: ^(backend/|docs/api/openapi\.yaml$|pyproject\.toml$|uv\.lock$|frontend/src/shared/types/(capabilities|roles)\.ts$|frontend/src/features/projects/projectHelpers\.ts$|frontend/src/features/jobs/constants\.ts$)
+      - id: frontend-test
+        name: frontend test suite (npm test)
+        entry: bash -c 'cd frontend && exec npm test'
+        language: system
+        pass_filenames: false
+        files: ^frontend/

@@ -25,7 +25,7 @@ import { cx } from '../../utils/cx'
 import { useAuth } from '../auth/useAuth'
 import { listProjects } from '../projects/api'
 import type { ProjectDetail } from '../projects/types'
-import { listAlerts, searchOrg, type Alert, type AlertKind, type SearchResult } from './api'
+import { alertPath, listAlerts, searchOrg, type AlertKind, type SearchResult } from './api'
 
 const POPOVER = `rounded-2xl border border-[#ECEBEC] bg-white shadow-lg outline-none ${POPOVER_ANIM}`
 /** Phản hồi khi rê / bấm nút trên thanh trên cùng: nổi nhẹ, lún khi bấm, vòng sáng khi menu đang mở. */
@@ -158,6 +158,8 @@ function SearchItem({ children, sub, onClick }: { children: ReactNode; sub?: str
 
 // ------------------------------------------------------------------ Thông báo
 
+const FALLBACK_ALERT_STYLE = { icon: <Bell01 className="size-5" />, tone: 'bg-[#EFEFEF] text-[#525252]' }
+
 const ALERT_STYLE: Record<AlertKind, { icon: ReactNode; tone: string }> = {
   overdue: { icon: <Clock className="size-5" />, tone: 'bg-[#FDEAF4] text-[#C11574]' },
   rework: { icon: <AlertCircle className="size-5" />, tone: 'bg-[#FEF0E7] text-[#E04F16]' },
@@ -169,6 +171,12 @@ const ALERT_STYLE: Record<AlertKind, { icon: ReactNode; tone: string }> = {
   audit_fail: { icon: <Shield01 className="size-5" />, tone: 'bg-[#FDEAF4] text-[#C11574]' },
   cvat_unlinked: { icon: <AlertCircle className="size-5" />, tone: 'bg-[#EAF2FD] text-[#1570EF]' },
   assigned: { icon: <File04 className="size-5" />, tone: 'bg-[#EAF2FD] text-[#1570EF]' },
+  review_needed: { icon: <CheckCircle className="size-5" />, tone: 'bg-[#EAF2FD] text-[#1570EF]' },
+  escalated: { icon: <AlertCircle className="size-5" />, tone: 'bg-[#FDEAF4] text-[#C11574]' },
+  deadline: { icon: <Clock className="size-5" />, tone: 'bg-[#FEF0E7] text-[#E04F16]' },
+  dispute: { icon: <AlertCircle className="size-5" />, tone: 'bg-[#F0EBFD] text-[#6938EF]' },
+  qc_pass: { icon: <CheckCircle className="size-5" />, tone: 'bg-[#E7F6EC] text-[#17B26A]' },
+  announcement: { icon: <Bell01 className="size-5" />, tone: 'bg-[#EFEFEF] text-[#525252]' },
 }
 
 const readKey = (orgId: number) => `vanohub.alerts.read.${orgId}`
@@ -178,21 +186,6 @@ function loadRead(orgId: number): Set<string> {
     return new Set(JSON.parse(localStorage.getItem(readKey(orgId)) ?? '[]') as string[])
   } catch {
     return new Set()
-  }
-}
-
-function alertPath(alert: Alert) {
-  const link = alert.link
-  switch (link.type) {
-    case 'job': return `data/jobs?task=${link.task}&job=${link.id}`
-    case 'task': return `data/jobs?task=${link.id}`
-    case 'queue': return link.tab === 'done' ? 'data/jobs?stage=done' : 'data/jobs?stage=qc2&status=unassigned'
-    case 'audit': return `quality/audits/${link.id}`
-    case 'cvat': return 'config/cvat'
-    case 'member': return `people/members?user=${link.id}`
-    case 'my_job': return `anno/jobs?job=${link.id}`
-    case 'qc1_job': return `qc1/queue?job=${link.id}`
-    case 'qc2_audit': return `qc2/audits/${link.id}${link.sample ? `?sample=${link.sample}` : ''}`
   }
 }
 
@@ -244,21 +237,24 @@ export function AlertsBell({ orgId }: { orgId: number }) {
               </div>
               <div className="max-h-[440px] overflow-y-auto">
                 {shown.length === 0 && <p className="p-6 text-center text-sm text-[#6B6B6B]">Không có thông báo.</p>}
-                {shown.map((alert) => (
-                  <button key={alert.key} type="button"
-                          onClick={() => { save(new Set([...read, alert.key])); close(); navigate(`/projects/${orgId}/${alertPath(alert)}`) }}
-                          className="flex w-full items-start gap-3 border-b border-[#F1F0F1] px-5 py-3.5 text-left hover:bg-[#FAFAFA]">
-                    <span className={cx('flex size-10 shrink-0 items-center justify-center rounded-full', ALERT_STYLE[alert.kind].tone)}>{ALERT_STYLE[alert.kind].icon}</span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block font-semibold text-[#141414]">{alert.title}</span>
-                      <span className="mt-0.5 flex justify-between gap-2 text-sm text-[#6B6B6B]">
-                        <span className="truncate">{alert.subtitle}</span>
-                        <span className="shrink-0">{ago(alert.at)}</span>
+                {shown.map((alert) => {
+                  const style = ALERT_STYLE[alert.kind] ?? FALLBACK_ALERT_STYLE
+                  return (
+                    <button key={alert.key} type="button"
+                            onClick={() => { save(new Set([...read, alert.key])); close(); navigate(`/projects/${orgId}/${alertPath(alert)}`) }}
+                            className="flex w-full items-start gap-3 border-b border-[#F1F0F1] px-5 py-3.5 text-left hover:bg-[#FAFAFA]">
+                      <span className={cx('flex size-10 shrink-0 items-center justify-center rounded-full', style.tone)}>{style.icon}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-semibold text-[#141414]">{alert.title}</span>
+                        <span className="mt-0.5 flex justify-between gap-2 text-sm text-[#6B6B6B]">
+                          <span className="truncate">{alert.subtitle}</span>
+                          <span className="shrink-0">{ago(alert.at)}</span>
+                        </span>
                       </span>
-                    </span>
-                    {!read.has(alert.key) && <span className="mt-2 size-2 shrink-0 rounded-full bg-[#1570EF]" />}
-                  </button>
-                ))}
+                      {!read.has(alert.key) && <span className="mt-2 size-2 shrink-0 rounded-full bg-[#1570EF]" />}
+                    </button>
+                  )
+                })}
               </div>
             </>
           )}

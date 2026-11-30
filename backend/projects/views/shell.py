@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from django.db.models import Q
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
@@ -17,26 +19,183 @@ from quality.models import AuditSample
 
 from ..models import Batch, Dataset, UserNotification
 from ..services import build_project_alerts, member_rows
+from .communications import build_dynamic_deadline_items
+
+_AUDIT_URL_RE = re.compile(r"/(quality|qc2)/audits/(\d+)")
+
+
+def _parse_audit_url(action_url: str) -> tuple[str, int] | None:
+    match = _AUDIT_URL_RE.search(action_url or "")
+    if not match:
+        return None
+    return match.group(1), int(match.group(2))
+
+
+def _notification_alert_link(
+    notif: UserNotification,
+    *,
+    can_view_jobs: bool,
+    can_annotate: bool,
+    can_qc1: bool,
+    can_audit: bool,
+    sample_by_job: dict[int, tuple[int, int]],
+) -> dict[str, Any]:
+    url = notif.action_url or ""
+    task_id = notif.job.batch_id if notif.job is not None else notif.batch_id
+
+    if url.endswith("/delivery"):
+        return {"type": "deliver", "id": notif.batch_id}
+    parsed_audit = _parse_audit_url(url)
+    if parsed_audit is not None:
+        prefix, audit_id = parsed_audit
+        if prefix == "qc2" or not can_view_jobs:
+            return {"type": "qc2_audit", "id": audit_id}
+        return {"type": "audit", "id": audit_id}
+    if "/announcements" in url:
+        return {"type": "announcements"}
+    if ("/annotator/jobs/" in url or "/anno/jobs" in url) and can_annotate:
+        return {"type": "my_job", "id": notif.job_id}
+    if "/qc1/" in url and can_qc1:
+        return {"type": "qc1_job", "id": notif.job_id}
+    if "/qc2/" in url and can_audit:
+        if notif.job_id and notif.job_id in sample_by_job:
+            audit_id, sample_id = sample_by_job[notif.job_id]
+            return {"type": "qc2_audit", "id": audit_id, "sample": sample_id}
+        return {"type": "qc2_audits"}
+    if "/batches" in url and can_view_jobs:
+        return {"type": "task", "id": task_id} if task_id else {"type": "tasks"}
+    if can_view_jobs:
+        if notif.job_id:
+            return {"type": "job", "id": notif.job_id, "task": task_id}
+        if task_id:
+            return {"type": "task", "id": task_id}
+        return {"type": "dashboard"}
+    if can_annotate and notif.job_id:
+        return {"type": "my_job", "id": notif.job_id}
+    if can_qc1 and notif.job_id:
+        return {"type": "qc1_job", "id": notif.job_id}
+    if can_audit:
+        if notif.job_id and notif.job_id in sample_by_job:
+            audit_id, sample_id = sample_by_job[notif.job_id]
+            return {"type": "qc2_audit", "id": audit_id, "sample": sample_id}
+        return {"type": "qc2_audits"}
+    return {"type": "dashboard"}
+
+
+def _deadline_alert_link(
+    due: dict[str, Any],
+    *,
+    sample_by_job: dict[int, tuple[int, int]],
+) -> dict[str, Any]:
+    role_key = due.get("role_key")
+    job_id = due.get("job_id")
+    batch_id = due.get("batch_id")
+    if role_key == "annotator":
+        return {"type": "my_job", "id": job_id}
+    if role_key == "qc1":
+        return {"type": "qc1_job", "id": job_id}
+    if role_key == "qc2":
+        if job_id and job_id in sample_by_job:
+            audit_id, sample_id = sample_by_job[job_id]
+            return {"type": "qc2_audit", "id": audit_id, "sample": sample_id}
+        return {"type": "qc2_audits"}
+    return {"type": "job", "id": job_id, "task": batch_id}
 
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class ProjectAlertsView(ProjectScopedViewMixin, APIView):
-    """GET /api/projects/{id}/alerts/ — danh sách cảnh báo trên chuông thông báo."""
+    """GET /api/projects/{id}/alerts/ — danh sách cảnh báo hợp nhất trên chuông thông báo."""
 
     required_capabilities = {"*": Cap.VIEW_PROJECT}
 
     def get(self, request: Any, project_id: Any) -> Response:
-        if self.has_cap(Cap.VIEW_DASHBOARD):
-            return Response(build_project_alerts(self.project, for_pm=True))
-        # Anno / QC1 / QC2: thông báo gắn trực tiếp với công việc cá nhân
         user = request.user
-        items: list[dict[str, Any]] = []
-        for notif in (
+        now = timezone.now()
+        is_pm = self.has_cap(Cap.VIEW_DASHBOARD)
+        can_view_jobs = self.has_cap(Cap.VIEW_JOBS)
+        can_annotate = self.has_cap(Cap.ANNOTATE_JOBS)
+        can_qc1 = self.has_cap(Cap.PERFORM_QC1)
+        can_audit = self.has_cap(Cap.PERFORM_AUDIT)
+
+        persisted = list(
             UserNotification.objects.filter(project=self.project, recipient=user)
             .select_related("job", "batch")
-            .order_by("-is_pinned_pending", "-created_at")[:40]
+            .order_by("-is_pinned_pending", "-created_at", "-id")[:40]
+        )
+        sample_by_job: dict[int, tuple[int, int]] = {}
+        if can_audit:
+            for jid, aid, sid in (
+                AuditSample.objects.filter(audit__project=self.project, auditor=user)
+                .order_by("id")
+                .values_list("job_id", "audit_id", "id")
+            ):
+                sample_by_job[jid] = (aid, sid)
+
+        if is_pm:
+            items = build_project_alerts(self.project, for_pm=True)
+            ready_batch_ids = {
+                a["link"]["id"]
+                for a in items
+                if a.get("kind") == "ready" and isinstance(a.get("link"), dict) and a["link"].get("id")
+            }
+            audit_alert_ids = {
+                a["link"]["id"]
+                for a in items
+                if a.get("kind") in ("audit", "audit_fail") and isinstance(a.get("link"), dict) and a["link"].get("id")
+            }
+            for notif in persisted:
+                url = notif.action_url or ""
+                if url.endswith("/delivery") and notif.batch_id in ready_batch_ids:
+                    continue
+                parsed_audit = _parse_audit_url(url)
+                if parsed_audit is not None and parsed_audit[1] in audit_alert_ids:
+                    continue
+                items.append(
+                    {
+                        "key": f"notif:{notif.pk}",
+                        "kind": notif.category,
+                        "title": notif.title,
+                        "subtitle": notif.body,
+                        "at": notif.created_at,
+                        "pinned": notif.is_pinned_pending,
+                        "link": _notification_alert_link(
+                            notif,
+                            can_view_jobs=can_view_jobs,
+                            can_annotate=can_annotate,
+                            can_qc1=can_qc1,
+                            can_audit=can_audit,
+                            sample_by_job=sample_by_job,
+                        ),
+                    }
+                )
+            items.sort(key=lambda item: (bool(item.get("pinned")), item["at"]), reverse=True)
+            return Response(items[:50])
+
+        items: list[dict[str, Any]] = []
+        notified_deadline_job_ids = {
+            n.job_id
+            for n in persisted
+            if n.category == UserNotification.Category.DEADLINE and n.job_id and n.is_pinned_pending
+        }
+        for due in build_dynamic_deadline_items(
+            self.project,
+            user,
+            has_cap=self.has_cap,
+            now=now,
+            exclude_job_ids=notified_deadline_job_ids,
         ):
-            link: dict[str, Any] = {"type": "job", "id": notif.job_id} if notif.job_id else {"type": "task", "id": notif.batch_id}
+            items.append(
+                {
+                    "key": due["id"],
+                    "kind": "overdue" if due["overdue"] else "due_soon",
+                    "title": due["title"],
+                    "subtitle": due["body"],
+                    "at": due["at"],
+                    "pinned": True,
+                    "link": _deadline_alert_link(due, sample_by_job=sample_by_job),
+                }
+            )
+        for notif in persisted:
             items.append(
                 {
                     "key": f"notif:{notif.pk}",
@@ -44,10 +203,19 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
                     "title": notif.title,
                     "subtitle": notif.body,
                     "at": notif.created_at,
-                    "link": link,
+                    "pinned": notif.is_pinned_pending,
+                    "link": _notification_alert_link(
+                        notif,
+                        can_view_jobs=can_view_jobs,
+                        can_annotate=can_annotate,
+                        can_qc1=can_qc1,
+                        can_audit=can_audit,
+                        sample_by_job=sample_by_job,
+                    ),
                 }
             )
-        return Response(items)
+        items.sort(key=lambda item: (bool(item.get("pinned")), item["at"]), reverse=True)
+        return Response(items[:50])
 
 
 @extend_schema(responses={200: OpenApiTypes.OBJECT})

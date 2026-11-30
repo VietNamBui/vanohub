@@ -76,7 +76,7 @@ Mirror [.github/workflows/ci.yml](./.github/workflows/ci.yml) before concluding 
 - **Frontend (`frontend/`):**
   - `npm test && npx tsc -b --noEmit && npm run lint && npm run build`
 - **Playwright E2E (`e2e/`):**
-  - `uv sync --group dev --group e2e && uv run pytest e2e -v` (covers 4-role capability guards, `404` isolation, `confirm-qc2`, and QC2 pass; run `/browser` for additional ad-hoc UI checks).
+  - `uv sync --group dev --group e2e && uv run pytest e2e -n 0 -v` (covers 4-role capability guards, `404` isolation, `confirm-qc2`, and QC2 pass; run `/browser` for additional ad-hoc UI checks).
 
 ## Git & Safety Rules
 

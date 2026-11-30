@@ -1,6 +1,22 @@
 import { apiClient } from '../../shared/api/client'
 
-export type AlertKind = 'overdue' | 'due_soon' | 'rework' | 'ready' | 'audit' | 'audit_fail' | 'overload' | 'new_task' | 'cvat_unlinked' | 'assigned'
+export type AlertKind =
+  | 'overdue'
+  | 'due_soon'
+  | 'rework'
+  | 'ready'
+  | 'audit'
+  | 'audit_fail'
+  | 'overload'
+  | 'new_task'
+  | 'cvat_unlinked'
+  | 'assigned'
+  | 'review_needed'
+  | 'escalated'
+  | 'deadline'
+  | 'dispute'
+  | 'qc_pass'
+  | 'announcement'
 
 export interface Alert {
   key: string
@@ -8,8 +24,29 @@ export interface Alert {
   title: string
   subtitle: string
   at: string
+  pinned?: boolean
   /** my_job = job của chính Anno (mở ở "Job của tôi"). */
-  link: { type: 'job' | 'task' | 'queue' | 'audit' | 'member' | 'cvat' | 'my_job' | 'qc1_job' | 'qc2_audit'; id?: number; task?: number; tab?: string; sample?: number }
+  link: {
+    type:
+      | 'job'
+      | 'task'
+      | 'tasks'
+      | 'deliver'
+      | 'queue'
+      | 'audit'
+      | 'member'
+      | 'cvat'
+      | 'my_job'
+      | 'qc1_job'
+      | 'qc2_audit'
+      | 'qc2_audits'
+      | 'announcements'
+      | 'dashboard'
+    id?: number | null
+    task?: number | null
+    tab?: string
+    sample?: number
+  }
 }
 
 export interface SearchResult {
@@ -21,6 +58,45 @@ export interface SearchResult {
 }
 
 export const listAlerts = async (orgId: number) => (await apiClient.get<Alert[]>(`/projects/${orgId}/alerts/`)).data
+
+export function alertPath(alert: Alert): string {
+  const link = alert.link
+  switch (link.type) {
+    case 'job':
+      return link.task
+        ? `data/jobs?task=${link.task}${link.id ? `&job=${link.id}` : ''}`
+        : link.id
+          ? `data/jobs?job=${link.id}`
+          : 'data/jobs'
+    case 'task':
+      return link.id ? `data/jobs?task=${link.id}` : 'data/tasks'
+    case 'tasks':
+      return 'data/tasks'
+    case 'deliver':
+      return 'delivery'
+    case 'queue':
+      return link.tab === 'done' ? 'data/jobs?stage=done' : 'data/jobs?stage=qc2&status=unassigned'
+    case 'audit':
+      return link.id ? `quality/audits/${link.id}` : 'quality/audits'
+    case 'cvat':
+      return 'config/cvat'
+    case 'member':
+      return link.id ? `people/members?user=${link.id}` : 'people/members'
+    case 'my_job':
+      return link.id ? `anno/jobs?job=${link.id}` : 'anno/jobs'
+    case 'qc1_job':
+      return link.id ? `qc1/queue?job=${link.id}` : 'qc1/queue'
+    case 'qc2_audit':
+      return link.id ? `qc2/audits/${link.id}${link.sample ? `?sample=${link.sample}` : ''}` : 'qc2/audits'
+    case 'qc2_audits':
+      return 'qc2/audits'
+    case 'announcements':
+      return 'announcements'
+    case 'dashboard':
+    default:
+      return 'dashboard'
+  }
+}
 
 export const searchOrg = async (orgId: number, q: string) =>
   (await apiClient.get<SearchResult>(`/projects/${orgId}/search/`, { params: { q } })).data

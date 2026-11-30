@@ -7,14 +7,20 @@ from django.db.models import Case, F, IntegerField, When
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 
-from accounts.datetime_utils import PG_INT32_MAX, format_rfc3339_utc
+from accounts.datetime_utils import PG_INT32_MAX, app_timezone, format_rfc3339_utc
 from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
-from projects.notifications import notify_assigned, notify_review_needed, project_users_with_roles
+from projects.notifications import (
+    notify_assigned,
+    notify_deadline_changed,
+    notify_job_submitted_for_qc1,
+    notify_unassigned,
+    qc1_review_targets,
+    unpin_qc1_assignment_needed,
+)
 from quality.issues import import_job_issues, submit_blocking_issues
-from teams.models import TeamMember
 
 from .models import (
     OPEN_STATUSES,
@@ -57,22 +63,7 @@ def _count_unique_error_targets(errors) -> tuple[int, int]:
 
 def _qc1_review_targets(project, job) -> list[User]:
     """Xác định người nhận thông báo cần kiểm QC1: ưu tiên người được giao, sau đó QC1 cùng team, cuối cùng toàn org."""
-    if job.qc1_reviewer_id:
-        return [job.qc1_reviewer]
-    if job.batch.team_id:
-        team_qc1_ids = list(
-            TeamMember.objects.filter(
-                team_id=job.batch.team_id,
-                user__is_active=True,
-                user__role_assignments__project=project,
-                user__role_assignments__role=Role.QC1,
-            )
-            .values_list("user_id", flat=True)
-            .distinct()
-        )
-        if team_qc1_ids:
-            return list(User.objects.filter(pk__in=team_qc1_ids, is_active=True))
-    return project_users_with_roles(project, Role.QC1)
+    return qc1_review_targets(project, job)
 
 
 def ensure_editable(job, *, allow_locked: bool = False):
@@ -498,17 +489,7 @@ def submit_annotation(job_id, *, project, actor, note="", object_count=None, cli
             auto_assigned_qc1 = bool(assign_res.get("assigned_count"))
 
         if not auto_assigned_qc1:
-            review_targets = _qc1_review_targets(project, job)
-            if review_targets:
-                notify_review_needed(
-                    project,
-                    review_targets,
-                    title=f"{job.name} chờ kiểm tra QC1",
-                    body=f"{actor.get_full_name() or actor.username} vừa nộp bài (vòng {job.rework_round}).",
-                    action_url=f"/projects/{project.id}/qc1/work",
-                    job=job,
-                    actor=actor,
-                )
+            notify_job_submitted_for_qc1(project, job, actor=actor)
         schedule_assignee_push([job.pk])
         job._issue_sync_warning = issue_sync_warning
         job._object_count_sync_warning = object_count_sync_warning
@@ -582,6 +563,9 @@ def assign_job(job, data, actor, project, *, push_cvat=True, allow_locked: bool 
     if "qc1_reviewer" in resolved_data and new_qc1_id and new_qc1_id in (annotator_ids | qc2_ids):
         raise ValidationError("Luật bốn mắt: người này đã annotate hoặc QC2 job này.")
 
+    prev_annotator = job.annotator
+    prev_qc1 = job.qc1_reviewer
+    assign_note = (resolved_data.get("note") or "").strip()
     before: dict[str, Any] = {}
     after: dict[str, Any] = {}
     save_fields: list[str] = []
@@ -608,12 +592,48 @@ def assign_job(job, data, actor, project, *, push_cvat=True, allow_locked: bool 
         job=job,
         before=before,
         after=after,
-        note=resolved_data.get("note", ""),
+        note=assign_note,
     )
-    if "annotator" in after and after["annotator"] and after["annotator"] != before.get("annotator"):
-        notify_assigned(project, job, job.annotator, role_label="Annotator", actor=actor)
-    if "qc1_reviewer" in after and after["qc1_reviewer"] and after["qc1_reviewer"] != before.get("qc1_reviewer"):
-        notify_assigned(project, job, job.qc1_reviewer, role_label="QC1", actor=actor)
+    with timezone.override(app_timezone()):
+        if "annotator" in after and after["annotator"] != before.get("annotator"):
+            if prev_annotator is not None:
+                notify_unassigned(
+                    project,
+                    job,
+                    prev_annotator,
+                    role_label="Annotator",
+                    reason=assign_note,
+                    actor=actor,
+                )
+            if after["annotator"]:
+                notify_assigned(
+                    project,
+                    job,
+                    job.annotator,
+                    role_label="Annotator",
+                    actor=actor,
+                    reason=assign_note,
+                )
+        if "qc1_reviewer" in after and after["qc1_reviewer"] != before.get("qc1_reviewer"):
+            if prev_qc1 is not None:
+                notify_unassigned(
+                    project,
+                    job,
+                    prev_qc1,
+                    role_label="QC1",
+                    reason=assign_note,
+                    actor=actor,
+                )
+            if after["qc1_reviewer"]:
+                notify_assigned(
+                    project,
+                    job,
+                    job.qc1_reviewer,
+                    role_label="QC1",
+                    actor=actor,
+                    reason=assign_note,
+                )
+                unpin_qc1_assignment_needed(project, job)
     if push_cvat:
         schedule_assignee_push([job.pk])
 
@@ -636,3 +656,13 @@ def set_job_deadline(job, deadline, note, actor, project):
         after={"deadline": _iso(deadline)},
         note=clean_note,
     )
+    if before != deadline:
+        with timezone.override(app_timezone()):
+            notify_deadline_changed(
+                project,
+                old_deadline=before,
+                new_deadline=deadline,
+                reason=clean_note,
+                actor=actor,
+                job=job,
+            )

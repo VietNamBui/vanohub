@@ -25,7 +25,7 @@ from accounts.serializers import UserBriefSerializer
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.models import CvatAccount
 from projects.models import ActivityLog, DataStatus, EscalationPolicy, Project
-from projects.notifications import notify_assigned
+from projects.notifications import notify_assigned, unpin_qc1_assignment_needed
 from quality.qc2 import get_stage_history_bulk
 from teams.models import TeamMember
 
@@ -296,7 +296,16 @@ def _apply_assignment_records(
         note=note or "Phân bổ thông minh",
     )
     with timezone.override(app_timezone()):
-        notify_assigned(project, job, chosen.user, role_label=role_label, actor=actor)
+        notify_assigned(
+            project,
+            job,
+            chosen.user,
+            role_label=role_label,
+            actor=actor,
+            reason=note or "Phân bổ thông minh",
+        )
+        if stage != "annotation":
+            unpin_qc1_assignment_needed(project, job)
 
 
 def _run_assignment_loop(

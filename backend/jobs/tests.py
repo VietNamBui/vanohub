@@ -332,14 +332,34 @@ class AnnotatorWorkflowTests(TestCase):
 
         res = self.ann1.post(self.f.url(f"annotator/jobs/{job.id}/submit/"), {}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
-        notified_ids = set(
+        qc1_notified_ids = set(
             UserNotification.objects.filter(
-                project=self.f.project, job=job, category=UserNotification.Category.REVIEW_NEEDED
+                project=self.f.project,
+                job=job,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url__endswith="/qc1/work",
             ).values_list("recipient_id", flat=True)
         )
-        self.assertEqual(notified_ids, {qc1_a.id})
+        self.assertEqual(qc1_notified_ids, {qc1_a.id})
+        # Chưa có QC1 được giao -> đồng thời báo PM cần phân công QC1 và tự gỡ ghim khi PM giao QC1.
+        pm_assign_needed = UserNotification.objects.filter(
+            project=self.f.project,
+            job=job,
+            recipient=self.f.pm,
+            category=UserNotification.Category.REVIEW_NEEDED,
+            action_url__endswith="/jobs",
+            is_pinned_pending=True,
+        )
+        self.assertTrue(pm_assign_needed.exists())
+        self.assertEqual(
+            self.f.client(self.f.pm)
+            .post(self.f.url(f"jobs/{job.id}/assign/"), {"qc1_reviewer": qc1_a.id}, format="json")
+            .status_code,
+            200,
+        )
+        self.assertFalse(pm_assign_needed.exists())
 
-        # Team không có QC1 → fallback sang toàn bộ QC1 của organization
+        # Team không có QC1 → fallback sang toàn bộ QC1 của organization + báo PM
         team_empty = Team.objects.create(project=self.f.project, name="Team NoQC1")
         batch_empty = Batch.objects.create(
             project=self.f.project, dataset=self.f.dataset, name="B-Empty", team=team_empty
@@ -351,10 +371,23 @@ class AnnotatorWorkflowTests(TestCase):
         self.assertEqual(res2.status_code, 200, res2.data)
         notified_ids_2 = set(
             UserNotification.objects.filter(
-                project=self.f.project, job=job2, category=UserNotification.Category.REVIEW_NEEDED
+                project=self.f.project,
+                job=job2,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url__endswith="/qc1/work",
             ).values_list("recipient_id", flat=True)
         )
         self.assertEqual(notified_ids_2, {self.f.qc1.id, qc1_a.id, qc1_b.id})
+        self.assertTrue(
+            UserNotification.objects.filter(
+                project=self.f.project,
+                job=job2,
+                recipient=self.f.pm,
+                category=UserNotification.Category.REVIEW_NEEDED,
+                action_url__endswith="/jobs",
+                is_pinned_pending=True,
+            ).exists()
+        )
 
     def test_negative_object_count_rejected_with_400(self):
         self.ann1.post(self.f.url(f"annotator/jobs/{self.job_mine.id}/start/"), {}, format="json")
@@ -759,7 +792,10 @@ class JobHardeningAndSecurityTests(TestCase):
     def test_annotator_request_duplicates_approved_double_resolve_and_pm_unpin(self):
         pm2 = make_user("pm_second", Role.PROJECT_MANAGER, project=self.f.project)
 
-        self.assertEqual(self.f.client(self.f.qc1).get(self.f.url("annotator/requests/")).status_code, 403)
+        # QC1 có thể xem/gửi data_issue của chính mình (200 []), nhưng bị chặn error_dispute (403) và resolve (403).
+        qc1_list = self.f.client(self.f.qc1).get(self.f.url("annotator/requests/"))
+        self.assertEqual(qc1_list.status_code, 200)
+        self.assertEqual(qc1_list.data, [])
 
         approved_job = self.f.job(status=JobStatus.APPROVED, annotator=self.f.ann1)
         self.assertEqual(

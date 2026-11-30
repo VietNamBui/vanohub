@@ -169,4 +169,4 @@ jobs:
         run: uv run pyright -p e2e
 
       - name: Run 4-role Playwright E2E tests
-        run: uv run pytest e2e -v
+        run: uv run pytest e2e -n 0 -v

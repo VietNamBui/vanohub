@@ -12,7 +12,7 @@ from accounts.datetime_utils import app_timezone
 from accounts.models import Role, RoleAssignment, User
 from jobs.models import STAGE_STATUSES, Job, JobStatus
 from projects.models import ActivityLog, Project
-from projects.notifications import notify_assigned
+from projects.notifications import notify_assigned, unpin_qc1_assignment_needed
 from quality.qc2 import get_stage_history
 from teams.models import TeamMember
 
@@ -173,6 +173,9 @@ def reconcile_inbound_assignee(
             candidate,
             role_label=("Annotator" if slot == "annotator" else "QC1"),
             actor=None,
+            reason="Đồng bộ người phụ trách từ CVAT",
         )
+        if slot == "qc1_reviewer":
+            unpin_qc1_assignment_needed(job.project, job)
     ctx.adopted_count += 1
     return True
