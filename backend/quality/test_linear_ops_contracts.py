@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -15,8 +16,8 @@ from cvat_integration.sync.objects import _apply_object_count
 from jobs.models import AnnotationSubmission, Job, JobStatus, ObjectCountLog
 from jobs.submissions import credited_by_user, credited_daily_for_user, credited_objects
 from projects.models import Batch, DataStatus, Delivery
-from quality.models import Audit, AuditSample, ErrorCategory
-from quality.qc2 import SAMPLERS, pick_frames, register_frame_sampler
+from quality.models import Audit, AuditSample, ErrorCategory, ErrorVerdict, JobIssue, ReviewError, ReviewStage, Severity
+from quality.qc2 import SAMPLERS, open_audit_for, pick_frames, register_frame_sampler
 from teams.models import Team, TeamMember
 
 
@@ -422,3 +423,76 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         proj_caps = me_patch.data["projects"][0]["capabilities"]
         self.assertIn("annotate_jobs", proj_caps)
         self.assertIn("annotate", proj_caps)
+
+    def test_jobs_deliver_enforces_cl12_and_pending_audit_and_assign_checks_issues(self) -> None:
+        # 1. audit-samples/{id}/assign/ cũng chặn acceptance_blocking_issues như assign-qc2
+        self.f.project.issue_gate_enabled = True
+        self.f.project.defect_rate_threshold = Decimal("5.00")
+        self.f.project.save(update_fields=["issue_gate_enabled", "defect_rate_threshold"])
+
+        qjob = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        sample = AuditSample.objects.create(
+            audit=open_audit_for(qjob, actor=self.f.pm),
+            job=qjob,
+            frames=[1],
+        )
+        JobIssue.objects.create(
+            project=self.f.project,
+            job=qjob,
+            cvat_issue_id=77001,
+            frame_number=1,
+            defect_code="LBL-01",
+            severity=Severity.MAJOR,
+            status=JobIssue.Status.OPEN,
+            authority_status=JobIssue.AuthorityStatus.VALID,
+            author=self.f.qc1,
+            author_stage=JobIssue.AuthorStage.QC1,
+        )
+        blocked_assign = self.pm.post(
+            self.f.url(f"audit-samples/{sample.id}/assign/"),
+            {"auditor": self.f.qc2.id},
+            format="json",
+        )
+        self.assertEqual(blocked_assign.status_code, 400)
+
+        # 2. jobs/deliver/ chặn job còn AuditSample pending
+        b_pending = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Pending-Audit")
+        j_pending = self.f.job(batch=b_pending, status=JobStatus.APPROVED, annotator=self.f.ann1, frame_count=10)
+        AuditSample.objects.create(
+            audit=open_audit_for(j_pending, actor=self.f.pm),
+            job=j_pending,
+            frames=[1],
+            result=AuditSample.Result.PENDING,
+        )
+        res_pending = self.pm.post(self.f.url("jobs/deliver/"), {"ids": [j_pending.id]}, format="json")
+        self.assertEqual(res_pending.status_code, 400)
+
+        # 3. jobs/deliver/ chặn batch vi phạm cổng CL12
+        b_cl12 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-CL12-Fail")
+        j_cl12 = self.f.job(batch=b_cl12, status=JobStatus.APPROVED, annotator=self.f.ann1, frame_count=10)
+        s_cl12 = AuditSample.objects.create(
+            audit=open_audit_for(j_cl12, actor=self.f.pm),
+            job=j_cl12,
+            frames=[1],
+            result=AuditSample.Result.PASS,
+            checked_object_count=10,
+            reviewed_by=self.f.qc2,
+            reviewed_at=timezone.now(),
+        )
+        ReviewError.objects.create(
+            job=j_cl12,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            audit_sample=s_cl12,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+            frame_number=1,
+            cvat_object_id=101,
+            location="frame 1",
+            description="Lỗi nặng vượt ngưỡng CL12",
+            reported_by=self.f.qc2,
+        )
+        res_cl12 = self.pm.post(self.f.url("jobs/deliver/"), {"ids": [j_cl12.id]}, format="json")
+        self.assertEqual(res_cl12.status_code, 400)
+        self.assertIn("CL12", str(res_cl12.data))

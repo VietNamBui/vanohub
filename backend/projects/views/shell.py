@@ -100,6 +100,34 @@ def _deadline_alert_link(
     return {"type": "job", "id": job_id, "task": batch_id}
 
 
+def _persisted_alert_item(
+    notif: UserNotification,
+    *,
+    can_view_jobs: bool,
+    can_annotate: bool,
+    can_qc1: bool,
+    can_audit: bool,
+    sample_by_job: dict[int, tuple[int, int]],
+) -> dict[str, Any]:
+    return {
+        "key": f"notif:{notif.pk}",
+        "kind": notif.category,
+        "title": notif.title,
+        "subtitle": notif.body,
+        "at": notif.created_at,
+        "pinned": notif.is_pinned_pending,
+        "is_read": notif.is_read,
+        "link": _notification_alert_link(
+            notif,
+            can_view_jobs=can_view_jobs,
+            can_annotate=can_annotate,
+            can_qc1=can_qc1,
+            can_audit=can_audit,
+            sample_by_job=sample_by_job,
+        ),
+    }
+
+
 @extend_schema(responses={200: OpenApiTypes.OBJECT})
 class ProjectAlertsView(ProjectScopedViewMixin, APIView):
     """GET /api/projects/{id}/alerts/ — danh sách cảnh báo hợp nhất trên chuông thông báo."""
@@ -172,22 +200,14 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
                 if parsed_audit is not None and parsed_audit[1] in audit_alert_ids:
                     continue
                 items.append(
-                    {
-                        "key": f"notif:{notif.pk}",
-                        "kind": notif.category,
-                        "title": notif.title,
-                        "subtitle": notif.body,
-                        "at": notif.created_at,
-                        "pinned": notif.is_pinned_pending,
-                        "link": _notification_alert_link(
-                            notif,
-                            can_view_jobs=can_view_jobs,
-                            can_annotate=can_annotate,
-                            can_qc1=can_qc1,
-                            can_audit=can_audit,
-                            sample_by_job=sample_by_job,
-                        ),
-                    }
+                    _persisted_alert_item(
+                        notif,
+                        can_view_jobs=can_view_jobs,
+                        can_annotate=can_annotate,
+                        can_qc1=can_qc1,
+                        can_audit=can_audit,
+                        sample_by_job=sample_by_job,
+                    )
                 )
             items.sort(key=lambda item: (bool(item.get("pinned")), item["at"]), reverse=True)
             return Response(items[:50])
@@ -207,22 +227,14 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
             )
         for notif in persisted:
             items.append(
-                {
-                    "key": f"notif:{notif.pk}",
-                    "kind": notif.category,
-                    "title": notif.title,
-                    "subtitle": notif.body,
-                    "at": notif.created_at,
-                    "pinned": notif.is_pinned_pending,
-                    "link": _notification_alert_link(
-                        notif,
-                        can_view_jobs=can_view_jobs,
-                        can_annotate=can_annotate,
-                        can_qc1=can_qc1,
-                        can_audit=can_audit,
-                        sample_by_job=sample_by_job,
-                    ),
-                }
+                _persisted_alert_item(
+                    notif,
+                    can_view_jobs=can_view_jobs,
+                    can_annotate=can_annotate,
+                    can_qc1=can_qc1,
+                    can_audit=can_audit,
+                    sample_by_job=sample_by_job,
+                )
             )
         items.sort(key=lambda item: (bool(item.get("pinned")), item["at"]), reverse=True)
         return Response(items[:50])

@@ -28,13 +28,13 @@ from ..models import (
     Dataset,
     DataStatus,
     Delivery,
-    UserNotification,
 )
 from ..notifications import notify_escalated, notify_pm_rework_unassigned, notify_rework
 from ..serializers import (
     DeliveryReopenSerializer,
     DeliverySerializer,
 )
+from ..services import finalize_delivered_batch
 from .data import _batch_job_count_sq, _batch_pending_sample_count_sq
 
 
@@ -202,6 +202,11 @@ class DeliveryViewSet(
                     raise ValidationError("Task đã được bàn giao.")
                 if batch.status != DataStatus.ACTIVE or dataset.status != DataStatus.ACTIVE:
                     raise ValidationError("Task hoặc Project đang bị khoá — mở khoá trước khi ghi nhận bàn giao.")
+                pending_samples = list(
+                    AuditSample.objects.select_for_update(of=("self",))
+                    .filter(audit__batch=batch, result=AuditSample.Result.PENDING)
+                    .order_by("id")
+                )
                 jobs = list(Job.objects.select_for_update(of=("self",)).filter(batch=batch).order_by("id"))
                 job_count = len(jobs)
                 approved_count = sum(1 for j in jobs if j.status == JobStatus.APPROVED)
@@ -210,7 +215,7 @@ class DeliveryViewSet(
                     raise ValidationError("Chỉ bàn giao được khi mọi job trong task đã ở trạng thái Đã duyệt.")
                 if locked_jobs > 0:
                     raise ValidationError("Task còn job đang bị khoá — mở khoá trước khi bàn giao.")
-                if AuditSample.objects.filter(audit__batch=batch, result=AuditSample.Result.PENDING).exists():
+                if pending_samples:
                     raise ValidationError("Task còn lượt QC2 chưa kiểm.")
                 issue_blockers = acceptance_blocking_issues_for_jobs(self.project, jobs)
                 if issue_blockers:
@@ -240,33 +245,14 @@ class DeliveryViewSet(
                     Delivery,
                     serializer.save(**save_kwargs),
                 )
+                now = timezone.now()
                 Job.objects.filter(pk__in=[j.pk for j in jobs]).update(
                     status=JobStatus.DELIVERED,
-                    updated_at=timezone.now(),
+                    status_changed_at=now,
+                    delivered_at=now,
+                    updated_at=now,
                 )
-                batch.status = DataStatus.DELIVERED
-                batch.save(update_fields=["status"])
-                # Bàn giao xong → chốt các đợt QC2 đang mở của task và gỡ ghim thông báo chờ duyệt của task.
-                batch.audits.filter(status=Audit.Status.IN_PROGRESS).update(
-                    status=Audit.Status.COMPLETED, completed_at=timezone.now()
-                )
-                UserNotification.objects.filter(
-                    project=self.project,
-                    category=UserNotification.Category.REVIEW_NEEDED,
-                    is_pinned_pending=True,
-                ).filter(
-                    Q(batch=batch)
-                    | Q(job__batch=batch)
-                    | Q(
-                        job__isnull=True,
-                        batch__isnull=True,
-                        title__in=[
-                            f"Task {batch.name} đã được xác nhận chuyển QC2",
-                            f"Task {batch.name} sẵn sàng xác nhận chuyển QC2",
-                            f"Batch {batch.name} sẵn sàng xác nhận chuyển QC2",
-                        ],
-                    )
-                ).update(is_pinned_pending=False)
+                finalize_delivered_batch(self.project, batch, actor=self.request.user, now=now)
                 after_payload: dict[str, Any] = {
                     "delivery": delivery.id,
                     "jobs": job_count,

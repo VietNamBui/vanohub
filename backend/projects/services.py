@@ -18,7 +18,7 @@ from quality.models import Audit, AuditSample
 from quality.qc2 import conclusion
 from teams.models import TeamMember
 
-from .models import Batch, DataStatus, Project
+from .models import Batch, DataStatus, Delivery, Project, UserNotification
 
 POSITION_LABEL = {"anno": "Annotator", "qc1": "QC1", "qc2": "QC2"}
 
@@ -344,3 +344,45 @@ def build_project_alerts(project: Project, *, for_pm: bool = True) -> list[dict[
 
     items.sort(key=lambda item: item["at"], reverse=True)
     return items[:40]
+
+
+def finalize_delivered_batch(
+    project: Project,
+    batch: Batch,
+    *,
+    actor: Any,
+    now: Any,
+    create_missing_delivery: bool = False,
+    delivery_note: str = "",
+) -> None:
+    """Chốt Task sau bàn giao: tạo Delivery nếu thiếu, đóng Audit đang mở, gỡ ghim thông báo chờ duyệt."""
+    if create_missing_delivery and not Delivery.objects.filter(batch=batch, reopened_at__isnull=True).exists():
+        Delivery.objects.create(
+            project=project,
+            batch=batch,
+            delivered_by=actor,
+            note=delivery_note,
+        )
+    batch.status = DataStatus.DELIVERED
+    batch.save(update_fields=["status"])
+    batch.audits.filter(status=Audit.Status.IN_PROGRESS).update(
+        status=Audit.Status.COMPLETED,
+        completed_at=now,
+    )
+    UserNotification.objects.filter(
+        project=project,
+        category=UserNotification.Category.REVIEW_NEEDED,
+        is_pinned_pending=True,
+    ).filter(
+        Q(batch=batch)
+        | Q(job__batch=batch)
+        | Q(
+            job__isnull=True,
+            batch__isnull=True,
+            title__in=[
+                f"Task {batch.name} đã được xác nhận chuyển QC2",
+                f"Task {batch.name} sẵn sàng xác nhận chuyển QC2",
+                f"Batch {batch.name} sẵn sàng xác nhận chuyển QC2",
+            ],
+        )
+    ).update(is_pinned_pending=False)

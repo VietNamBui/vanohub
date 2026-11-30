@@ -525,3 +525,74 @@ def maybe_close(audit: Audit) -> bool:
     audit.completed_at = timezone.now()
     audit.save(update_fields=["status", "completed_at"])
     return True
+
+
+def assign_qc2_sample(
+    project: Any,
+    sample: AuditSample,
+    job: Job,
+    *,
+    auditor: User,
+    actor: Any,
+    note: str = "",
+) -> AuditSample:
+    """Kiểm tra luật 4-eyes / khoá / issue chặn rồi phân (lại) auditor QC2 cho lượt AuditSample."""
+    from rest_framework.exceptions import ValidationError
+
+    from accounts.datetime_utils import app_timezone
+    from jobs.services import ensure_editable, ensure_not_escalated
+    from projects.notifications import notify_assigned, notify_unassigned
+
+    from .issues import acceptance_blocking_issues
+
+    ensure_editable(job)
+    ensure_not_escalated(job)
+    if auditor.pk in four_eyes_conflicts(job):
+        raise ValidationError("Luật bốn mắt: QC2 không được là Anno / QC1 của chính job đó.")
+    blockers = acceptance_blocking_issues(job)
+    if blockers:
+        ids_str = ", ".join(f"#{b.cvat_issue_id}" for b in blockers[:5])
+        raise ValidationError(f"Không thể giao QC2 vì còn {len(blockers)} issue chưa xử lý ({ids_str}).")
+
+    prev_auditor = sample.auditor
+    if sample.auditor_id != auditor.pk:
+        sample.auditor = auditor
+        sample.save(update_fields=["auditor"])
+
+    ActivityLog.record(
+        project=project,
+        actor=actor,
+        action="qc2.assign_auditor",
+        target=job,
+        job=job,
+        before={
+            "auditor": prev_auditor.username if prev_auditor else None,
+            "auditor_id": prev_auditor.pk if prev_auditor else None,
+        },
+        after={
+            "auditor": auditor.username,
+            "auditor_id": auditor.pk,
+            "frames": len(sample.frames),
+        },
+        note=note,
+    )
+    with timezone.override(app_timezone()):
+        if prev_auditor is not None and prev_auditor.pk != auditor.pk:
+            notify_unassigned(
+                project,
+                job,
+                prev_auditor,
+                role_label="QC2",
+                reason=note,
+                actor=actor,
+            )
+        if prev_auditor is None or prev_auditor.pk != auditor.pk:
+            notify_assigned(
+                project,
+                job,
+                auditor,
+                role_label="QC2",
+                actor=actor,
+                reason=note,
+            )
+    return sample

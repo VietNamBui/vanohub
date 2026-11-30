@@ -14,25 +14,21 @@ from rest_framework.views import APIView
 
 from accounts.datetime_utils import (
     PG_INT32_MAX,
-    app_timezone,
     parse_int_param,
     parse_query_date_range,
 )
 from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
+from analytics.kpi import evaluate_single_batch_cl12
 from cvat_integration.assignee import pending_samples_prefetch, schedule_assignee_push
 from cvat_integration.models import CvatAssigneeOutbox
-from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery, UserNotification
-from projects.notifications import (
-    notify_assigned,
-    notify_batch_ready_for_delivery,
-    notify_unassigned,
-)
-from projects.services import member_rows
-from quality.issues import acceptance_blocking_issues, acceptance_blocking_issues_for_jobs
-from quality.models import Audit, AuditSample
-from quality.qc2 import ensure_qc2_sample, four_eyes_conflicts, qc2_candidates
+from projects.models import ActivityLog, Batch, Dataset, DataStatus, UserNotification
+from projects.notifications import notify_batch_ready_for_delivery
+from projects.services import finalize_delivered_batch, member_rows
+from quality.issues import acceptance_blocking_issues_for_jobs
+from quality.models import AuditSample
+from quality.qc2 import assign_qc2_sample, ensure_qc2_sample, qc2_candidates
 
 from ..auto_assign import smart_auto_assign
 from ..models import (
@@ -315,23 +311,16 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
 
                 raise NotFound("Không tìm thấy job trong organization.")
             Batch.objects.select_for_update(of=("self",)).filter(pk=batch_id).first()
-            existing_pending = list(
+            list(
                 AuditSample.objects.select_for_update(of=("self",))
                 .select_related("auditor")
                 .filter(job_id=job_id, result=AuditSample.Result.PENDING)
                 .order_by("id")
             )
-            prev_auditor = existing_pending[0].auditor if existing_pending else None
             job = lock_job(self.project, job_id)
             ensure_editable(job)
             if job.status not in (JobStatus.PENDING_QC2, JobStatus.QC1_PASSED):
                 raise ValidationError("Chỉ giao QC2 cho job đang Chờ QC2.")
-            if auditor.pk in four_eyes_conflicts(job):
-                raise ValidationError("Luật bốn mắt: QC2 không được là Anno / QC1 của chính job đó.")
-            blockers = acceptance_blocking_issues(job)
-            if blockers:
-                ids_str = ", ".join(f"#{b.cvat_issue_id}" for b in blockers[:5])
-                raise ValidationError(f"Không thể giao QC2 vì còn {len(blockers)} issue chưa xử lý ({ids_str}).")
             if job.status == JobStatus.QC1_PASSED:
                 job.status = JobStatus.PENDING_QC2
                 job.status_changed_at = timezone.now()
@@ -339,38 +328,14 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             sample = ensure_qc2_sample(job, auditor=auditor, actor=request.user)
             if sample is None:
                 raise ValidationError("Không tạo được lượt QC2 cho job này.")
-            if sample.auditor_id != auditor.pk:
-                sample.auditor = auditor
-                sample.save(update_fields=["auditor"])
-            ActivityLog.record(
-                project=self.project,
+            assign_qc2_sample(
+                self.project,
+                sample,
+                job,
+                auditor=auditor,
                 actor=request.user,
-                action="qc2.assign_auditor",
-                target=job,
-                job=job,
-                before={"auditor_id": prev_auditor.pk if prev_auditor else None},
-                after={"auditor": auditor.username, "auditor_id": auditor.pk, "frames": len(sample.frames)},
                 note=note,
             )
-            with timezone.override(app_timezone()):
-                if prev_auditor is not None and prev_auditor.pk != auditor.pk:
-                    notify_unassigned(
-                        self.project,
-                        job,
-                        prev_auditor,
-                        role_label="QC2",
-                        reason=note,
-                        actor=request.user,
-                    )
-                if prev_auditor is None or prev_auditor.pk != auditor.pk:
-                    notify_assigned(
-                        self.project,
-                        job,
-                        auditor,
-                        role_label="QC2",
-                        actor=request.user,
-                        reason=note,
-                    )
             schedule_assignee_push([job.pk])
         return self._detail(job)
 
@@ -455,6 +420,12 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 .filter(project=self.project, pk__in=batch_ids)
                 .order_by("id")
             }
+            pending_samples = list(
+                AuditSample.objects.select_for_update(of=("self",))
+                .select_related("audit")
+                .filter(audit__batch_id__in=batch_ids, result=AuditSample.Result.PENDING)
+                .order_by("id")
+            )
             jobs = list(
                 Job.objects.select_for_update(of=("self",))
                 .select_related("batch", "dataset", "project")
@@ -473,10 +444,18 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             not_ready = [str(j) for j in jobs if j.status != JobStatus.APPROVED]
             if not_ready:
                 raise ValidationError(f"Chỉ Deliver được job đã duyệt. Chưa sẵn sàng: {', '.join(not_ready[:5])}")
+            pending_job_ids = {s.job_id for s in pending_samples}
+            if any(j.pk in pending_job_ids for j in jobs):
+                raise ValidationError("Job còn lượt QC2 chưa kiểm — hoàn tất QC2 trước khi bàn giao.")
             issue_blockers = acceptance_blocking_issues_for_jobs(self.project, jobs)
             if issue_blockers:
                 ids_str = ", ".join(f"#{b.cvat_issue_id}" for b in issue_blockers[:5])
                 raise ValidationError(f"Không thể Deliver vì còn {len(issue_blockers)} issue chưa xử lý ({ids_str}).")
+            for batch_id in batch_ids:
+                cl12 = evaluate_single_batch_cl12(self.project, batch_id)
+                if cl12["status"] == "fail":
+                    reason_text = "; ".join(r["message"] for r in cl12["reasons"])
+                    raise ValidationError(f"Không đạt cổng chất lượng bàn giao (CL12): {reason_text}.")
 
             by_batch: dict[int, list[int]] = {}
             for job in jobs:
@@ -495,27 +474,20 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 )
                 by_batch.setdefault(job.batch_id, []).append(job.pk)
 
+            pending_batch_ids = {s.audit.batch_id for s in pending_samples}
             for batch_id, delivered_job_ids in by_batch.items():
                 batch = locked_batches[batch_id]
                 if not batch.jobs.exclude(status=JobStatus.DELIVERED).exists():
-                    if not Delivery.objects.filter(batch=batch, reopened_at__isnull=True).exists():
-                        Delivery.objects.create(
-                            project=self.project,
-                            batch=batch,
-                            delivered_by=request.user,
-                            note=f"{len(delivered_job_ids)} job",
-                        )
-                    batch.status = DataStatus.DELIVERED
-                    batch.save(update_fields=["status"])
-                    batch.audits.filter(status=Audit.Status.IN_PROGRESS).update(
-                        status=Audit.Status.COMPLETED,
-                        completed_at=now,
+                    if batch_id in pending_batch_ids:
+                        raise ValidationError("Task còn lượt QC2 chưa kiểm.")
+                    finalize_delivered_batch(
+                        self.project,
+                        batch,
+                        actor=request.user,
+                        now=now,
+                        create_missing_delivery=True,
+                        delivery_note=f"{len(delivered_job_ids)} job",
                     )
-                    UserNotification.objects.filter(
-                        project=self.project,
-                        category=UserNotification.Category.REVIEW_NEEDED,
-                        is_pinned_pending=True,
-                    ).filter(Q(batch=batch) | Q(job__batch=batch)).update(is_pinned_pending=False)
                     ActivityLog.record(
                         project=self.project,
                         actor=request.user,

@@ -1085,10 +1085,11 @@ class Phase1HardeningAndP2Tests(TestCase):
                 201,
             )
         del_locks = [q["sql"] for q in q_del if "FOR UPDATE" in q["sql"]]
-        self.assertGreaterEqual(len(del_locks), 3)
+        self.assertGreaterEqual(len(del_locks), 4)
         self.assertIn("projects_dataset", del_locks[0])
         self.assertIn("projects_batch", del_locks[1])
-        self.assertIn("jobs_job", del_locks[2])
+        self.assertIn("quality_auditsample", del_locks[2])
+        self.assertIn("jobs_job", del_locks[3])
 
     def test_project_serializer_id_oracles_uniform_for_foreign_and_missing_ids(self):
         other = ProjectFixture(name="proj_oracle")
@@ -2149,7 +2150,17 @@ class NotificationMatrixUpdateTests(TestCase):
             is_pinned_pending=True,
         )
         pm_alerts = self.pm.get(self.f.url("alerts/")).data
-        self.assertTrue(any(a["kind"] == "escalated" and a["link"].get("task") == self.f.batch.id for a in pm_alerts))
+        esc_alert = next(a for a in pm_alerts if a["kind"] == "escalated")
+        self.assertEqual(esc_alert["link"].get("task"), self.f.batch.id)
+        self.assertFalse(esc_alert["is_read"])
+        notif_id = int(esc_alert["key"].split(":", 1)[1])
+        self.assertEqual(
+            self.pm.post(self.f.url("notifications/mark-read/"), {"notification_id": notif_id}, format="json").status_code,
+            200,
+        )
+        pm_alerts_after = self.pm.get(self.f.url("alerts/")).data
+        esc_after = next(a for a in pm_alerts_after if a["key"] == esc_alert["key"])
+        self.assertTrue(esc_after["is_read"])
         due_pm = [a for a in pm_alerts if a["kind"] == "due_soon" and a["link"].get("id") == job.id]
         self.assertTrue(due_pm)
         self.assertEqual(due_pm[0]["link"].get("task"), self.f.batch.id)

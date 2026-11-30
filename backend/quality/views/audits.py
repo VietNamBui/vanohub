@@ -28,19 +28,17 @@ from jobs.services import ensure_editable, ensure_not_escalated
 from jobs.submissions import record_qc_baseline
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import (
-    notify_assigned,
     notify_batch_audit_completed,
     notify_batch_ready_for_delivery,
     notify_escalated,
     notify_pm_rework_unassigned,
     notify_rework,
-    notify_unassigned,
     summarize_review_errors,
 )
 
 from ..issues import acceptance_blocking_issues, materialize_reject_errors
 from ..models import Audit, AuditSample, ErrorCategory, ReviewError, ReviewStage
-from ..qc2 import four_eyes_conflicts, maybe_close
+from ..qc2 import assign_qc2_sample, four_eyes_conflicts, maybe_close
 from ..serializers import (
     AssignAuditorSerializer,
     AuditDetailSerializer,
@@ -566,8 +564,6 @@ class AuditSampleViewSet(
                 raise ValidationError("Task đã bàn giao, đợt QC2 đã chốt.")
             if sample.result != AuditSample.Result.PENDING:
                 raise ValidationError("Mẫu đã có kết quả.")
-            ensure_editable(job)
-            ensure_not_escalated(job)
             if job.status != JobStatus.PENDING_QC2:
                 raise ValidationError("Job không còn ở trạng thái Chờ QC2.")
             data = validated_dict(AssignAuditorSerializer(data=request.data))
@@ -575,41 +571,15 @@ class AuditSampleViewSet(
             auditor = User.objects.select_for_update().filter(pk=data["auditor"], is_active=True).first()
             if not auditor or Role.QC2 not in auditor.get_project_roles(self.project):
                 raise ValidationError("Auditor phải có quyền QC2 trong dự án.")
-            if auditor.id in four_eyes_conflicts(job):
-                raise ValidationError("Luật bốn mắt: người này đã annotate hoặc QC1 job.")
-            prev_auditor = sample.auditor
-            sample.auditor = auditor
-            sample.save(update_fields=["auditor"])
-            schedule_assignee_push([sample.job_id])
-            ActivityLog.record(
-                project=self.project,
+            assign_qc2_sample(
+                self.project,
+                sample,
+                job,
+                auditor=auditor,
                 actor=request.user,
-                action="qc2.assign_auditor",
-                target=job,
-                job=job,
-                before={"auditor": prev_auditor.username if prev_auditor else None},
-                after={"auditor": auditor.username},
                 note=note,
             )
-            with timezone.override(app_timezone()):
-                if prev_auditor is not None and prev_auditor.pk != auditor.pk:
-                    notify_unassigned(
-                        self.project,
-                        job,
-                        prev_auditor,
-                        role_label="QC2",
-                        reason=note,
-                        actor=request.user,
-                    )
-                if prev_auditor is None or prev_auditor.pk != auditor.pk:
-                    notify_assigned(
-                        self.project,
-                        job,
-                        auditor,
-                        role_label="QC2",
-                        actor=request.user,
-                        reason=note,
-                    )
+            schedule_assignee_push([sample.job_id])
         return Response(self.get_serializer(self._base_queryset().get(pk=sample.pk)).data)
 
 
