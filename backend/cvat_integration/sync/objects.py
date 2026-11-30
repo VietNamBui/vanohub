@@ -204,14 +204,37 @@ def _sync_checked_sample_counts(
             AuditSample.objects.bulk_update(to_update, ["checked_object_count"])
 
 
-def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool = True) -> bool:
+def _is_unstarted_prelabel_job(job: Job, *, advancing_to_active_work: bool) -> bool:
+    """True when an untouched PENDING_ANNOTATION job is not advancing into active work in this sync."""
+    if advancing_to_active_work:
+        return False
+    return (
+        job.status == JobStatus.PENDING_ANNOTATION
+        and job.started_at is None
+        and job.submitted_at is None
+        and job.total_rework_rounds == 0
+        and job.round_credited_objects == 0
+        and job.last_counted_objects == 0
+        and job.object_count == 0
+        and not job.object_logs.exists()
+        and not job.daily_outputs.exists()
+    )
+
+
+def _apply_object_count(
+    job: Job,
+    new_count: int | None,
+    *,
+    credit_output: bool = True,
+    advancing_to_active_work: bool = False,
+) -> bool:
     """Cập nhật object_count và ghi phần chênh lệch dương vào sổ DailyOutputRecord (CVAT_SYNC).
 
     - Không bao giờ sửa object_count hoặc cộng sản lượng ngoài SYNCABLE_STATUSES trừ khi:
       (a) khởi tạo baseline ban đầu (QC1_PASSED/PENDING_QC2 với object_count==0), hoặc
       (b) đồng bộ bù sau lỗi đếm lúc nộp (`job.count_sync_pending=True`, chưa DELIVERED).
-    - Khi `credit_output=False` (lúc mới import) hoặc job chưa có `annotator`, chỉ ghi mốc
-      `last_counted_objects` để không cộng oan pre-label AI vào sản lượng annotator.
+    - Khi `credit_output=False` (lúc mới import), job chưa bắt đầu (`PENDING_ANNOTATION` chưa có work),
+      hoặc chưa có `annotator`, chỉ ghi mốc `BASELINE`/`last_counted_objects` để không cộng oan pre-label AI.
     """
     if (
         new_count is None
@@ -230,6 +253,7 @@ def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool 
     allow_pending_reconcile = bool(job.count_sync_pending) and job.status != JobStatus.DELIVERED
     if job.status not in SYNCABLE_STATUSES and not allow_initial_baseline and not allow_pending_reconcile:
         return False
+    unstarted_prelabel = _is_unstarted_prelabel_job(job, advancing_to_active_work=advancing_to_active_work)
     changed = False
     if new_count != job.object_count:
         job.object_count = new_count
@@ -238,9 +262,8 @@ def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool 
     if job.count_sync_pending:
         job.count_sync_pending = False
         changed = True
-    annotator_creditable = was_sync_pending or job.status in (
-        *ACTIVE_ANNOTATOR_STATUSES,
-        JobStatus.PENDING_QC1,
+    annotator_creditable = was_sync_pending or (
+        not unstarted_prelabel and job.status in (*ACTIVE_ANNOTATOR_STATUSES, JobStatus.PENDING_QC1)
     )
     if not credit_output or not job.annotator_id or not annotator_creditable:
         log_object_count(job, new_count, timezone.now(), kind=ObjectCountLog.Kind.BASELINE, annotator_id=None)
@@ -303,7 +326,13 @@ def _apply_object_count(job: Job, new_count: int | None, *, credit_output: bool 
 
 
 def _should_prefetch_issues(cvat_job: CvatJobPayload, existing_job: Job | None) -> bool:
-    """True when syncing cvat_job may advance a job into PENDING_QC1 or post-QC1 under issue gating."""
+    """True when syncing cvat_job may advance a job under issue gating or the job is actively in REWORK."""
+    if (
+        existing_job is not None
+        and not _is_workflow_frozen(existing_job)
+        and existing_job.status == JobStatus.REWORK
+    ):
+        return True
     if (cvat_job.stage, cvat_job.state) not in GATED_CVAT_STATES:
         return False
     if existing_job is None:

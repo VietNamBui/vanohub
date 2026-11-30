@@ -1642,3 +1642,126 @@ class JobIssueWorkflowTests(TestCase):
             self.pm.post(self.f.url(f"issues/{ji_na.id}/rule/"), {"decision": "not_an_issue"}, format="json").status_code,
             400,
         )
+
+    def test_pm_reevaluate_rejected_issues_is_explicit_audited_and_preserves_security_invariants(self) -> None:
+        from accounts.models import Role, RoleAssignment, User
+        from cvat_integration.models import CvatAccount
+        from cvat_integration.schemas import CvatCommentPayload, CvatIssuePayload
+        from projects.models import ActivityLog, UserNotification
+        from quality.issues import CvatIssueSnapshot, upsert_job_issues
+
+        future_qc1 = User.objects.create_user(username="future_qc1_reauth", password="x")
+        RoleAssignment.objects.create(project=self.f.project, user=future_qc1, role=Role.ANNOTATOR)
+        CvatAccount.objects.create(user=future_qc1, cvat_user_id=9601, cvat_username="fqc1")
+
+        # Job imported BEFORE annotator assigned and BEFORE future_qc1 promoted to Role.QC1
+        job = self.f.job(status=JobStatus.ANNOTATING, qc1_reviewer=None, cvat_job_id=9600)
+        job.annotator = None
+        job.save(update_fields=["annotator"])
+        snap = CvatIssueSnapshot(
+            issues=[
+                CvatIssuePayload.model_validate(_raw_issue(96011, job_id=9600, owner_id=9601)),  # future QC1
+                CvatIssuePayload.model_validate(_raw_issue(96012, job_id=9600, owner_id=9004)),  # future annotator (ann1) CLS-UNK
+                CvatIssuePayload.model_validate(_raw_issue(96013, job_id=9600, owner_id=9005)),  # wrong annotator (ann2) CLS-UNK
+                CvatIssuePayload.model_validate(_raw_issue(96014, job_id=9600, owner_id=9002)),  # early non-PM QC2
+                CvatIssuePayload.model_validate(_raw_issue(96015, job_id=9600, owner_id=9601)),  # will be tampered
+            ],
+            comments=[
+                CvatCommentPayload.model_validate(_raw_comment(1, issue_id=96011, message="[E1:LBL-01][MAJOR] Pre-role QC1", owner_id=9601)),
+                CvatCommentPayload.model_validate(_raw_comment(2, issue_id=96011, message="[ADDRESSED] Fixed", owner_id=9004)),
+                CvatCommentPayload.model_validate(_raw_comment(3, issue_id=96012, message="[CLS-UNK] Need clarify", owner_id=9004)),
+                CvatCommentPayload.model_validate(_raw_comment(4, issue_id=96013, message="[CLS-UNK] Spoof ann2", owner_id=9005)),
+                CvatCommentPayload.model_validate(_raw_comment(5, issue_id=96014, message="[E2:LBL-02][MAJOR] Early QC2", owner_id=9002)),
+                CvatCommentPayload.model_validate(_raw_comment(6, issue_id=96015, message="[E1:LBL-01][MAJOR] Tampered", owner_id=9601)),
+            ],
+            fetched_at=timezone.now(),
+        )
+        upsert_job_issues(job.pk, self.f.project, snap)
+        for cid in (96011, 96012, 96013, 96014, 96015):
+            self.assertEqual(
+                JobIssue.objects.get(job=job, cvat_issue_id=cid).authority_status,
+                JobIssue.AuthorityStatus.REJECTED_AUTHOR,
+            )
+        # Mark #96015 tampered so it must never be reauthorized
+        JobIssue.objects.filter(job=job, cvat_issue_id=96015).update(tampered=True, tamper_reason="edited")
+
+        # PM fixes setup: promotes future_qc1 to Role.QC1 (+ batch team) and assigns job.annotator = ann1
+        RoleAssignment.objects.filter(project=self.f.project, user=future_qc1, role=Role.ANNOTATOR).delete()
+        RoleAssignment.objects.create(project=self.f.project, user=future_qc1, role=Role.QC1)
+        if self.f.batch.team_id:
+            from teams.models import TeamMember
+
+            TeamMember.objects.get_or_create(team_id=self.f.batch.team_id, user=future_qc1)
+        job.annotator = self.f.ann1
+        job.save(update_fields=["annotator"])
+
+        # 1. Default sync (reevaluate_rejected=False) stays strictly fail-closed on REJECTED_AUTHOR
+        snap_later = CvatIssueSnapshot(issues=snap.issues, comments=snap.comments, fetched_at=timezone.now())
+        res_default = upsert_job_issues(job.pk, self.f.project, snap_later)
+        self.assertEqual(res_default["reauthorized"], 0)
+        for cid in (96011, 96012, 96013, 96014, 96015):
+            self.assertEqual(
+                JobIssue.objects.get(job=job, cvat_issue_id=cid).authority_status,
+                JobIssue.AuthorityStatus.REJECTED_AUTHOR,
+            )
+
+        # 2. Non-PM cannot invoke reevaluate_rejected=True via API (403)
+        for user in (self.f.ann1, self.f.qc1, self.f.qc2):
+            res_403 = self.f.client(user).post(
+                self.f.url("issues/import/"),
+                {"job": job.id, "reevaluate_rejected": True},
+                format="json",
+            )
+            self.assertEqual(res_403.status_code, 403, f"Expected 403 for {user.username}")
+
+        # 3. PM calls POST .../issues/import/ with reevaluate_rejected=True -> promotes #96011 and #96012 only
+        with (
+            patch("quality.issues.ingest.CvatClient"),
+            patch(
+                "quality.issues.ingest.fetch_cvat_issue_snapshot",
+                return_value=CvatIssueSnapshot(issues=snap.issues, comments=snap.comments, fetched_at=timezone.now()),
+            ),
+        ):
+            res_pm = self.pm.post(
+                self.f.url("issues/import/"),
+                {"job": job.id, "reevaluate_rejected": True},
+                format="json",
+            )
+        self.assertEqual(res_pm.status_code, 200, res_pm.data)
+        self.assertEqual(res_pm.data["reauthorized"], 2)
+
+        ji_qc1 = JobIssue.objects.get(job=job, cvat_issue_id=96011)
+        ji_clar = JobIssue.objects.get(job=job, cvat_issue_id=96012)
+        ji_spoof = JobIssue.objects.get(job=job, cvat_issue_id=96013)
+        ji_qc2 = JobIssue.objects.get(job=job, cvat_issue_id=96014)
+        ji_tampered = JobIssue.objects.get(job=job, cvat_issue_id=96015)
+
+        # #96011 promoted to VALID (QC1) and its [ADDRESSED] comment #2 applied in the same pass
+        self.assertEqual((ji_qc1.authority_status, ji_qc1.author_stage, ji_qc1.status), (JobIssue.AuthorityStatus.VALID, JobIssue.AuthorStage.QC1, JobIssue.Status.ADDRESSED))
+        # #96012 promoted to VALID (ANNOTATOR), flipped OPEN -> UNCLEAR, and pinned PM notification
+        self.assertEqual((ji_clar.authority_status, ji_clar.author_stage, ji_clar.status), (JobIssue.AuthorityStatus.VALID, JobIssue.AuthorStage.ANNOTATOR, JobIssue.Status.UNCLEAR))
+        self.assertTrue(
+            UserNotification.objects.filter(
+                project=self.f.project, job=job, recipient=self.f.pm, is_pinned_pending=True
+            ).exists()
+        )
+        # #96013 (wrong annotator), #96014 (early non-PM QC2), #96015 (tampered) remain REJECTED_AUTHOR
+        self.assertEqual(ji_spoof.authority_status, JobIssue.AuthorityStatus.REJECTED_AUTHOR)
+        self.assertEqual(ji_qc2.authority_status, JobIssue.AuthorityStatus.REJECTED_AUTHOR)
+        self.assertEqual(ji_tampered.authority_status, JobIssue.AuthorityStatus.REJECTED_AUTHOR)
+        self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.reauthorize", actor=self.f.pm).count(), 2)
+
+        # 4. Once job enters PENDING_QC2, PM re-evaluating promotes #96014 (QC2) while #96013 & #96015 stay REJECTED_AUTHOR
+        job.status = JobStatus.PENDING_QC2
+        job.save(update_fields=["status"])
+        res_qc2 = upsert_job_issues(
+            job.pk,
+            self.f.project,
+            CvatIssueSnapshot(issues=snap.issues, comments=snap.comments, fetched_at=timezone.now()),
+            reevaluate_rejected=True,
+            reevaluate_actor=self.f.pm,
+        )
+        self.assertEqual(res_qc2["reauthorized"], 1)
+        ji_qc2.refresh_from_db()
+        self.assertEqual((ji_qc2.authority_status, ji_qc2.author_stage), (JobIssue.AuthorityStatus.VALID, JobIssue.AuthorStage.QC2))
+        self.assertEqual(ActivityLog.objects.filter(job=job, action="issue.reauthorize", actor=self.f.pm).count(), 3)

@@ -40,6 +40,7 @@ def _collect_cvat_metadata_updates(
     *,
     object_count: int | None,
     job_meta: CvatJobMetaPayload | None = None,
+    advancing_to_active_work: bool = False,
 ) -> list[str]:
     """Mutate scalar CVAT metadata fields on job in-memory and return the modified field list."""
     stage, state = cvat_job.stage, cvat_job.state
@@ -90,7 +91,7 @@ def _collect_cvat_metadata_updates(
         if job.cvat_updated_at != parsed_updated:
             job.cvat_updated_at = parsed_updated
             update_fields.append("cvat_updated_at")
-    if _apply_object_count(job, object_count):
+    if _apply_object_count(job, object_count, advancing_to_active_work=advancing_to_active_work):
         update_fields.extend(["object_count", "last_counted_objects", "round_credited_objects", "count_sync_pending"])
     return update_fields
 
@@ -246,10 +247,14 @@ def _apply_cvat_state(
     assignee_id = cvat_job.assignee.id if cvat_job.assignee else None
     prev_stage, prev_state = job.cvat_stage, job.cvat_state
 
-    update_fields = _collect_cvat_metadata_updates(
-        job, cvat_job, object_count=object_count, job_meta=job_meta
-    )
     new_status = _next_cvat_status(job, stage, state, prev_stage, prev_state)
+    update_fields = _collect_cvat_metadata_updates(
+        job,
+        cvat_job,
+        object_count=object_count,
+        job_meta=job_meta,
+        advancing_to_active_work=new_status in (JobStatus.ANNOTATING, JobStatus.PENDING_QC1),
+    )
     hold_post_qc1 = False
     if job.project.issue_gate_enabled and new_status is not None:
         if (

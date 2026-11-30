@@ -144,6 +144,9 @@ class JobIssueViewSet(
     @action(detail=False, methods=["post"], url_path="import")
     def import_(self, request: Any, project_id: Any) -> Response:
         data = validated_dict(JobIssueImportSerializer(data=request.data))
+        reevaluate_rejected = bool(data.get("reevaluate_rejected", False))
+        if reevaluate_rejected and not self.has_cap(Cap.MANAGE_JOBS):
+            raise PermissionDenied("Chỉ Project Manager mới được thẩm định lại thẩm quyền issue.")
         job = (
             Job.objects.select_related("batch", "dataset", "project")
             .filter(pk=data["job"], project=self.project)
@@ -169,6 +172,8 @@ class JobIssueViewSet(
                 project=self.project,
                 timeout=10.0,
                 max_duration_seconds=30.0,
+                reevaluate_rejected=reevaluate_rejected,
+                reevaluate_actor=request.user if reevaluate_rejected else None,
             )
         except CvatError as exc:
             return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=status.HTTP_502_BAD_GATEWAY)
@@ -177,6 +182,7 @@ class JobIssueViewSet(
                 "job": result["job"],
                 "created": result["created"],
                 "updated": result["updated"],
+                "reauthorized": result.get("reauthorized", 0),
                 "total": result["total"],
                 "issues": JobIssueSerializer(result["issues"], many=True, context=self.get_serializer_context()).data,
             }

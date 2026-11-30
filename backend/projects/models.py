@@ -455,6 +455,7 @@ class ActivityAction(models.TextChoices):
     ISSUE_RESOLVE = "issue.resolve", "Xác nhận đã xử lý issue CVAT"
     ISSUE_REOPEN = "issue.reopen", "Mở lại issue CVAT"
     ISSUE_RULING = "issue.ruling", "Phán quyết PM cho issue CVAT"
+    ISSUE_REAUTHORIZE = "issue.reauthorize", "PM thẩm định lại thẩm quyền issue CVAT"
 
     GUIDELINE_PUBLISH = "guideline.publish", "Xuất bản guideline"
     ANNOUNCEMENT_SEND = "announcement.send", "Gửi thông báo"

@@ -69,6 +69,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'issue.resolve': 'Xác nhận đã xử lý issue CVAT',
   'issue.reopen': 'Mở lại issue CVAT',
   'issue.ruling': 'Phán quyết PM cho issue CVAT',
+  'issue.reauthorize': 'PM thẩm định lại thẩm quyền issue CVAT',
   'guideline.publish': 'Xuất bản guideline',
   'announcement.send': 'Gửi thông báo',
   'annotator.dispute': 'Phản hồi lỗi QC1',

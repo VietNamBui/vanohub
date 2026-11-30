@@ -2588,3 +2588,151 @@ class Worker2CvatHardeningRegressionTests(TestCase):
 
         with override_settings(DEBUG=False, CVAT_URL="", CVAT_REQUIRE_HTTPS=False):
             self.assertEqual(check_cvat_https_enforcement(None), [])
+
+    def test_unstarted_pending_annotation_job_logs_baseline_instead_of_crediting_prelabels(self) -> None:
+        from jobs.models import ObjectCountLog
+
+        self.f.batch.cvat_task_id = 551
+        self.f.batch.save(update_fields=["cvat_task_id"])
+        j_prelabel = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION,
+            annotator=self.f.ann1,
+            cvat_job_id=9950,
+            object_count=0,
+            last_counted_objects=0,
+            started_at=None,
+        )
+        j_empty = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION,
+            annotator=self.f.ann1,
+            cvat_job_id=9951,
+            object_count=0,
+            last_counted_objects=0,
+            started_at=None,
+        )
+        j_advancing = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION,
+            annotator=self.f.ann2,
+            cvat_job_id=9952,
+            object_count=0,
+            last_counted_objects=0,
+            started_at=None,
+        )
+
+        class _PrelabelClient:
+            def __init__(self, counts: dict[int, int]) -> None:
+                self.counts = counts
+
+            def list_task_jobs(self, task_id: int) -> list[dict[str, Any]]:
+                return [
+                    {"id": 9950, "type": "annotation", "stage": "annotation", "state": "new"},
+                    {"id": 9951, "type": "annotation", "stage": "annotation", "state": "new"},
+                    {"id": 9952, "type": "annotation", "stage": "annotation", "state": "in progress"},
+                ]
+
+            def count_job_objects(self, job_id: int) -> int:
+                return self.counts[job_id]
+
+        # First sync: j_prelabel (6) and j_empty (0) stay PENDING_ANNOTATION -> BASELINE, 0 DailyOutputRecord;
+        # j_advancing transitions to ANNOTATING -> credits +12.
+        sync_batch(
+            self.f.batch,
+            self.f.pm,
+            client=_PrelabelClient({9950: 6, 9951: 0, 9952: 12}),
+            count_objects=True,
+        )
+        j_prelabel.refresh_from_db()
+        j_empty.refresh_from_db()
+        j_advancing.refresh_from_db()
+        self.assertEqual((j_prelabel.object_count, j_prelabel.last_counted_objects), (6, 6))
+        self.assertEqual(DailyOutputRecord.objects.filter(job=j_prelabel).count(), 0)
+        self.assertTrue(
+            ObjectCountLog.objects.filter(
+                job=j_prelabel, kind=ObjectCountLog.Kind.BASELINE, object_count=6, annotator__isnull=True
+            ).exists()
+        )
+        self.assertEqual(DailyOutputRecord.objects.filter(job=j_empty).count(), 0)
+        self.assertTrue(
+            ObjectCountLog.objects.filter(
+                job=j_empty, kind=ObjectCountLog.Kind.BASELINE, object_count=0, annotator__isnull=True
+            ).exists()
+        )
+        self.assertEqual(j_advancing.status, JobStatus.ANNOTATING)
+        self.assertEqual(DailyOutputRecord.objects.get(job=j_advancing, user=self.f.ann2).object_count, 12)
+
+        # Second sync: new objects drawn above baseline credit ONLY the positive delta (+4 for j_prelabel, +5 for j_empty).
+        sync_batch(
+            self.f.batch,
+            self.f.pm,
+            client=_PrelabelClient({9950: 10, 9951: 5, 9952: 12}),
+            count_objects=True,
+        )
+        self.assertEqual(DailyOutputRecord.objects.get(job=j_prelabel, user=self.f.ann1).object_count, 4)
+        self.assertEqual(DailyOutputRecord.objects.get(job=j_empty, user=self.f.ann1).object_count, 5)
+
+    def test_rework_job_prefetches_cvat_issues_during_sync_while_frozen_rework_skips(self) -> None:
+        from projects.models import EscalationPolicy
+        from quality.models import JobIssue
+
+        from .schemas import CvatJobPayload
+        from .sync.objects import _should_prefetch_issues
+
+        self.f.project.issue_gate_enabled = True
+        self.f.project.escalation_policy = EscalationPolicy.BLOCK
+        self.f.project.save(update_fields=["issue_gate_enabled", "escalation_policy"])
+        self.f.batch.cvat_task_id = 552
+        self.f.batch.save(update_fields=["cvat_task_id"])
+        CvatAccount.objects.get_or_create(user=self.f.qc1, defaults={"cvat_user_id": 881, "cvat_username": "qc1_rw"})
+        CvatAccount.objects.get_or_create(user=self.f.ann1, defaults={"cvat_user_id": 882, "cvat_username": "ann1_rw"})
+
+        j_rework = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=9960,
+            rework_round=1,
+            total_rework_rounds=1,
+        )
+        j_locked = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            cvat_job_id=9961,
+            is_locked=True,
+        )
+        j_escalated = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            cvat_job_id=9962,
+            is_escalated=True,
+        )
+        payload_in_progress = CvatJobPayload(id=9960, stage="annotation", state="in progress")
+        self.assertTrue(_should_prefetch_issues(payload_in_progress, j_rework))
+        self.assertFalse(_should_prefetch_issues(CvatJobPayload(id=9961, stage="annotation", state="in progress"), j_locked))
+        self.assertFalse(_should_prefetch_issues(CvatJobPayload(id=9962, stage="annotation", state="in progress"), j_escalated))
+
+        class _ReworkIssueClient:
+            def list_task_jobs(self, task_id: int) -> list[dict[str, Any]]:
+                return [{"id": 9960, "type": "annotation", "stage": "annotation", "state": "in progress"}]
+
+            def list_job_issues(self, job_id: int, **kwargs: Any) -> list[dict[str, Any]]:
+                return [
+                    {
+                        "id": 99601,
+                        "job": job_id,
+                        "frame": 2,
+                        "position": [0.0, 0.0],
+                        "owner": {"id": 881, "username": "qc1_rw"},
+                        "resolved": False,
+                    }
+                ]
+
+            def list_job_comments(self, job_id: int, **kwargs: Any) -> list[dict[str, Any]]:
+                return [
+                    {"id": 1, "issue": 99601, "message": "[E1:LBL-01][MAJOR] Sai class", "owner": {"id": 881}},
+                    {"id": 2, "issue": 99601, "message": "[ADDRESSED] Da sua", "owner": {"id": 882}},
+                ]
+
+        sync_batch(self.f.batch, self.f.pm, client=_ReworkIssueClient(), count_objects=False)
+        ji = JobIssue.objects.get(job=j_rework, cvat_issue_id=99601)
+        self.assertEqual(ji.authority_status, JobIssue.AuthorityStatus.VALID)
+        self.assertEqual(ji.status, JobIssue.Status.ADDRESSED)

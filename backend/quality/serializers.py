@@ -134,6 +134,7 @@ class JobIssueSerializer(serializers.ModelSerializer):
 
 class JobIssueImportSerializer(serializers.Serializer):
     job = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
+    reevaluate_rejected = serializers.BooleanField(required=False, default=False)
 
 
 class JobIssueNoteSerializer(serializers.Serializer):

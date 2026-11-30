@@ -249,6 +249,83 @@ def _apply_existing_issue_snapshot(
     existing.cvat_synced_at = fetched_at
 
 
+def _reevaluate_rejected_issue(
+    job: Job,
+    project: Project,
+    existing: JobIssue,
+    ci: CvatIssuePayload,
+    env: dict[str, Any],
+    cvat_user_map: dict[int, User],
+    stage_history: tuple[set[int], set[int], set[int]],
+    roles_by_user: dict[int, set[Role]],
+    *,
+    actor: User | None,
+) -> bool:
+    """Re-evaluate an un-tampered, un-ruled REJECTED_AUTHOR issue under explicit PM authority."""
+    if (
+        existing.authority_status != JobIssue.AuthorityStatus.REJECTED_AUTHOR
+        or existing.tampered
+        or existing.ruled_at is not None
+        or existing.status in (JobIssue.Status.NOT_AN_ISSUE, JobIssue.Status.RESOLVED)
+    ):
+        return False
+    owner_cvat_id = (
+        existing.author_cvat_id
+        if existing.author_cvat_id is not None
+        else (ci.owner.id if ci.owner is not None else None)
+    )
+    author_user, author_stage, auth_status = _evaluate_issue_authority(
+        job,
+        project,
+        owner_cvat_id,
+        is_clarification=existing.is_clarification,
+        cvat_user_map=cvat_user_map,
+        stage_history=stage_history,
+        roles_by_user=roles_by_user,
+    )
+    if auth_status != JobIssue.AuthorityStatus.VALID or author_user is None:
+        return False
+
+    before = {
+        "authority_status": existing.authority_status,
+        "author": existing.author_id,
+        "author_stage": existing.author_stage,
+        "status": existing.status,
+    }
+    existing.author = author_user
+    existing.author_cvat_id = owner_cvat_id
+    existing.author_stage = author_stage
+    existing.authority_status = auth_status
+
+    _, qc1_ids, qc2_ids = stage_history
+    if author_stage == JobIssue.AuthorStage.QC1:
+        qc1_ids.add(author_user.pk)
+    elif author_stage == JobIssue.AuthorStage.QC2:
+        qc2_ids.add(author_user.pk)
+
+    if existing.is_clarification and existing.status == JobIssue.Status.OPEN:
+        existing.status = JobIssue.Status.UNCLEAR
+        _pin_clarification_notification(project, job, existing, ci, env)
+
+    ActivityLog.record(
+        project=project,
+        actor=actor,
+        action="issue.reauthorize",
+        target=job,
+        job=job,
+        before=before,
+        after={
+            "job_issue_id": existing.pk,
+            "cvat_issue_id": existing.cvat_issue_id,
+            "authority_status": existing.authority_status,
+            "author": author_user.pk,
+            "author_stage": existing.author_stage,
+            "status": existing.status,
+        },
+    )
+    return True
+
+
 def _apply_addressed_comment(
     job: Job,
     project: Project,
@@ -476,6 +553,8 @@ def upsert_job_issues(
     snapshot: CvatIssueSnapshot,
     *,
     locked_job: Job | None = None,
+    reevaluate_rejected: bool = False,
+    reevaluate_actor: User | None = None,
 ) -> dict[str, Any]:
     """Upsert CVAT issue snapshot for one job under canonical locks (Job -> JobIssue -> children)."""
     job = locked_job if locked_job is not None else _lock_job(project, job_id)
@@ -494,6 +573,7 @@ def upsert_job_issues(
     needed_cvat_ids = {
         *(ci.owner.id for ci in snapshot.issues if ci.owner is not None),
         *(c.owner.id for c in snapshot.comments if c.owner is not None),
+        *(ji.author_cvat_id for ji in existing_issues if ji.author_cvat_id is not None),
     }
     cvat_user_map: dict[int, User] = (
         {
@@ -510,6 +590,7 @@ def upsert_job_issues(
     seen_cvat_ids: set[int] = set()
     created_count = 0
     updated_count = 0
+    reauthorized_count = 0
 
     for ci in snapshot.issues:
         c_list = comments_by_issue.get(ci.id, [])
@@ -556,6 +637,18 @@ def upsert_job_issues(
                 stage_history,
                 roles_by_user,
             )
+            if reevaluate_rejected and _reevaluate_rejected_issue(
+                job,
+                project,
+                existing,
+                ci,
+                env,
+                cvat_user_map,
+                stage_history,
+                roles_by_user,
+                actor=reevaluate_actor,
+            ):
+                reauthorized_count += 1
             updated_count += 1
 
         seen_cvat_ids.add(ci.id)
@@ -576,6 +669,7 @@ def upsert_job_issues(
         "job": job.pk,
         "created": created_count,
         "updated": updated_count,
+        "reauthorized": reauthorized_count,
         "total": len(issues),
         "issues": issues,
     }
@@ -591,11 +685,19 @@ def import_job_issues(
     max_duration_seconds: float | None = None,
     fail_on_lock_busy: bool = True,
     use_advisory_lock: bool = True,
+    reevaluate_rejected: bool = False,
+    reevaluate_actor: User | None = None,
 ) -> dict[str, Any]:
     """Fetch CVAT issues outside DB transaction under per-job advisory lock, then upsert atomically."""
     if prefetched is not None:
         with transaction.atomic():
-            return upsert_job_issues(job_id, project, prefetched)
+            return upsert_job_issues(
+                job_id,
+                project,
+                prefetched,
+                reevaluate_rejected=reevaluate_rejected,
+                reevaluate_actor=reevaluate_actor,
+            )
 
     job_meta = (
         Job.objects.filter(pk=job_id, project=project)
@@ -630,7 +732,13 @@ def import_job_issues(
             max_duration_seconds=max_duration_seconds,
         )
         with transaction.atomic():
-            return upsert_job_issues(job_id, project, snapshot)
+            return upsert_job_issues(
+                job_id,
+                project,
+                snapshot,
+                reevaluate_rejected=reevaluate_rejected,
+                reevaluate_actor=reevaluate_actor,
+            )
     finally:
         if owned_client is not None:
             _close_quietly(owned_client)
