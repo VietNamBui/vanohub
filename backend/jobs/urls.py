@@ -13,6 +13,7 @@ urlpatterns = [
     path("projects/<int:project_id>/my/jobs/<int:pk>/", anno_views.MyJobDetailView.as_view(), name="my-job-detail"),
     path("projects/<int:project_id>/my/jobs/<int:pk>/submit/", anno_views.MyJobSubmitView.as_view(), name="my-job-submit"),
     path("projects/<int:project_id>/my/jobs/<int:pk>/start/", anno_views.MyJobStartView.as_view(), name="my-job-start"),
+    path("projects/<int:project_id>/my/jobs/<int:pk>/auto-qc/", anno_views.MyJobAutoQcView.as_view(), name="my-job-auto-qc"),
     path("projects/<int:project_id>/my/dashboard/", anno_views.MyDashboardView.as_view(), name="my-dashboard"),
     # Màn hình QC1: chỉ job mình là QC1.
     path("projects/<int:project_id>/qc1/jobs/", qc1_views.Qc1JobsView.as_view(), name="qc1-jobs"),

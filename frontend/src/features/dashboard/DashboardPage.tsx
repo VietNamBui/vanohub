@@ -1,4 +1,4 @@
-import { BarChart10, Calendar, Check, CheckCircle, ChevronDown, ChevronRight, Clock, Download01, LineChartUp01 } from '@untitledui/icons'
+import { BarChart10, Calendar, Check, CheckCircle, ChevronDown, ChevronRight, Clock, Download01, LineChartUp01, Zap } from '@untitledui/icons'
 import { useState, type ReactNode } from 'react'
 import { Button as AriaButton, ListBox, ListBoxItem, Popover, Select, SelectValue } from 'react-aria-components'
 import { Link, useNavigate } from 'react-router'
@@ -29,7 +29,7 @@ const DAYS = [3, 7, 30]
 export default function DashboardPage() {
   const { projectId: orgId } = useProject()
   const { data, error, isLoading, retry } = useRequest(`dashboard:${orgId}`, () => getDashboard(orgId))
-  const [drawer, setDrawer] = useState<'done' | 'overdue' | 'output' | null>(null)
+  const [drawer, setDrawer] = useState<'done' | 'overdue' | 'output' | 'speed' | null>(null)
   const [reassigning, setReassigning] = useState<Job | null>(null)
 
   if (isLoading) return <Loading />
@@ -41,7 +41,7 @@ export default function DashboardPage() {
     <div className="xl:shrink-0"><DataQueueBoard /></div>
     <div className="grid gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_320px]">
       <div className="flex min-w-0 flex-col gap-3 xl:min-h-0">
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Tile label="Job hoàn thành" value={`${data.jobs_done} / ${data.jobs_total}`}
                 icon={<CheckCircle className="size-4" />} chip="bg-[#ECFDF3] text-[#17B26A]"
                 delta={data.done_today ? `+${data.done_today}` : null} tone="green" onClick={() => setDrawer('done')} />
@@ -52,6 +52,10 @@ export default function DashboardPage() {
                 icon={<BarChart10 className="size-4" />} chip="bg-[#EAF2FD] text-[#1570EF]"
                 delta={data.output_change !== null ? `${data.output_change > 0 ? '+' : ''}${data.output_change}%` : null}
                 tone={(data.output_change ?? 0) >= 0 ? 'green' : 'pink'} onClick={() => setDrawer('output')} />
+          <Tile label="Tốc độ hôm nay" value={data.speed_today?.per_hour != null ? `${formatNumber(data.speed_today.per_hour)} object/h` : '—'}
+                icon={<Zap className="size-4" />} chip="bg-[#FEF0E7] text-[#E62E05]"
+                delta={data.speed_change !== null ? `${data.speed_change > 0 ? '+' : ''}${data.speed_change}%` : null}
+                tone={(data.speed_change ?? 0) >= 0 ? 'green' : 'pink'} onClick={() => setDrawer('speed')} />
         </div>
         <AnalysisCard />
       </div>
@@ -65,6 +69,7 @@ export default function DashboardPage() {
       {drawer === 'done' && <DoneDrawer data={data} onClose={() => setDrawer(null)} />}
       {drawer === 'overdue' && <OverdueDrawer data={data} onClose={() => setDrawer(null)} onReassign={(job) => { setDrawer(null); setReassigning(job) }} />}
       {drawer === 'output' && <OutputDrawer data={data} onClose={() => setDrawer(null)} />}
+      {drawer === 'speed' && <SpeedDrawer data={data} onClose={() => setDrawer(null)} />}
       {reassigning && (
         <AssignJobsDialog jobs={[reassigning]} taskName={reassigning.batch_name} onClose={() => setReassigning(null)}
                           onDone={() => { setReassigning(null); retry() }} />
@@ -84,7 +89,7 @@ function Tile({ label, value, delta, tone, icon, chip, onClick }: {
         <span className="flex-1 font-semibold">{label}</span>
         {delta && <Badge tone={tone}>{delta}</Badge>}
       </span>
-      <span className="mt-3 block truncate text-[28px] font-bold leading-none">{value}</span>
+      <span className="mt-2.5 block truncate text-[28px] font-bold leading-tight">{value}</span>
     </button>
   )
 }
@@ -286,6 +291,42 @@ function OverdueDrawer({ data, onClose, onReassign }: { data: Dashboard; onClose
             </div>
           )
         })}
+      </div>
+    </Drawer>
+  )
+}
+
+/** Tốc độ hôm nay: object Anno làm được / giờ làm thực tế của Anno (không tính giờ QC mở job), theo từng người. */
+function SpeedDrawer({ data, onClose }: { data: Dashboard; onClose: () => void }) {
+  const s = data.speed_today
+  const max = Math.max(1, ...(s?.by_user ?? []).map((u) => u.per_hour ?? 0))
+  const hours = (h: number) => (h >= 1 ? `${formatNumber(Math.round(h * 10) / 10)} giờ` : `${Math.round(h * 60)} phút`)
+  return (
+    <Drawer title="Tốc độ hôm nay" subtitle="Object / giờ làm thực tế · theo Anno" onClose={onClose}>
+      <div className="p-6">
+        {!s ? (
+          <p className="text-sm text-[#6B6B6B]">Chưa kết nối ClickHouse của CVAT (nguồn giờ làm thực tế) — cấu hình CLICKHOUSE_* trong backend/.env.</p>
+        ) : (
+          <>
+            <div className="rounded-2xl border border-[#ECEBEC] bg-[#F7F6F7] p-4">
+              <p className="text-3xl font-bold">{s.per_hour != null ? `${formatNumber(s.per_hour)} object/h` : '—'}</p>
+              <p className="mt-2 text-sm text-[#6B6B6B]">{formatNumber(s.objects)} object · {hours(s.hours)} làm thực tế của Anno</p>
+              <p className="mt-1 text-xs text-[#A3A3A3]">Giờ làm = thời gian thao tác trên CVAT (CVAT ghi lại), không tính lúc QC mở job.</p>
+            </div>
+            <h3 className="mb-2 mt-6 font-semibold">Theo Anno</h3>
+            {s.by_user.length === 0 && <p className="text-sm text-[#6B6B6B]">Hôm nay chưa có Anno nào làm.</p>}
+            {s.by_user.map((u) => (
+              <div key={u.user.id} className="border-b border-[#ECEBEC] py-3">
+                <span className="flex justify-between gap-3 text-sm">
+                  <b className="truncate">{u.user.full_name}</b>
+                  <b className="shrink-0">{u.per_hour != null ? `${formatNumber(u.per_hour)} object/h` : '—'}</b>
+                </span>
+                <Progress className="mt-1.5" value={((u.per_hour ?? 0) * 100) / max} tone="blue" />
+                <span className="mt-1 block text-xs text-[#6B6B6B]">{formatNumber(u.objects)} object · {hours(u.hours)}</span>
+              </div>
+            ))}
+          </>
+        )}
       </div>
     </Drawer>
   )

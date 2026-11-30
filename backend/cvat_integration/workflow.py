@@ -21,10 +21,11 @@ from datetime import timedelta
 
 from django.utils import timezone
 
-from jobs.models import Job, JobStatus, ObjectCountLog
+from jobs.models import STAGE_STATUSES, Job, JobStatus, ObjectCountLog
 from jobs.submissions import cvat_submitted_at, log_object_count, record_submission
 from projects.models import ActivityLog
 
+from . import auto_qc
 from .client import CvatError
 
 ADVANCE = {
@@ -130,6 +131,23 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
 
     event = (stage, state)
     note = "Đồng bộ từ CVAT"
+    # Auto QC (chỉ hỗ trợ Anno): job bật Auto QC → completed chưa giao QC1, gửi qua tool trước.
+    if job.auto_qc_state == auto_qc.RUNNING and stage == "annotation" and state != "completed" and state != "rejected":
+        job.auto_qc_state = ""  # Anno mở lại job khi tool chưa xong → huỷ lượt này, lần nộp sau chạy lại
+    if (event == ("annotation", "completed") and client is not None and job.cvat_job_id
+            and auto_qc.holds_annotation(job)):
+        if job.auto_qc_state != auto_qc.RUNNING:
+            job.annotation_completed_at = cvat_submitted_at(cvat_job, now)
+            try:
+                job.object_count = client.count_job_objects(job.cvat_job_id)
+            except CvatError:
+                pass
+            if not auto_qc.trigger(job, now):
+                job.auto_qc_state = auto_qc.FAILED
+                job.auto_qc_message = "Không gọi được tool Auto QC"
+        if job.auto_qc_state == auto_qc.RUNNING:
+            job.cvat_stage, job.cvat_state = stage, state  # giữ ở bước Anno trong lúc tool kiểm
+            return True
     in_qc2 = qc2_phase or job.status == JobStatus.PENDING_QC2  # stage validation đang là bước QC2
     in_qc1 = not in_qc2 and job.status in (JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING)
     if stage == "acceptance" and state != "rejected" and (in_qc1 or in_qc2):
@@ -182,6 +200,9 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
             stage, state = event  # không chuyển được → lần đồng bộ sau thử lại
 
     new_status = STATUS_BY_CVAT.get((stage, state))
+    if (stage, state) == ("annotation", "rejected") and job.status in STAGE_STATUSES["annotation"]:
+        # Trả về khi job vẫn đang ở bước Anno = Auto QC (tool) trả, không phải QC → không tính rework.
+        new_status = job.status
     if in_qc2 and stage == "validation" and state in ("new", "in progress"):
         new_status = JobStatus.PENDING_QC2  # validation ở bước QC2 = Chờ QC2 (cả khi QC2 đang chấm)
     if in_qc2 and (stage, state) == ("validation", "completed"):
@@ -204,6 +225,24 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
 
         auto_assign_from_task_audit(job)  # task có audit phạm vi Task → tự giao QC2
     return before != (job.status, job.cvat_stage, job.cvat_state, job.cvat_assignee_id, job.frame_count)
+
+
+def pass_annotation_to_qc1(job, client, actor=None, now=None, note="Anno hoàn thành → chuyển sang QC1"):
+    """Đưa job đã nộp (annotation · completed) sang QC1 — dùng sau khi Auto QC xong (sạch / tool lỗi).
+    Giống bước tự chuyển khi tắt Auto QC: ghi lần nộp, chuyển validation · new, đổi người giữ job."""
+    from .assignee import schedule_assignee_push
+
+    now = now or timezone.now()
+    record_submission(job, job.annotation_completed_at or now, job.object_count)
+    try:
+        client.update_job(job.cvat_job_id, stage="validation", state="new")
+    except CvatError:
+        return False  # lần đồng bộ sau thử lại (job vẫn annotation · completed)
+    _set_status(job, JobStatus.PENDING_QC1, actor, note, now)
+    job.cvat_stage, job.cvat_state = "validation", "new"
+    if job.pk:
+        schedule_assignee_push([job.pk])
+    return True
 
 
 def lock_overdue_jobs(project, actor=None):

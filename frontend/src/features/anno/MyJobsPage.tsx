@@ -8,25 +8,30 @@ import { cx } from '../../utils/cx'
 import { StageBadge, StateBadge } from '../data/components'
 import { useProject } from '../projects/projectContext'
 import type { Job } from '../jobs/types'
-import { ANNO_REFRESH_MS, listMyJobs, type JobBucket } from './api'
+import { ANNO_REFRESH_MS, listMyJobs, type JobBucket, type MyJob } from './api'
 import { AnnoJobDrawer, Deadline, ReworkBadge } from './components'
 import { useObjectUnit } from './useObjectUnit'
 
-type Tab = 'all' | JobBucket
-const TABS: { value: Tab; label: string }[] = [
-  { value: 'all', label: 'Tất cả' },
+type Tab = 'all' | JobBucket | 'autoqc'
+// "Tất cả" đứng cuối, tách bằng vạch ngăn khỏi các nhóm (vẫn là tab mặc định).
+const TABS: { value: Tab; label: string; divider?: boolean }[] = [
   { value: 'doing', label: 'Đang làm' },
+  { value: 'autoqc', label: 'Auto QC' },
   { value: 'submitted', label: 'Đã nộp' },
   { value: 'fix', label: 'Cần sửa' },
+  { value: 'all', label: 'Tất cả', divider: true },
 ]
 const EMPTY: Record<Tab, string> = {
   all: 'Bạn chưa được giao job nào.',
   doing: 'Không có Job đang làm.',
+  autoqc: 'Không có job đang được Auto QC kiểm hay bị Auto QC báo lỗi.',
   submitted: 'Chưa nộp Job nào.',
   fix: 'Không có Job cần sửa.',
 }
+/** Tab "Auto QC": job đang được tool kiểm hoặc tool vừa báo lỗi (còn ở bước Anno). */
+const inAutoQc = (j: MyJob) => j.bucket !== 'submitted' && (j.auto_qc?.state === 'running' || j.auto_qc?.state === 'issues')
 
-/** Job của tôi: các job mình đang là Anno, chia tab Đang làm / Đã nộp / Cần sửa. Bấm một dòng → ngăn chi tiết. */
+/** Job của tôi: các job mình đang là Anno, chia tab Đang làm / Auto QC / Đã nộp / Cần sửa. Bấm một dòng → ngăn chi tiết. */
 export default function MyJobsPage() {
   const { projectId: orgId } = useProject()
   const [params, setParams] = useSearchParams()
@@ -41,7 +46,7 @@ export default function MyJobsPage() {
     return next
   }, { replace: true })
 
-  const rows = (data?.results ?? []).filter((j) => tab === 'all' || j.bucket === tab)
+  const rows = (data?.results ?? []).filter((j) => tab === 'all' || (tab === 'autoqc' ? inAutoQc(j) : j.bucket === tab))
   return (
     <>
       <PageHeader title="Job của tôi" />
@@ -49,6 +54,7 @@ export default function MyJobsPage() {
         <Segmented<Tab> value={tab} onChange={(t) => set('tab', t === 'all' ? null : t)}
                         options={TABS.map((t) => ({
                           value: t.value,
+                          divider: t.divider,
                           label: (
                             <span className="flex items-center gap-2">
                               {t.label}

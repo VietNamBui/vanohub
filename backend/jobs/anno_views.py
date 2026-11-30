@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from analytics.metrics import period_start
 from analytics.production import daily_output, kpi_line, kpi_targets, output_between, start_of_today
+from cvat_integration import auto_qc
 from cvat_integration.client import CvatError
 from cvat_integration.issues import qc1_errors
 from cvat_integration.sync import sync_if_stale
@@ -76,7 +77,8 @@ def last_return(job):
 
 def job_issues(job):
     """Issue QC ghi trên CVAT vào job (không tính issue chính Anno tự ghi): chưa sửa trước, rồi theo frame."""
-    rows = (job.cvat_issues.exclude(owner_id=job.annotator_id) if job.annotator_id else job.cvat_issues.all())
+    rows = job.cvat_issues.filter(is_auto_qc=False)
+    rows = rows.exclude(owner_id=job.annotator_id) if job.annotator_id else rows
     rows = sorted(rows.select_related("owner"), key=lambda i: (i.resolved, i.frame, i.created_at))
     return [{"id": i.cvat_issue_id, "frame": i.frame, "message": i.message, "resolved": i.resolved,
              "created_at": i.created_at,
@@ -99,7 +101,11 @@ class MyJobsView(ProjectScopedViewMixin, APIView):
         data = JobSerializer(jobs, many=True, context={"request": request}).data
         for row, job in zip(data, jobs):
             row["bucket"] = bucket(job)
+            row["auto_qc"] = auto_qc.payload(job)
         counts = {key: sum(1 for j in jobs if bucket(j) == key) for key in ("doing", "submitted", "fix")}
+        # Tab "Auto QC": job đang được tool kiểm hoặc tool vừa báo lỗi (chỉ Anno thấy).
+        counts["autoqc"] = sum(1 for j in jobs if j.auto_qc_state in (auto_qc.RUNNING, auto_qc.ISSUES)
+                               and j.status in ANNO_STATUSES)
         order = {"fix": 0, "doing": 1, "submitted": 2}
         data = sorted(data, key=lambda r: order[r["bucket"]])
         return Response({"results": data, "counts": {"all": len(jobs), **counts}})
@@ -114,7 +120,35 @@ class MyJobDetailView(ProjectScopedViewMixin, APIView):
         data = JobDetailSerializer(job, context={"request": request}).data
         data["bucket"] = bucket(job)
         data["last_return"] = last_return(job) if job.rework_round else None
+        data["auto_qc"] = auto_qc.payload(job, auto_qc_issues(job))
         return Response(data)
+
+
+def auto_qc_issues(job):
+    """Issue [AUTO-QC] tool ghi trên job: chưa sửa trước, rồi theo frame (chỉ màn Anno dùng)."""
+    rows = sorted(job.cvat_issues.filter(is_auto_qc=True), key=lambda i: (i.resolved, i.frame, i.created_at))
+    return [{"id": i.cvat_issue_id, "frame": i.frame, "message": i.message, "resolved": i.resolved,
+             "created_at": i.created_at, "by": "Auto QC"} for i in rows]
+
+
+class MyJobAutoQcView(ProjectScopedViewMixin, APIView):
+    """POST {"enabled": true|false} — Anno bật / tắt Auto QC cho job của mình (khi job còn ở bước Anno)."""
+
+    required_capabilities = {"*": Cap.ANNOTATE}
+
+    def post(self, request, project_id, pk):
+        if not auto_qc.available():
+            raise ValidationError("Tool Auto QC chưa được cấu hình.")
+        enabled = request.data.get("enabled")
+        if not isinstance(enabled, bool):
+            raise ValidationError({"enabled": "Cần true hoặc false."})
+        with transaction.atomic():
+            job = get_object_or_404(_my_jobs(self).select_for_update(of=("self",)), pk=pk)
+            if not auto_qc.payload(job)["can_toggle"]:
+                raise ValidationError("Chỉ bật / tắt được khi job đang ở bước Anno và Auto QC không chạy.")
+            job.auto_qc_enabled = enabled
+            job.save(update_fields=["auto_qc_enabled", "updated_at"])
+        return Response(auto_qc.payload(job, auto_qc_issues(job)))
 
 
 class MyJobSubmitView(ProjectScopedViewMixin, APIView):
@@ -195,6 +229,8 @@ class MyDashboardView(ProjectScopedViewMixin, APIView):
             "fpy": _fpy(project, mine),
             "on_time": _on_time(mine),
             "held": _held(mine),
+            # Tốc độ của mình: object / giờ làm thực tế (ClickHouse của CVAT); None = chưa kết nối ClickHouse.
+            "speed": _my_speed(project, user),
         })
 
 
@@ -207,6 +243,26 @@ def _errors(project, user, days=30):
                     "frame": i.frame, "message": i.message, "resolved": i.resolved, "created_at": i.created_at}
                    for i in issues[:20]],
     }
+
+
+def _my_speed(project, user):
+    from analytics.working_time import anno_speed
+
+    def mine(start, end):
+        data = anno_speed(project, start, end)
+        if data is None:
+            return None
+        row = next((u for u in data["by_user"] if u["user"]["id"] == user.id), None)
+        return row or {"objects": 0, "hours": 0, "per_hour": None}
+
+    today = start_of_today()
+    now = timezone.now() + timedelta(seconds=1)
+    current = mine(today, now)
+    if current is None:
+        return None
+    week = mine(today - timedelta(days=7), today)  # trung bình 7 ngày trước để so
+    return {"per_hour": current["per_hour"], "objects": current["objects"], "hours": current["hours"],
+            "week_per_hour": week["per_hour"] if week else None}
 
 
 def _unit(project):

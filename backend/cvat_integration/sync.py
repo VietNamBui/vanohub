@@ -24,6 +24,7 @@ from jobs.models import Job, JobStatus
 from jobs.submissions import cvat_time, track_progress
 from projects.models import ActivityLog, Batch, Dataset, Project
 
+from . import auto_qc
 from .assignee import push_assignees
 from .client import CvatClient, CvatError
 from .issues import sync_issues
@@ -227,6 +228,7 @@ def sync_organization(project, actor, client=None, count_objects=False):
         summary.update(sync_issues(project, client))
     except CvatError as exc:
         summary["issue_error"] = str(exc)
+    summary["auto_qc_finished"] = auto_qc.poll(project, client, actor)
     return summary
 
 
@@ -282,6 +284,7 @@ def sync_job_states(project, actor=None, client=None):
             _sync_one_job(task, project, task.dataset, cvat_job, actor, client, linked, summary, False, fetched_at)
         if summary["jobs_updated"] > before:
             changed.append(cvat_job["id"])
+    summary["auto_qc_finished"] = auto_qc.poll(project, client, actor)  # Auto QC xong → trả Anno / giao QC1
     if changed:  # người giữ job đổi theo bước mới (vd. Anno xong → QC1)
         _push(Job.objects.filter(cvat_job_id__in=changed).select_related(
             "project", "annotator__cvat_account", "qc1_reviewer__cvat_account"), client, summary)

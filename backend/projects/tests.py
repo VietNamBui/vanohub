@@ -855,3 +855,102 @@ class QcMovesStageToAcceptanceTests(_LinkedOrgFixture, TestCase):
         self.assertEqual((job.status, job.cvat_stage, job.cvat_state, sample.result),
                          (JobStatus.APPROVED, "acceptance", "completed", "pass"))
         self.assertIn((612, {"stage": "acceptance", "state": "completed"}), cvat.pushed)
+
+
+class AutoQcTests(_LinkedOrgFixture, TestCase):
+    """Auto QC 2D: chỉ hỗ trợ Anno — job bật Auto QC chưa giao QC1 khi nộp, có lỗi / cảnh báo thì trả lại Anno
+    (không tính rework), sạch thì giao QC1."""
+
+    def setUp(self):
+        super().setUp()
+        from django.test import override_settings
+
+        self._settings = override_settings(AUTO_QC_URL="http://autoqc", AUTO_QC_SECRET="s", AUTO_QC_TIMEOUT_MINUTES=10)
+        self._settings.enable()
+        self.addCleanup(self._settings.disable)
+        self.job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=701, annotator=self.f.ann1, auto_qc_enabled=True)
+        self.tool = {"accepted": True, "status": {}}
+        from unittest import mock
+
+        def post(url, data=None, headers=None, timeout=None):
+            self.sent = (url, headers)
+            return mock.Mock(ok=True, json=lambda: {"accepted": self.tool["accepted"]})
+
+        def get(url, params=None, timeout=None):
+            response = mock.Mock()
+            response.raise_for_status = lambda: None
+            response.json = lambda: {"jobs": self.tool["status"]}
+            return response
+
+        patcher = mock.patch.multiple("cvat_integration.auto_qc.requests", post=post, get=get)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _sync(self, state, objects=5):
+        self.cvat = FakeCvat([{"id": 701, "stage": "annotation", "state": state,
+                               "updated_date": timezone.now().isoformat()}], objects=objects)
+        sync.sync_organization(self.f.project, self.f.pm, client=self.cvat)
+        self.job.refresh_from_db()
+
+    def _tool_done(self, errors=0, warnings=0, status="done"):
+        from datetime import timedelta
+
+        self.tool["status"] = {"701": {"status": status, "finished": (timezone.now() + timedelta(seconds=1)).isoformat(),
+                                       "errors": errors, "warnings": warnings}}
+
+    def test_submit_with_auto_qc_holds_job_and_sends_signed_request(self):
+        self._sync("completed")
+        self.assertEqual((self.job.status, self.job.auto_qc_state), (JobStatus.ANNOTATING, "running"))
+        self.assertNotIn((701, {"stage": "validation", "state": "new"}), self.cvat.pushed)
+        self.assertTrue(self.sent[0].endswith("/webhook"))
+        self.assertTrue(self.sent[1]["X-Signature-256"].startswith("sha256="))
+
+    def test_errors_go_back_to_anno_without_rework(self):
+        self._sync("completed")
+        self._tool_done(errors=2)
+        self._sync("rejected")  # tool đã trả job trên CVAT
+        self.assertEqual((self.job.auto_qc_state, self.job.auto_qc_errors, self.job.auto_qc_runs), ("issues", 2, 1))
+        self.assertEqual((self.job.status, self.job.rework_round), (JobStatus.ANNOTATING, 0))
+
+    def test_warnings_only_also_go_back_to_anno(self):
+        self._sync("completed")
+        self._tool_done(warnings=1)
+        self._sync("completed")
+        self.assertEqual(self.job.auto_qc_state, "issues")
+        self.assertIn((701, {"state": "rejected"}), self.cvat.pushed)
+        self.assertEqual(self.job.rework_round, 0)
+
+    def test_clean_result_passes_to_qc1_and_records_submission(self):
+        self._sync("completed")
+        self._tool_done()
+        self._sync("completed")
+        self.assertEqual((self.job.auto_qc_state, self.job.status, self.job.cvat_stage),
+                         ("passed", JobStatus.PENDING_QC1, "validation"))
+        self.assertEqual(self.job.submissions.count(), 1)
+
+    def test_tool_unreachable_goes_straight_to_qc1(self):
+        self.tool["accepted"] = False
+        self._sync("completed")
+        self.assertEqual((self.job.auto_qc_state, self.job.status), ("failed", JobStatus.PENDING_QC1))
+
+    def test_timeout_goes_to_qc1(self):
+        from datetime import timedelta
+
+        self._sync("completed")
+        type(self.job).objects.filter(pk=self.job.pk).update(auto_qc_started_at=timezone.now() - timedelta(minutes=11))
+        self._sync("completed")
+        self.assertEqual((self.job.auto_qc_state, self.job.status), ("failed", JobStatus.PENDING_QC1))
+
+    def test_auto_qc_off_goes_to_qc1_directly(self):
+        type(self.job).objects.filter(pk=self.job.pk).update(auto_qc_enabled=False)
+        self._sync("completed")
+        self.assertEqual((self.job.auto_qc_state, self.job.status), ("", JobStatus.PENDING_QC1))
+
+    def test_annotator_toggles_auto_qc_on_own_job_only(self):
+        client = self.f.client(self.f.ann1)
+        url = self.f.url(f"my/jobs/{self.job.id}/auto-qc/")
+        response = client.post(url, {"enabled": False}, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.job.refresh_from_db()
+        self.assertFalse(self.job.auto_qc_enabled)
+        self.assertEqual(self.f.client(self.f.ann2).post(url, {"enabled": True}, format="json").status_code, 404)

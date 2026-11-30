@@ -3,12 +3,13 @@ import { useState, type ReactNode } from 'react'
 import { getErrorMessage } from '../../shared/api/errors'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { dayMonth } from '../../shared/ui/format'
-import { Badge, Drawer, ErrorBox, Loading, Modal, Notice } from '../../shared/ui/primitives'
+import { Badge, Drawer, ErrorBox, Loading, Modal, Notice, Toggle } from '../../shared/ui/primitives'
+import { toast } from '../../shared/ui/toast'
 import { cx } from '../../utils/cx'
 import { StageBadge, StateBadge } from '../data/components'
 import { Steps } from '../data/dialogs/JobDrawer'
 import { useProject } from '../projects/projectContext'
-import { ANNO_REFRESH_MS, getMyJob, startMyJob, type JobIssue, type LastReturn } from './api'
+import { ANNO_REFRESH_MS, getMyJob, setMyJobAutoQc, startMyJob, type JobIssue, type LastReturn, type MyJobDetail } from './api'
 import { useObjectUnit } from './useObjectUnit'
 
 /** Hạn của job: quá hạn → hồng. */
@@ -64,12 +65,73 @@ export function AnnoJobDrawer({ jobId, onClose, onChanged }: { jobId: number; on
             <DetailRow label="Hạn"><Deadline value={job.deadline} overdue={job.is_overdue} suffix /></DetailRow>
           </dl>
           {job.is_locked && <div className="mt-4"><Notice tone="orange">Job đang bị khoá vì quá hạn — liên hệ PM để được mở lại.</Notice></div>}
+          {job.auto_qc?.available && (
+            <AutoQcBox job={job} onChanged={() => { setVersion((v) => v + 1); onChanged() }} />
+          )}
           {job.bucket === 'fix' && job.last_return && <ReturnBox ret={job.last_return} cvatUrl={job.cvat_url} />}
           <h3 className="mb-4 mt-6 text-lg font-bold">Lịch sử</h3>
           <Steps steps={job.steps} />
         </div>
       )}
     </Drawer>
+  )
+}
+
+/**
+ * Auto QC 2D — chỉ hỗ trợ Anno, không vào báo cáo. Bật: nộp (completed trên CVAT) thì job chưa sang QC1 mà qua tool;
+ * có lỗi / cảnh báo → trả lại để sửa, sạch → mới sang QC1. Bấm ô kết quả → danh sách lỗi (mở đúng frame trên CVAT).
+ */
+function AutoQcBox({ job, onChanged }: { job: MyJobDetail; onChanged: () => void }) {
+  const { projectId: orgId } = useProject()
+  const qc = job.auto_qc
+  const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState(false)
+  const issues = qc.issues ?? []
+  const pendingIssues = issues.filter((i) => !i.resolved).length
+
+  async function toggle(enabled: boolean) {
+    setPending(true)
+    try {
+      await setMyJobAutoQc(orgId, job.id, enabled)
+      toast.success(enabled ? 'Đã bật Auto QC' : 'Đã tắt Auto QC',
+        enabled ? 'Khi bạn nộp, job được tool kiểm trước khi sang QC1.' : 'Khi bạn nộp, job sang QC1 ngay.')
+      onChanged()
+    } catch (e) {
+      toast.error('Không đổi được Auto QC', getErrorMessage(e))
+    } finally {
+      setPending(false)
+    }
+  }
+
+  const result = qc.state === 'running' ? { tone: 'bg-[#EAF2FD] text-[#1849A9]', text: 'Đang kiểm… job sẽ sang QC1 nếu không có lỗi.' }
+    : qc.state === 'issues' ? {
+      tone: 'bg-[#FDEAF4] text-[#C11574]',
+      text: `Lần ${qc.runs} · ${[qc.errors && `${qc.errors} lỗi`, qc.warnings && `${qc.warnings} cảnh báo`].filter(Boolean).join(' · ')} — sửa trên CVAT rồi nộp lại`,
+    }
+    : qc.state === 'passed' ? { tone: 'bg-[#ECFDF3] text-[#067647]', text: `Sạch lỗi (lần ${qc.runs}) · đã chuyển QC1` }
+    : qc.state === 'skipped' ? { tone: 'bg-[#F4F3F4] text-[#525252]', text: 'Không có rule nào áp dụng cho job này · đã chuyển QC1' }
+    : qc.state === 'failed' ? { tone: 'bg-[#FEF0E7] text-[#B93815]', text: `Tool không chạy được${qc.message ? ` (${qc.message})` : ''} · đã chuyển QC1` }
+    : null
+
+  return (
+    <div className="mt-4 rounded-2xl border border-[#ECEBEC] px-4 py-3">
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1">
+          <b className="block">Auto QC</b>
+          <span className="text-xs text-[#6B6B6B]">Tool kiểm lỗi trước khi sang QC1 · chỉ để hỗ trợ bạn, không tính vào báo cáo</span>
+        </span>
+        <Toggle checked={qc.enabled} disabled={!qc.can_toggle || pending} onChange={toggle} label="Dùng Auto QC khi nộp" />
+      </div>
+      {result && (
+        <button type="button" disabled={issues.length === 0} onClick={() => setOpen(true)}
+                className={cx('mt-3 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-opacity enabled:hover:opacity-85', result.tone)}>
+          {qc.state === 'running' && <span className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+          <span className="min-w-0 flex-1">{result.text}</span>
+          {issues.length > 0 && <span className="shrink-0 text-xs font-semibold">{pendingIssues ? `${pendingIssues} chưa sửa` : 'đã sửa hết'} ›</span>}
+        </button>
+      )}
+      {open && <IssueListModal title={`Lỗi Auto QC · ${job.code}`} issues={issues} cvatUrl={job.cvat_url} onClose={() => setOpen(false)} />}
+    </div>
   )
 }
 

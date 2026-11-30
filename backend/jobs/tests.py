@@ -137,7 +137,7 @@ class AnnotatorScreenTests(TestCase):
         data = self.ann.get(self.f.url("my/jobs/")).data
         self.assertEqual({r["id"]: r["bucket"] for r in data["results"]},
                          {self.doing.id: "doing", self.fix.id: "fix", self.sent.id: "submitted"})
-        self.assertEqual(data["counts"], {"all": 3, "doing": 1, "submitted": 1, "fix": 1})
+        self.assertEqual(data["counts"], {"all": 3, "doing": 1, "submitted": 1, "fix": 1, "autoqc": 0})
         self.assertEqual(data["results"][0]["id"], self.fix.id)  # Cần sửa lên đầu
 
     def test_reopened_rework_job_still_needs_fixing(self):

@@ -14,6 +14,10 @@ export interface Dashboard {
   output_today: number
   /** % thay đổi so với hôm qua (null nếu hôm qua = 0). */
   output_change: number | null
+  /** Tốc độ Anno hôm nay: object / giờ làm thực tế (ClickHouse của CVAT). null = chưa kết nối ClickHouse. */
+  speed_today: AnnoSpeed | null
+  /** % thay đổi tốc độ so với hôm qua. */
+  speed_change: number | null
   /** KPI cả team = số Anno × KPI cá nhân. */
   team_kpi: number
   kpi_person: number
@@ -72,3 +76,11 @@ export const getQualityOverview = async (orgId: number, f: QualityFilters) =>
   (await apiClient.get<QualityOverview>(p(orgId, 'quality/overview/'), { params: cleanParams({ ...f }) })).data
 export const getQualityPeople = async (orgId: number, f: QualityFilters) =>
   (await apiClient.get<{ days: number; rows: PersonQuality[] }>(p(orgId, 'quality/people/'), { params: cleanParams({ ...f }) })).data
+
+export interface AnnoSpeed {
+  objects: number
+  hours: number
+  /** null khi chưa có giờ làm. */
+  per_hour: number | null
+  by_user: { user: { id: number; full_name: string }; objects: number; hours: number; per_hour: number | null }[]
+}

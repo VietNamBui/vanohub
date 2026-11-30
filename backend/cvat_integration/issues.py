@@ -4,6 +4,7 @@ Mỗi lượt đồng bộ đầy đủ: 2 lệnh CVAT cho cả organization (da
 Thêm issue mới, cập nhật trạng thái đã xử lý / nội dung, xoá issue không còn trên CVAT.
 """
 
+from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -34,6 +35,7 @@ def sync_issues(project, client):
             continue
         seen.add(issue["id"])
         owner_cvat = (issue.get("owner") or {}).get("id")
+        bot = (issue.get("owner") or {}).get("username") == settings.AUTO_QC_BOT
         fields = {
             "job": job,
             "frame": issue.get("frame") or 0,
@@ -41,6 +43,7 @@ def sync_issues(project, client):
             "owner_id": users.get(owner_cvat),
             "message": first_comment.get(issue["id"], ""),
             "resolved": bool(issue.get("resolved")),
+            "is_auto_qc": bot,
             "created_at": parse_datetime(issue.get("created_date") or "") or timezone.now(),
         }
         row = existing.get(issue["id"])
@@ -60,5 +63,6 @@ def qc1_errors(project, annotator, since):
     """Issue tính là lỗi của `annotator` từ `since`: người viết có vai trò QC1 trong organization và không phải
     chính Anno đó (ĐỀ XUẤT)."""
     qc1 = RoleAssignment.objects.filter(project=project, role=Role.QC1).values("user")
-    return (CvatIssue.objects.filter(job__project=project, annotator=annotator, created_at__gte=since, owner__in=qc1)
+    return (CvatIssue.objects.filter(job__project=project, annotator=annotator, created_at__gte=since, owner__in=qc1,
+                                     is_auto_qc=False)
             .exclude(owner=annotator).select_related("job"))

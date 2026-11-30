@@ -16,7 +16,7 @@ from jobs.submissions import credited_objects
 from projects.models import Batch, DataStatus
 from projects.views import _member_row
 
-from . import metrics, production
+from . import metrics, production, working_time
 
 DONE = [JobStatus.APPROVED, JobStatus.DELIVERED]
 
@@ -59,6 +59,8 @@ class DashboardView(ProjectScopedViewMixin, APIView):
         overdue = jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES)
         out_today = _objects_between(project, today, now + timedelta(seconds=1))
         out_yesterday = _objects_between(project, yesterday, today)
+        speed_today = working_time.anno_speed(project, today, now + timedelta(seconds=1))
+        speed_yesterday = working_time.anno_speed(project, yesterday, today) if speed_today else None
 
         tasks = []
         for batch in (Batch.objects.filter(project=project).exclude(status=DataStatus.DELIVERED)
@@ -88,6 +90,11 @@ class DashboardView(ProjectScopedViewMixin, APIView):
             "overdue_today": overdue.filter(deadline__gte=today).count(),
             "output_today": out_today,
             "output_change": metrics.pct(out_today - out_yesterday, out_yesterday) if out_yesterday else None,
+            # Tốc độ Anno hôm nay (object / giờ làm thực tế, ClickHouse của CVAT); None = chưa cấu hình ClickHouse.
+            "speed_today": speed_today,
+            "speed_change": (metrics.pct(speed_today["per_hour"] - speed_yesterday["per_hour"], speed_yesterday["per_hour"])
+                             if speed_today and speed_yesterday and speed_today["per_hour"] is not None
+                             and speed_yesterday["per_hour"] else None),
             "team_kpi": _team_kpi(project),
             "kpi_person": project.kpi_annotation_target,
             "tasks": tasks,

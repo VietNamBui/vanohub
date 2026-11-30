@@ -177,6 +177,20 @@ SIMPLE_JWT = {
 # CVAT_PUBLIC_URL: địa chỉ trình duyệt mở CVAT (link "Mở trong CVAT"). Thường giống CVAT_URL.
 CVAT_URL = os.getenv('CVAT_URL', '')
 CVAT_PUBLIC_URL = os.getenv('CVAT_PUBLIC_URL', CVAT_URL)
+
+# Tool Auto QC 2D (cvat-auto-qc): VanoHub gửi webhook có chữ ký (WEBHOOK_SECRET của tool) để chạy QC một job,
+# rồi hỏi kết quả ở /qc-api/status. Để trống AUTO_QC_URL = tắt tính năng (nút bật Auto QC bị ẩn).
+AUTO_QC_URL = os.getenv('AUTO_QC_URL', '')
+AUTO_QC_SECRET = os.getenv('AUTO_QC_SECRET', '')
+AUTO_QC_BOT = os.getenv('AUTO_QC_BOT', 'qc_bot')  # tài khoản CVAT tool dùng để ghi issue / đổi state
+AUTO_QC_TIMEOUT_MINUTES = int(os.getenv('AUTO_QC_TIMEOUT_MINUTES', '10'))  # quá lâu → cho qua QC1
+
+# ClickHouse của CVAT (CHỈ ĐỌC): sự kiện send:working_time = giờ làm thực tế → tốc độ object/giờ trên Dashboard PM.
+# Để trống CLICKHOUSE_URL = không hiện tốc độ. Nên dùng một tài khoản ClickHouse chỉ có quyền SELECT.
+CLICKHOUSE_URL = os.getenv('CLICKHOUSE_URL', '')
+CLICKHOUSE_DB = os.getenv('CLICKHOUSE_DB', 'cvat')
+CLICKHOUSE_USER = os.getenv('CLICKHOUSE_USER', '')
+CLICKHOUSE_PASSWORD = os.getenv('CLICKHOUSE_PASSWORD', '')
 CVAT_ACCESS_TOKEN = os.getenv('CVAT_ACCESS_TOKEN', '')
 # Tên miền gửi kèm (header Host) khi CVAT_URL là địa chỉ IP/nội bộ mà CVAT (traefik) chỉ nhận theo tên miền.
 # Vd. CVAT_URL=http://127.0.0.1:8080 + CVAT_HOST_HEADER=localhost:8080. Để trống = không gửi.
@@ -203,6 +217,8 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'VanoHub <no-reply@vanohub.
 FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
 if 'test' in sys.argv[1:2]:
     CVAT_URL = ''  # test dùng CVAT giả; không bao giờ gọi / sửa CVAT thật
+    AUTO_QC_URL = ''  # test không gọi tool Auto QC thật
+    CLICKHOUSE_URL = ''  # test không đọc ClickHouse thật
     # Hash mật khẩu nhanh khi chạy test (mỗi test tạo nhiều user) — không dùng ngoài test.
     PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
 CVAT_PASSWORD = os.getenv('CVAT_PASSWORD', '')

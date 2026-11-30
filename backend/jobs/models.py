@@ -69,6 +69,19 @@ class Job(models.Model):
     # updated_date của job trên CVAT lần đồng bộ trước — CVAT đổi giá trị này mỗi lần lưu annotation,
     # nên khác đi nghĩa là job vừa được lưu → đếm lại object (sản lượng cập nhật trong lúc làm).
     cvat_updated_at = models.DateTimeField(null=True, blank=True)
+
+    # --- Auto QC 2D (tool cvat-auto-qc): chỉ hỗ trợ Anno, KHÔNG vào báo cáo / KPI / rework ---
+    # Anno tự bật / tắt cho từng job. Bật: khi Anno chuyển completed trên CVAT, VanoHub chưa giao QC1 mà gửi job
+    # qua tool; có lỗi / cảnh báo → trả lại Anno, sạch → mới giao QC1.
+    auto_qc_enabled = models.BooleanField(default=False)
+    auto_qc_state = models.CharField(max_length=10, blank=True,
+                                     help_text="'' | running | issues | passed | skipped | failed")
+    auto_qc_runs = models.PositiveSmallIntegerField(default=0)
+    auto_qc_errors = models.PositiveIntegerField(default=0)
+    auto_qc_warnings = models.PositiveIntegerField(default=0)
+    auto_qc_started_at = models.DateTimeField(null=True, blank=True)
+    auto_qc_finished_at = models.DateTimeField(null=True, blank=True)
+    auto_qc_message = models.CharField(max_length=255, blank=True)
     qc1_completed_at = models.DateTimeField(null=True, blank=True)
     delivered_at = models.DateTimeField(null=True, blank=True)
 
@@ -178,6 +191,7 @@ class CvatIssue(models.Model):
                                   related_name="cvat_issues_received", help_text="Anno giữ job khi issue được ghi")
     message = models.TextField(blank=True, help_text="Comment đầu tiên của issue")
     resolved = models.BooleanField(default=False)
+    is_auto_qc = models.BooleanField(default=False, help_text="Do tool Auto QC (tài khoản bot) ghi — chỉ Anno thấy")
     created_at = models.DateTimeField()
 
     class Meta:

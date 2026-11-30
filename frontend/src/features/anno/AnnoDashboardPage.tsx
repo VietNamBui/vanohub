@@ -55,9 +55,10 @@ export default function AnnoDashboardPage() {
           </Card>
         </div>
 
-        <div className="grid gap-3 lg:grid-cols-3 xl:shrink-0">
+        <div className="grid gap-3 sm:grid-cols-2 xl:shrink-0 xl:grid-cols-4">
           <FpyCard fpy={d.fpy} />
           <OnTimeCard onTime={d.on_time} />
+          <SpeedCard speed={d.speed} unit={unit} />
           <HeldCard held={d.held} onOpen={open} />
         </div>
 
@@ -163,6 +164,24 @@ function OnTimeCard({ onTime }: { onTime: AnnoDashboard['on_time'] }) {
 }
 
 const HELD_LABEL: Record<string, string> = { pending_annotation: 'Chờ gán nhãn', annotating: 'Đang gán nhãn', rework: 'Đang gán nhãn' }
+
+/** Tốc độ hôm nay: object làm được / giờ thao tác thực tế trên CVAT (CVAT ghi lại), so với trung bình 7 ngày trước. */
+function SpeedCard({ speed, unit }: { speed: AnnoDashboard['speed']; unit: string }) {
+  const minutes = speed ? Math.round(speed.hours * 60) : 0
+  const time = minutes >= 60 ? `${Math.round(speed!.hours * 10) / 10} giờ` : `${minutes} phút`
+  const delta = speed?.per_hour != null && speed.week_per_hour
+    ? Math.round(((speed.per_hour - speed.week_per_hour) * 100) / speed.week_per_hour) : null
+  return (
+    <MetricCard compact title="Tốc độ hôm nay" value={speed?.per_hour != null ? formatNumber(speed.per_hour) : '—'}
+                unit={speed?.per_hour != null ? `${unit}/h` : undefined}
+                badge={delta !== null && <Badge tone={delta >= 0 ? 'green' : 'orange'}>{delta > 0 ? '+' : ''}{delta}%</Badge>}
+                sub={!speed ? 'Chưa có dữ liệu giờ làm' : speed.per_hour == null ? 'Hôm nay chưa làm' : `${formatNumber(speed.objects)} ${unit} · ${time} làm thực tế`}>
+      {speed?.week_per_hour != null && (
+        <p className="text-xs text-[#6B6B6B]">Trung bình 7 ngày trước: <b className="text-[#141414]">{formatNumber(speed.week_per_hour)} {unit}/h</b></p>
+      )}
+    </MetricCard>
+  )
+}
 
 function HeldCard({ held, onOpen }: { held: AnnoDashboard['held']; onOpen: (id: number) => void }) {
   return (

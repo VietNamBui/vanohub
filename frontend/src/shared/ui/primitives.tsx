@@ -4,7 +4,7 @@
  * (lo phần bàn phím, focus, đóng bằng Esc).
  */
 import { ChevronRight, XClose } from '@untitledui/icons'
-import { createContext, useContext, useEffect, useEffectEvent, useState } from 'react'
+import { Fragment, createContext, useContext, useEffect, useEffectEvent, useState } from 'react'
 import type { ButtonHTMLAttributes, InputHTMLAttributes, ReactNode, SelectHTMLAttributes } from 'react'
 import { Link } from 'react-router'
 import {
@@ -150,23 +150,26 @@ export function Chip({ active, onClick, children, onRemove }: {
 
 export function Segmented<T extends string>({ value, options, onChange }: {
   value: T
-  options: { value: T; label: ReactNode }[]
+  /** divider: vạch "|" ngăn cách trước lựa chọn này (vd. tách "Tất cả" khỏi các nhóm). */
+  options: { value: T; label: ReactNode; divider?: boolean }[]
   onChange: (value: T) => void
 }) {
   return (
-    <div className="inline-flex rounded-xl bg-[#E9E8E9] p-1">
+    <div className="inline-flex items-center rounded-xl bg-[#E9E8E9] p-1">
       {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          onClick={() => onChange(option.value)}
-          className={cx(
-            'rounded-lg px-3 py-1.5 text-sm transition-all duration-200',
-            option.value === value ? 'bg-white font-semibold text-[#141414] shadow-sm' : 'text-[#6B6B6B] hover:text-[#141414]',
-          )}
-        >
-          {option.label}
-        </button>
+        <Fragment key={option.value}>
+          {option.divider && <span aria-hidden className="mx-1.5 h-5 w-px shrink-0 bg-[#C4C4C4]" />}
+          <button
+            type="button"
+            onClick={() => onChange(option.value)}
+            className={cx(
+              'rounded-lg px-3 py-1.5 text-sm transition-all duration-200',
+              option.value === value ? 'bg-white font-semibold text-[#141414] shadow-sm' : 'text-[#6B6B6B] hover:text-[#141414]',
+            )}
+          >
+            {option.label}
+          </button>
+        </Fragment>
       ))}
     </div>
   )
