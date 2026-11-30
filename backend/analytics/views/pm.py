@@ -30,7 +30,6 @@ from accounts.datetime_utils import (
 from accounts.models import Role, RoleAssignment, User
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
-from cvat_integration.models import CvatAssigneeOutbox
 from jobs.models import (
     ACTIVE_ANNOTATOR_STATUSES,
     OPEN_STATUSES,
@@ -51,6 +50,7 @@ from ..kpi import (
     full_flow_fpy,
     member_kpi,
     period_workdays,
+    project_operational_alerts,
     quality_gate,
     recent_completion_rate,
     workflow_timings,
@@ -343,20 +343,10 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
             )
         rework_cycle = timings["rework_cycle"]
         e2e = timings["end_to_end"]
-        dead_outbox_count = CvatAssigneeOutbox.objects.filter(
-            project=project, status=CvatAssigneeOutbox.Status.DEAD
-        ).count()
-        overdue_datasets = (
-            project.datasets.filter(deadline__lt=now)
-            .filter(
-                ~Exists(Job.objects.filter(dataset_id=OuterRef("pk")))
-                | Exists(Job.objects.filter(dataset_id=OuterRef("pk")).exclude(status__in=DONE))
-            )
-            .count()
-        )
-        is_project_overdue = bool(
-            project.deadline and project.deadline < now and (total_jobs == 0 or done_jobs < total_jobs)
-        )
+        op_alerts = project_operational_alerts(project, now, total_jobs=total_jobs, done_jobs=done_jobs)
+        dead_outbox_count = op_alerts["dead_outbox_count"]
+        overdue_datasets = op_alerts["overdue_datasets"]
+        is_project_overdue = op_alerts["is_project_overdue"]
 
         return Response({
             "counts": {

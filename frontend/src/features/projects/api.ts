@@ -14,7 +14,6 @@ import type {
   NotificationFeed,
   PermissionMatrix,
   ProjectDetail,
-  ProjectOverview,
   ProjectSettings,
   ProjectSettingsUpdateInput,
   ProjectSummary,
@@ -98,10 +97,6 @@ export const markProjectNotificationsRead = async (id: number, notification_id?:
 export const listGuidelines = async (id: number) => (await apiClient.get<Guideline[]>(p(id, 'guidelines/'))).data
 export const publishGuideline = async (id: number, data: { title: string; content: string }) =>
   (await apiClient.post<Guideline>(p(id, 'guidelines/'), data)).data
-
-// --- Analytics ---
-export const getOverview = async (id: number, period: string) =>
-  (await apiClient.get<ProjectOverview>(p(id, 'overview/'), { params: { period } })).data
 
 // --- CVAT ---
 export const getCvatStatus = async () =>

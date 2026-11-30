@@ -1,8 +1,40 @@
 import { apiClient } from '../../shared/api/client'
 import { cleanParams } from '../../shared/api/types'
 import type { Job } from '../jobs/types'
+import type { Cl12Reason, Metric as SpecMetric } from '../projects/types'
 
 export type TaskState = 'in_progress' | 'done' | 'overdue' | 'paused'
+
+export interface DashboardAlerts {
+  dead_outbox_count: number
+  overdue_datasets: number
+  is_project_overdue: boolean
+}
+
+export interface QualityStripGate {
+  status: string
+  reasons?: Cl12Reason[]
+  open_critical_errors: number
+  quality_cl: number | null
+  defect_error_rate: number | null
+  measured_samples?: number
+  total_decided_samples?: number
+  coverage_pct?: number | null
+}
+
+export interface QualityStrip {
+  quality_gate: QualityStripGate
+  quality_cl: SpecMetric
+  defect_error_rate: SpecMetric
+  edge_rate: SpecMetric
+  full_flow_fpy: SpecMetric & { passed?: number; total?: number }
+  avg_rework_rounds: SpecMetric
+  avg_rework_hours: SpecMetric & { median_hours?: number | null; count?: number }
+  kpi_compliance_rate?: SpecMetric & { passed?: number; total?: number }
+  under_threshold_rate?: SpecMetric & { count?: number; total?: number }
+  end_to_end_cycle_hours?: SpecMetric & { mean_hours?: number | null; count?: number }
+  recent_completion_rate?: SpecMetric
+}
 
 export interface Dashboard {
   jobs_done: number
@@ -21,6 +53,8 @@ export interface Dashboard {
   qc2_queue: Job[]
   qc2_queue_count: number
   overdue_jobs: Job[]
+  alerts?: DashboardAlerts
+  quality_strip?: QualityStrip
 }
 
 export type Metric = 'output' | 'errors' | 'quality'
@@ -53,6 +87,7 @@ export interface QualityOverview {
   daily: { date: string; qc1: number | null; qc2: number | null }[]
   severity: { critical: number; major: number; minor: number }
   targets: { fpy: number; qc1_return_max: number; qc2_pass_min: number; qc1_miss_max: number }
+  quality_strip?: QualityStrip
 }
 
 export interface PersonQuality {

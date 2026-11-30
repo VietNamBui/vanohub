@@ -9,7 +9,6 @@ import {
 } from '../../../shared/ui/primitives'
 import { cx } from '../../../utils/cx'
 import { getQualityOverview, getQualityPeople, type QualityFilters } from '../../dashboard/api'
-import { getOverview } from '../../projects/api'
 import { useProject } from '../../projects/projectContext'
 import { getAudit, listAudits, type AuditRow } from './api'
 import FilterBar from './FilterBar'
@@ -21,37 +20,33 @@ const fmtMetric = (v: number | null | undefined, unit = '') =>
 
 /** Chất lượng › Tổng quan. */
 export function QualityOverviewPage() {
-  const { projectId: orgId, can } = useProject()
+  const { projectId: orgId } = useProject()
   const [filters, setFilters] = useFilters()
   const { data, error, isLoading, retry } = useRequest(`q-overview:${orgId}:${JSON.stringify(filters)}`, () => getQualityOverview(orgId, filters))
-  const overview = useRequest(
-    `q-p1-strip:${orgId}:${filters.days}`,
-    () => (can('view_dashboard') ? getOverview(orgId, filters.days === 30 ? 'month' : 'week') : Promise.resolve(null)),
-  )
   const s = data?.summary
   const t = data?.targets
   const missBad = s?.qc1_miss_rate != null && t && s.qc1_miss_rate > t.qc1_miss_max
   const sev = data?.severity
   const sevMax = Math.max(1, sev?.critical ?? 0, sev?.major ?? 0, sev?.minor ?? 0)
-  const ov = overview.data
+  const strip = data?.quality_strip
   return (
     <>
       <PageHeader title="Tổng quan" />
       <FilterBar value={filters} onChange={setFilters} />
-      {ov && (
+      {strip && (
         <div className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-2 rounded-2xl border border-[#ECEBEC] bg-white px-4 py-3 text-xs text-[#525252]">
           <span className="inline-flex items-center gap-1.5">
             <span>Cổng chất lượng CL12:</span>
-            <Badge tone={ov.quality_gate?.status === 'pass' ? 'green' : ov.quality_gate?.status === 'fail' ? 'pink' : 'orange'}>
-              {ov.quality_gate?.status === 'pass' ? 'Đạt' : ov.quality_gate?.status === 'fail' ? 'Chặn' : 'Chờ dữ liệu'}
+            <Badge tone={strip.quality_gate?.status === 'pass' ? 'green' : strip.quality_gate?.status === 'fail' ? 'pink' : 'orange'}>
+              {strip.quality_gate?.status === 'pass' ? 'Đạt' : strip.quality_gate?.status === 'fail' ? 'Chặn' : 'Chờ dữ liệu'}
             </Badge>
           </span>
-          <span title={ov.metrics.quality_cl?.formula}>Quality CL (CL11): <b className="text-[#141414]">{fmtMetric(ov.metrics.quality_cl?.value, '%')}</b></span>
-          <span title={ov.metrics.defect_error_rate?.formula}>Lỗi cuboid (CL02): <b className="text-[#141414]">{fmtMetric(ov.metrics.defect_error_rate?.value, '%')}</b></span>
-          <span>Tỉ lệ Edge: <b className="text-[#141414]">{fmtMetric(ov.metrics.edge_rate?.value, '%')}</b></span>
-          <span>Full-flow FPY: <b className="text-[#141414]">{fmtMetric(ov.metrics.full_flow_fpy?.value, '%')}</b></span>
-          <span>Lỗi nghiêm trọng đang mở: <b className="text-[#141414]">{ov.quality_gate?.open_critical_errors ?? 0}</b></span>
-          <span>TB rework: <b className="text-[#141414]">{fmtMetric(ov.metrics.avg_rework_rounds?.value, ' vòng')} · {fmtMetric(ov.metrics.avg_rework_hours?.value, 'h')}</b></span>
+          <span title={strip.quality_cl?.formula}>Quality CL (CL11): <b className="text-[#141414]">{fmtMetric(strip.quality_cl?.value, '%')}</b></span>
+          <span title={strip.defect_error_rate?.formula}>Lỗi cuboid (CL02): <b className="text-[#141414]">{fmtMetric(strip.defect_error_rate?.value, '%')}</b></span>
+          <span>Tỉ lệ Edge: <b className="text-[#141414]">{fmtMetric(strip.edge_rate?.value, '%')}</b></span>
+          <span>Full-flow FPY: <b className="text-[#141414]">{fmtMetric(strip.full_flow_fpy?.value, '%')}</b></span>
+          <span>Lỗi nghiêm trọng đang mở: <b className="text-[#141414]">{strip.quality_gate?.open_critical_errors ?? 0}</b></span>
+          <span>TB rework: <b className="text-[#141414]">{fmtMetric(strip.avg_rework_rounds?.value, ' vòng')} · {fmtMetric(strip.avg_rework_hours?.value, 'h')}</b></span>
         </div>
       )}
       {isLoading && <Loading />}

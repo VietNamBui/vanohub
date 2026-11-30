@@ -2432,3 +2432,85 @@ class TrackBAnalyticsTests(TestCase):
         self.assertEqual(my_res.data["fpy"]["first_pass"], 1)
         self.assertEqual(my_res.data["fpy"]["total"], 2)
         self.assertEqual(my_res.data["fpy"]["value"], 50.0)
+
+    def test_dashboard_and_quality_overview_embed_quality_strip_and_alerts(self) -> None:
+        from decimal import Decimal
+
+        from cvat_integration.models import CvatAssigneeOutbox
+
+        now = timezone.now()
+        self.f.project.deadline = now - timedelta(days=1)
+        self.f.project.kpi_annotation_target = 100
+        self.f.project.quality_cl_threshold = Decimal("95")
+        self.f.project.defect_rate_threshold = Decimal("5")
+        self.f.project.save(
+            update_fields=["deadline", "kpi_annotation_target", "quality_cl_threshold", "defect_rate_threshold"]
+        )
+        ds_overdue = Dataset.objects.create(project=self.f.project, name="OverdueDS", deadline=now - timedelta(hours=2))
+        batch2 = Batch.objects.create(project=self.f.project, dataset=ds_overdue, name="Batch2")
+
+        j_clean = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=4, cvat_job_id=9801)
+        s_clean = ensure_qc2_sample(j_clean)
+        assert s_clean is not None
+        Job.objects.filter(pk=j_clean.pk).update(status=JobStatus.APPROVED)
+        AuditSample.objects.filter(pk=s_clean.pk).update(
+            result=AuditSample.Result.PASS,
+            reviewed_by=self.f.qc2,
+            reviewed_at=now - timedelta(hours=1),
+            checked_object_count=20,
+        )
+        CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=j_clean,
+            cvat_job_id=9801,
+            target_holder=self.f.ann1,
+            status=CvatAssigneeOutbox.Status.DEAD,
+            attempts=10,
+            last_error="timeout",
+        )
+
+        # Filtered-out job with a critical error in batch2 to verify QualityOverviewView scoping.
+        j_fail = self.f.job(batch=batch2, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=4, cvat_job_id=9802)
+        s_fail = ensure_qc2_sample(j_fail)
+        assert s_fail is not None
+        Job.objects.filter(pk=j_fail.pk).update(status=JobStatus.REWORK)
+        AuditSample.objects.filter(pk=s_fail.pk).update(
+            result=AuditSample.Result.REJECT,
+            reviewed_by=self.f.qc2,
+            reviewed_at=now - timedelta(hours=1),
+            checked_object_count=10,
+        )
+        cat_crit = ErrorCategory.objects.create(project=self.f.project, name="CritCat", severity=Severity.CRITICAL)
+        ReviewError.objects.create(
+            job=j_fail,
+            audit_sample=s_fail,
+            stage=ReviewStage.QC2,
+            category=cat_crit,
+            severity=Severity.CRITICAL,
+            verdict=ErrorVerdict.FAIL,
+            cvat_object_id=1,
+            frame_number=0,
+            rework_round=0,
+        )
+
+        ov = self.pm.get(self.f.url("overview/?period=week")).data
+        dash = self.pm.get(self.f.url("dashboard/")).data
+        self.assertEqual(dash["alerts"]["dead_outbox_count"], 1)
+        self.assertTrue(dash["alerts"]["is_project_overdue"])
+        self.assertEqual(dash["alerts"]["overdue_datasets"], 1)
+        self.assertEqual(dash["quality_strip"]["quality_gate"]["status"], ov["quality_gate"]["status"])
+        self.assertEqual(dash["quality_strip"]["quality_cl"]["value"], ov["metrics"]["quality_cl"]["value"])
+        self.assertEqual(
+            dash["quality_strip"]["kpi_compliance_rate"]["value"], ov["metrics"]["kpi_compliance_rate"]["value"]
+        )
+
+        # /quality/overview/ enforces PM capabilities while scoping quality_strip to filtered jobs.
+        self.assertEqual(self.qc2.get(self.f.url("quality/overview/?days=7")).status_code, 403)
+        q_filtered = self.pm.get(self.f.url(f"quality/overview/?days=7&project={self.f.dataset.id}"))
+        self.assertEqual(q_filtered.status_code, 200, q_filtered.data)
+        self.assertEqual(q_filtered.data["quality_strip"]["quality_gate"]["status"], "pass")
+        self.assertEqual(q_filtered.data["quality_strip"]["quality_cl"]["value"], 100.0)
+
+        q_batch2 = self.pm.get(self.f.url(f"quality/overview/?days=7&task={batch2.id}"))
+        self.assertEqual(q_batch2.status_code, 200, q_batch2.data)
+        self.assertEqual(q_batch2.data["quality_strip"]["quality_gate"]["status"], "fail")

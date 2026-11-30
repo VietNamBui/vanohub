@@ -6,12 +6,13 @@ from datetime import date, datetime, time, timedelta
 from statistics import mean, median
 from typing import Any
 
-from django.db.models import Count, F, Q, Sum
+from django.db.models import Count, Exists, F, OuterRef, Q, Sum
 from django.db.models.functions import Greatest
 
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc, local_date
 from accounts.models import Role, RoleAssignment, User
 from accounts.serializers import UserBriefSerializer
+from cvat_integration.models import CvatAssigneeOutbox
 from jobs.models import DailyOutputRecord, Job, JobStatus
 from projects.models import ActivityLog, Project
 from quality.models import AuditSample, ReviewError, Severity
@@ -26,6 +27,7 @@ from .metrics import (
     _metric,
     _output_date_bounds,
     _pct,
+    _qc2_quality_metrics_for_sample_ids,
     _reworked_q,
 )
 
@@ -416,20 +418,35 @@ def workflow_timings(
     until: datetime,
     *,
     submit_actor: Any = None,
+    job_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """RW05/RW06 (thời gian vòng sửa), NS07 (chờ chuyển bước), NS08 (toàn luồng) trong 90 ngày."""
+    if job_ids is not None and not job_ids:
+        empty_recent: dict[str, Any] = {**_stats([]), "recent": []}
+        return {
+            "rework_cycle": empty_recent,
+            "step_wait": {
+                "annotation_to_qc1": _stats([]),
+                "qc1_passed_to_qc2": _stats([]),
+                "qc2_review": _stats([]),
+            },
+            "end_to_end": _stats([]),
+            "lookback_days": 90,
+        }
+
     lookback_since = since - timedelta(days=90)
+    logs_qs = ActivityLog.objects.filter(
+        project=project,
+        job_id__isnull=False,
+        action__in=_TIMING_ACTIONS,
+        created_at__gte=lookback_since,
+        created_at__lte=until,
+    )
+    if job_ids is not None:
+        logs_qs = logs_qs.filter(job_id__in=job_ids)
     logs_by_job: dict[int, list[dict[str, Any]]] = defaultdict(list)
-    for row in (
-        ActivityLog.objects.filter(
-            project=project,
-            job_id__isnull=False,
-            action__in=_TIMING_ACTIONS,
-            created_at__gte=lookback_since,
-            created_at__lte=until,
-        )
-        .order_by("job_id", "created_at", "id")
-        .values("job_id", "action", "after", "actor_id", "created_at")
+    for row in logs_qs.order_by("job_id", "created_at", "id").values(
+        "job_id", "action", "after", "actor_id", "created_at"
     ):
         logs_by_job[int(row["job_id"])].append(row)
 
@@ -452,11 +469,12 @@ def workflow_timings(
 
     qc1_to_qc2_hours: list[float] = []
     qc2_review_hours: list[float] = []
-    for sample in (
-        AuditSample.objects.filter(audit__project=project)
-        .filter(Q(reviewed_at__gte=since, reviewed_at__lte=until) | Q(created_at__gte=since, created_at__lte=until))
-        .values("job_id", "created_at", "reviewed_at")
-    ):
+    samples_qs = AuditSample.objects.filter(audit__project=project).filter(
+        Q(reviewed_at__gte=since, reviewed_at__lte=until) | Q(created_at__gte=since, created_at__lte=until)
+    )
+    if job_ids is not None:
+        samples_qs = samples_qs.filter(job_id__in=job_ids)
+    for sample in samples_qs.values("job_id", "created_at", "reviewed_at"):
         created_at = sample["created_at"]
         reviewed_at = sample["reviewed_at"]
         if reviewed_at and created_at and since <= reviewed_at <= until:
@@ -841,3 +859,104 @@ def recent_completion_rate(project: Project, now: datetime) -> dict[str, Any]:
         workdays=workdays,
         window_days=14,
     )
+
+
+def project_operational_alerts(
+    project: Project,
+    now: datetime,
+    *,
+    total_jobs: int | None = None,
+    done_jobs: int | None = None,
+) -> dict[str, Any]:
+    """Cảnh báo vận hành trên đầu Dashboard/Overview: Dead Outbox và quá hạn DA03."""
+    dead_outbox_count = CvatAssigneeOutbox.objects.filter(
+        project=project, status=CvatAssigneeOutbox.Status.DEAD
+    ).count()
+    overdue_datasets = (
+        project.datasets.filter(deadline__lt=now)
+        .filter(
+            ~Exists(Job.objects.filter(dataset_id=OuterRef("pk")))
+            | Exists(Job.objects.filter(dataset_id=OuterRef("pk")).exclude(status__in=DONE))
+        )
+        .count()
+    )
+    if total_jobs is None or done_jobs is None:
+        agg = Job.objects.filter(project=project).aggregate(
+            total=Count("id"),
+            done=Count("id", filter=Q(status__in=DONE)),
+        )
+        total_jobs = int(agg["total"] or 0)
+        done_jobs = int(agg["done"] or 0)
+    is_project_overdue = bool(
+        project.deadline and project.deadline < now and (total_jobs == 0 or done_jobs < total_jobs)
+    )
+    return {
+        "dead_outbox_count": dead_outbox_count,
+        "overdue_datasets": overdue_datasets,
+        "is_project_overdue": is_project_overdue,
+    }
+
+
+def build_quality_strip(
+    project: Project,
+    jobs_qs: Any,
+    *,
+    now: datetime,
+    since: datetime,
+    until: datetime,
+    job_ids: list[int] | None = None,
+    include_ops_kpis: bool = False,
+) -> dict[str, Any]:
+    """Dải chỉ số CL12/CL11/CL02/Edge/Full-flow FPY/rework dùng chung cho Dashboard & QualityOverview."""
+    samples = AuditSample.objects.filter(audit__project=project).exclude(result=AuditSample.Result.PENDING)
+    active_errors = ReviewError.objects.filter(job__project=project, is_voided=False)
+    if job_ids is not None:
+        samples = samples.filter(job_id__in=job_ids)
+        active_errors = active_errors.filter(job_id__in=job_ids)
+    latest_sample_ids = _latest_decided_sample_ids(samples)
+    qc2_cl_metrics = _qc2_quality_metrics_for_sample_ids(latest_sample_ids)
+    gate = quality_gate(
+        project,
+        qc2_cl_metrics,
+        critical_errors_qs=active_errors,
+        latest_sample_ids=latest_sample_ids,
+    )
+    rounds_agg = jobs_qs.aggregate(
+        total=Count("id"),
+        sum_rounds=Sum(Greatest("total_rework_rounds", "rework_round")),
+    )
+    total_jobs = int(rounds_agg["total"] or 0)
+    timings = workflow_timings(project, since, until, job_ids=job_ids)
+    rework_cycle = timings["rework_cycle"]
+    strip: dict[str, Any] = {
+        "quality_gate": gate,
+        "quality_cl": qc2_cl_metrics["quality_cl"],
+        "defect_error_rate": qc2_cl_metrics["defect_error_rate"],
+        "edge_rate": qc2_cl_metrics["edge_rate"],
+        "full_flow_fpy": full_flow_fpy(jobs_qs),
+        "avg_rework_rounds": _metric(
+            round(int(rounds_agg["sum_rounds"] or 0) / total_jobs, 2) if total_jobs else None,
+            formula="Tổng lượt trả sửa ÷ số job (RW03)",
+        ),
+        "avg_rework_hours": _metric(
+            rework_cycle["mean_hours"],
+            formula="TB thời gian từ trả sửa đến nộp lại (RW06)",
+            median_hours=rework_cycle["median_hours"],
+            count=rework_cycle["count"],
+        ),
+    }
+    if include_ops_kpis:
+        kpi = member_kpi(project, since, until, PERIOD_WORKDAYS["week"])
+        e2e = timings["end_to_end"]
+        strip.update({
+            "kpi_compliance_rate": kpi["kpi_compliance_rate"],
+            "under_threshold_rate": kpi["under_threshold_rate"],
+            "end_to_end_cycle_hours": _metric(
+                e2e["median_hours"],
+                formula="Trung vị giờ từ lần giao đầu đến khi QC2 duyệt (NS08)",
+                mean_hours=e2e["mean_hours"],
+                count=e2e["count"],
+            ),
+            "recent_completion_rate": recent_completion_rate(project, now),
+        })
+    return strip

@@ -12,6 +12,10 @@ export interface ProjectContextValue {
 
 export const ProjectContext = createContext<ProjectContextValue | null>(null)
 
+export function useOptionalProject() {
+  return useContext(ProjectContext)
+}
+
 export function useProject() {
   const value = useContext(ProjectContext)
   if (!value) throw new Error('useProject phải được dùng bên trong ProjectLayout')

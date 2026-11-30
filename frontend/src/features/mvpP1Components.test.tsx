@@ -12,7 +12,7 @@ import type { Job } from './jobs/types'
 import { MemberStatusDot, PositionBadges } from './people/components'
 import type { OrgMember } from './people/types'
 import { ACTIVITY_ACTION_LABELS, computeDeliveryDh07Summary } from './projects/projectHelpers'
-import type { Delivery, DeliveryCandidate, Metric, ProjectOverview } from './projects/types'
+import type { Delivery, DeliveryCandidate, Metric } from './projects/types'
 import type { Qc2Audit, Qc2Sample } from './qc2/api'
 import type { ErrorCategory, JobIssue } from './quality/types'
 
@@ -579,77 +579,30 @@ describe('MVP P1 UI components & helpers', () => {
       daily: [{ date: '2026-11-30', qc1: 91.5, qc2: 94.2 }],
       severity: { critical: 1, major: 3, minor: 2 },
       targets: { fpy: 85, qc1_return_max: 15, qc2_pass_min: 90, qc1_miss_max: 5 },
-    }
-    const projectOverview: ProjectOverview = {
-      counts: {
-        datasets: 1,
-        batches: 2,
-        ready_batches: 1,
-        delivered_batches: 0,
-        overdue_batches: 0,
-        jobs: 20,
-        remaining_jobs: 5,
-        escalated: 0,
-        overdue: 0,
-      },
-      by_status: {},
-      by_stage: { annotation: 2, qc1: 3, qc2: 5, done: 10 },
-      stage_progress: { annotation_passed: 18, qc1_passed: 15, qc2_approved: 10 },
-      pending_decisions: {
-        batches_ready_for_qc2_confirm: 0,
-        batches_ready_for_qc2: 0,
-        pending_qc2_samples: 0,
-        pending_requests: 0,
-        escalated_jobs: 0,
-        escalated: 0,
-        total: 0,
-      },
-      errors_by_category: [],
-      errors_by_severity: { minor: 2, major: 3, critical: 1 },
-      metrics: {
-        total_objects: okMetric(1000),
-        total_frames: okMetric(500),
-        progress: okMetric(50),
-        remaining_jobs: okMetric(5),
-        delivery_readiness: okMetric(50),
-        delivered_rate: okMetric(0),
-        delivery_on_time_rate: okMetric(100),
-        rework_rate: okMetric(10),
-        avg_rework_rounds: okMetric(1.2),
-        avg_rework_hours: okMetric(3.5),
-        first_pass_yield: okMetric(88.4),
-        full_flow_fpy: okMetric(84.5),
-        qc2_pass_rate: okMetric(94.2),
+      quality_strip: {
+        quality_gate: {
+          status: 'pass',
+          reasons: [],
+          open_critical_errors: 0,
+          quality_cl: 96.4,
+          defect_error_rate: 2.1,
+          measured_samples: 10,
+          total_decided_samples: 10,
+          coverage_pct: 100,
+        },
         quality_cl: { ...okMetric(96.4, 'CL11'), measured_samples: 10, total_decided_samples: 10 },
-        edge_rate: { ...okMetric(1.5, 'Edge'), measured_samples: 10, total_decided_samples: 10 },
         defect_error_rate: { ...okMetric(2.1, 'CL02'), measured_samples: 10, total_decided_samples: 10 },
-        defect_rate_by_severity: okMetric(2.1),
-        dispute_overturn_rate: okMetric(0),
-        estimated_completion: okMetric(null),
-        submitted_in_period: okMetric(20),
-        active_members: okMetric(4),
+        edge_rate: { ...okMetric(1.5, 'Edge'), measured_samples: 10, total_decided_samples: 10 },
+        full_flow_fpy: okMetric(84.5, 'CL13'),
+        avg_rework_rounds: okMetric(1.2, 'RW03'),
+        avg_rework_hours: okMetric(3.5, 'RW06'),
       },
-      thresholds: { quality_cl: '95', defect_error_rate: '5' },
-      quality_gate: {
-        status: 'pass',
-        reasons: [],
-        open_critical_errors: 0,
-        quality_cl: 96.4,
-        defect_error_rate: 2.1,
-        measured_samples: 10,
-        total_decided_samples: 10,
-        coverage_pct: 100,
-      },
-      alerts: [],
     }
 
-    mockUseProject.mockReturnValue({ projectId: 1, can: () => true })
+    mockUseProject.mockReturnValue({ projectId: 1, can: () => false })
     mockUseRequest.mockImplementation((key: string) => {
       if (key.startsWith('q-overview:')) {
         return { data: qualityOverview, error: null, isLoading: false, retry: vi.fn() }
-      }
-      if (key.startsWith('q-p1-strip:')) {
-        return { data: projectOverview, error: null, isLoading: false, retry: vi.fn() }
       }
       return { data: [], error: null, isLoading: false, retry: vi.fn() }
     })
@@ -669,33 +622,29 @@ describe('MVP P1 UI components & helpers', () => {
     expect(html).toContain('1,5%')
     expect(html).not.toContain('NaN')
 
-    const nullOverview: ProjectOverview = {
-      ...projectOverview,
-      metrics: {
-        ...projectOverview.metrics,
+    const nullOverview: QualityOverview = {
+      ...qualityOverview,
+      quality_strip: {
+        quality_gate: {
+          status: 'pending',
+          reasons: [],
+          open_critical_errors: 0,
+          quality_cl: null,
+          defect_error_rate: null,
+          measured_samples: 0,
+          total_decided_samples: 0,
+          coverage_pct: null,
+        },
         quality_cl: okMetric(null, 'CL11'),
         edge_rate: okMetric(null, 'Edge'),
         defect_error_rate: okMetric(null, 'CL02'),
         full_flow_fpy: okMetric(null, 'CL13'),
-        avg_rework_rounds: okMetric(null, 'RW01'),
-        avg_rework_hours: okMetric(null, 'TD09'),
-      },
-      quality_gate: {
-        status: 'pending',
-        reasons: [],
-        open_critical_errors: 0,
-        quality_cl: null,
-        defect_error_rate: null,
-        measured_samples: 0,
-        total_decided_samples: 0,
-        coverage_pct: null,
+        avg_rework_rounds: okMetric(null, 'RW03'),
+        avg_rework_hours: okMetric(null, 'RW06'),
       },
     }
     mockUseRequest.mockImplementation((key: string) => {
       if (key.startsWith('q-overview:')) {
-        return { data: qualityOverview, error: null, isLoading: false, retry: vi.fn() }
-      }
-      if (key.startsWith('q-p1-strip:')) {
         return { data: nullOverview, error: null, isLoading: false, retry: vi.fn() }
       }
       return { data: [], error: null, isLoading: false, retry: vi.fn() }

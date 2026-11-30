@@ -1,9 +1,7 @@
 import { lazy } from 'react'
 
-export const AccountSettingsPage = lazy(() => import('../features/accounts/AccountSettingsPage'))
 export const ActivityLogPage = lazy(() => import('../features/projects/pages/ActivityLogPage'))
 export const LoginPage = lazy(() => import('../features/auth/LoginPage'))
-export const CvatLinkPage = lazy(() => import('../features/cvat/pages/CvatLinkPage'))
 
 export const DashboardPage = lazy(() => import('../features/dashboard/DashboardPage'))
 export const AnnoDashboardPage = lazy(() => import('../features/anno/AnnoDashboardPage'))

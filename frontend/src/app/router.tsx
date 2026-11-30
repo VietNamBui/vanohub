@@ -9,14 +9,12 @@ import StateView from '../shared/components/StateView'
 import PageState from '../shared/components/ui/PageState'
 import type { Capability } from '../shared/types/capabilities'
 import {
-  AccountSettingsPage,
   ActivityLogPage,
   AnnoDashboardPage,
   AuditConfigPage,
   AuditDetailPage,
   AuditListPage,
   CvatIntegrationPage,
-  CvatLinkPage,
   DashboardPage,
   DataJobsPage,
   DataProjectsPage,
@@ -63,8 +61,8 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <HomeRedirect /> },
           { path: 'projects', element: page(<ProjectListPage />) },
-          { path: 'cvat-link', element: page(<CvatLinkPage />) },
-          { path: 'account/settings', element: page(<AccountSettingsPage />) },
+          { path: 'cvat-link', element: page(<SettingsPage defaultTab="cvat" />) },
+          { path: 'account/settings', element: page(<SettingsPage />) },
         ],
       },
       {

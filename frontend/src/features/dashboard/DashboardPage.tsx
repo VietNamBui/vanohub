@@ -17,7 +17,6 @@ import type { Job } from '../jobs/types'
 import { listOrgMembers } from '../people/api'
 import { useProject } from '../projects/projectContext'
 import { getAnalysis, getDashboard, type Analysis, type Dashboard, type Metric, type TaskState } from './api'
-import { getOverview } from '../projects/api'
 
 const METRICS: { value: Metric; label: string }[] = [
   { value: 'output', label: 'Sản lượng' },
@@ -30,18 +29,17 @@ const DAYS = [3, 7, 30]
 export default function DashboardPage() {
   const { projectId: orgId } = useProject()
   const { data, error, isLoading, retry } = useRequest(`dashboard:${orgId}`, () => getDashboard(orgId))
-  const overview = useRequest(`overview-strip:${orgId}`, () => getOverview(orgId, 'week'))
   const [drawer, setDrawer] = useState<'done' | 'overdue' | 'output' | null>(null)
   const [reassigning, setReassigning] = useState<Job | null>(null)
 
   if (isLoading) return <Loading />
   if (error != null || !data) return <ErrorBox message={getErrorMessage(error)} onRetry={retry} />
 
-  const ov = overview.data
-  const deadOutbox = ov?.freshness?.dead_outbox_count ?? 0
-  const isProjectOverdue = Boolean(ov?.counts.is_project_overdue)
-  const overdueDatasets = ov?.counts.overdue_datasets ?? 0
-  const gateStatus = ov?.quality_gate?.status ?? 'pending'
+  const deadOutbox = data.alerts?.dead_outbox_count ?? 0
+  const isProjectOverdue = Boolean(data.alerts?.is_project_overdue)
+  const overdueDatasets = data.alerts?.overdue_datasets ?? 0
+  const strip = data.quality_strip
+  const gateStatus = strip?.quality_gate?.status ?? 'pending'
   const fmtMetric = (val: number | null | undefined, unit: string) =>
     val === null || val === undefined ? '—' : `${String(val).replace('.', ',')}${unit}`
 
@@ -71,7 +69,7 @@ export default function DashboardPage() {
     )}
     {/* Luồng công việc ở đầu Dashboard: PM thấy ngay job đang dồn ở bước nào. */}
     <div className="xl:shrink-0"><DataQueueBoard /></div>
-    {ov && (
+    {strip && (
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-2xl border border-[#ECEBEC] bg-white px-4 py-2.5 text-xs text-[#525252] xl:shrink-0">
         <span className="inline-flex items-center gap-1.5">
           <span>CL12:</span>
@@ -79,15 +77,15 @@ export default function DashboardPage() {
             {gateStatus === 'pass' ? 'Đạt cổng' : gateStatus === 'fail' ? 'Chưa đạt' : 'Chờ dữ liệu'}
           </Badge>
         </span>
-        <span title={ov.metrics.quality_cl?.formula}>Quality CL (CL11): <b className="text-[#141414]">{fmtMetric(ov.metrics.quality_cl?.value, '%')}</b></span>
-        <span title={ov.metrics.defect_error_rate?.formula}>Lỗi cuboid (CL02): <b className="text-[#141414]">{fmtMetric(ov.metrics.defect_error_rate?.value, '%')}</b></span>
-        <span>Edge: <b className="text-[#141414]">{fmtMetric(ov.metrics.edge_rate?.value, '%')}</b></span>
-        <span>Đạt KPI: <b className="text-[#141414]">{fmtMetric(ov.metrics.kpi_compliance_rate?.value, '%')}</b></span>
-        <span>Dưới ngưỡng: <b className="text-[#141414]">{fmtMetric(ov.metrics.under_threshold_rate?.value, '%')}</b></span>
-        <span>Full FPY: <b className="text-[#141414]">{fmtMetric(ov.metrics.full_flow_fpy?.value, '%')}</b></span>
-        <span>TB rework: <b className="text-[#141414]">{fmtMetric(ov.metrics.avg_rework_rounds?.value, ' vòng')}</b> ({fmtMetric(ov.metrics.avg_rework_hours?.value, 'h')})</span>
-        <span>Chu kỳ xong: <b className="text-[#141414]">{fmtMetric(ov.metrics.end_to_end_cycle_hours?.value, 'h')}</b></span>
-        <span>Hoàn thành kỳ: <b className="text-[#141414]">{fmtMetric(ov.metrics.recent_completion_rate?.value, '%')}</b></span>
+        <span title={strip.quality_cl?.formula}>Quality CL (CL11): <b className="text-[#141414]">{fmtMetric(strip.quality_cl?.value, '%')}</b></span>
+        <span title={strip.defect_error_rate?.formula}>Lỗi cuboid (CL02): <b className="text-[#141414]">{fmtMetric(strip.defect_error_rate?.value, '%')}</b></span>
+        <span>Edge: <b className="text-[#141414]">{fmtMetric(strip.edge_rate?.value, '%')}</b></span>
+        <span>Đạt KPI: <b className="text-[#141414]">{fmtMetric(strip.kpi_compliance_rate?.value, '%')}</b></span>
+        <span>Dưới ngưỡng: <b className="text-[#141414]">{fmtMetric(strip.under_threshold_rate?.value, '%')}</b></span>
+        <span>Full FPY: <b className="text-[#141414]">{fmtMetric(strip.full_flow_fpy?.value, '%')}</b></span>
+        <span>TB rework: <b className="text-[#141414]">{fmtMetric(strip.avg_rework_rounds?.value, ' vòng')}</b> ({fmtMetric(strip.avg_rework_hours?.value, 'h')})</span>
+        <span>Chu kỳ xong: <b className="text-[#141414]">{fmtMetric(strip.end_to_end_cycle_hours?.value, 'h')}</b></span>
+        <span>Hoàn thành kỳ: <b className="text-[#141414]">{fmtMetric(strip.recent_completion_rate?.value, '%')}</b></span>
       </div>
     )}
     <div className="grid gap-3 xl:min-h-0 xl:flex-1 xl:grid-cols-[minmax(0,1fr)_320px]">

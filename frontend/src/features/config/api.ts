@@ -1,5 +1,4 @@
 import { apiClient } from '../../shared/api/client'
-import type { CurrentUser } from '../auth/types'
 
 export interface ErrorRule {
   id: number
@@ -24,8 +23,5 @@ export const deleteErrorRule = async (orgId: number, id: number) => { await apiC
 
 export const remindCvatLink = async (orgId: number, userId: number) =>
   (await apiClient.post<{ sent_to: string }>(p(orgId, `members/${userId}/remind-cvat/`))).data
-
-export const updateProfile = async (data: { first_name?: string; last_name?: string; email?: string }) =>
-  (await apiClient.patch<CurrentUser>('/auth/me/', data)).data
 
 export const DATA_TYPES = ['Cuboid 3D', 'Bounding box 2D', 'Polygon / Segmentation', 'Điểm landmark', 'Polyline / Lane', 'Phân loại ảnh']

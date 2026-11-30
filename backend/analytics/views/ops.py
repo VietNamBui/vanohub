@@ -23,7 +23,7 @@ from projects.models import Batch, DataStatus, Project
 from projects.services import member_row
 from quality.models import Audit, AuditSample
 
-from .. import production, quality_metrics
+from .. import kpi, production, quality_metrics
 
 DONE_STATUSES = [JobStatus.APPROVED, JobStatus.DELIVERED]
 
@@ -134,9 +134,12 @@ class DashboardView(ProjectScopedViewMixin, APIView):
             .order_by("status_changed_at", "id")
         )
         overdue_cards = _job_queryset_for_cards(overdue).order_by("deadline", "id")[:50]
+        jobs_done_count = done.count()
+        jobs_total_count = jobs.count()
+        week_since = now - timedelta(days=7)
         return Response({
-            "jobs_done": done.count(),
-            "jobs_total": jobs.count(),
+            "jobs_done": jobs_done_count,
+            "jobs_total": jobs_total_count,
             "done_today": done.filter(status_changed_at__gte=today).count(),
             "overdue": overdue.count(),
             "overdue_today": overdue.filter(deadline__gte=today).count(),
@@ -152,6 +155,12 @@ class DashboardView(ProjectScopedViewMixin, APIView):
                 many=True,
                 context={"request": request, "project": project},
             ).data,
+            "alerts": kpi.project_operational_alerts(
+                project, now, total_jobs=jobs_total_count, done_jobs=jobs_done_count
+            ),
+            "quality_strip": kpi.build_quality_strip(
+                project, jobs, now=now, since=week_since, until=now, include_ops_kpis=True
+            ),
         })
 
 
@@ -233,6 +242,7 @@ class QualityOverviewView(ProjectScopedViewMixin, APIView):
     def get(self, request: Any, project_id: Any) -> Response:
         project = self.project
         days = _days(request)
+        now = timezone.now()
         start = quality_metrics.period_start(days)
         jobs = quality_metrics.filtered_jobs(project, **_filters(request))
         job_ids = list(jobs.values_list("pk", flat=True))
@@ -248,6 +258,9 @@ class QualityOverviewView(ProjectScopedViewMixin, APIView):
                 "qc2_pass_min": project.kpi_qc2_pass_min,
                 "qc1_miss_max": project.kpi_qc1_miss_max,
             },
+            "quality_strip": kpi.build_quality_strip(
+                project, jobs, now=now, since=start, until=now, job_ids=job_ids
+            ),
         })
 
 
