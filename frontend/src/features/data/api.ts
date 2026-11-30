@@ -19,9 +19,6 @@ export const updateDataProject = async (
 export const listDataTasks = async (orgId: number, dataset?: number | null) =>
   (await apiClient.get<DataTask[]>(p(orgId, 'batches/'), { params: cleanParams({ dataset }) })).data
 
-export const getDataTask = async (orgId: number, taskId: number) =>
-  (await apiClient.get<DataTask>(p(orgId, `batches/${taskId}/`))).data
-
 export const updateDataTask = async (
   orgId: number,
   taskId: number,
@@ -52,11 +49,6 @@ export const getCandidates = async (orgId: number) =>
   (await apiClient.get<Candidates>(p(orgId, 'jobs/assignee-candidates/'))).data
 
 // ---- Hàng đợi
-export const listQc2Queue = async (orgId: number) => (await apiClient.get<Job[]>(p(orgId, 'jobs/qc2-queue/'))).data
-
-export const listReadyJobs = async (orgId: number) =>
-  (await apiClient.get<Paginated<Job>>(p(orgId, 'jobs/'), { params: { status: 'approved', page_size: 500, ordering: 'deadline' } })).data
-
 export const assignQc2 = async (orgId: number, jobId: number, auditor: number) =>
   (await apiClient.post<JobDetail>(p(orgId, `jobs/${jobId}/assign-qc2/`), { auditor })).data
 

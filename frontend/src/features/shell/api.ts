@@ -25,6 +25,7 @@ export interface Alert {
   subtitle: string
   at: string
   pinned?: boolean
+  is_read?: boolean
   /** my_job = job của chính Anno (mở ở "Job của tôi"). */
   link: {
     type:
@@ -57,6 +58,15 @@ export interface SearchResult {
 }
 
 export const listAlerts = async (orgId: number) => (await apiClient.get<Alert[]>(`/projects/${orgId}/alerts/`)).data
+
+export const isAlertRead = (alert: Pick<Alert, 'key' | 'is_read'>, localRead: ReadonlySet<string>): boolean =>
+  Boolean(alert.is_read) || localRead.has(alert.key)
+
+export const parsePersistedNotificationId = (key: string): number | null => {
+  if (!key.startsWith('notif:')) return null
+  const id = Number(key.slice(6))
+  return Number.isInteger(id) && id > 0 ? id : null
+}
 
 export function alertPath(alert: Alert): string {
   const link = alert.link

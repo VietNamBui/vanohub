@@ -1,20 +1,16 @@
 import { apiClient } from '../../shared/api/client'
 import { cleanParams, type Paginated, type UserBrief } from '../../shared/api/types'
-import type { Role } from '../../shared/types/roles'
 import type {
   ActivityLog,
   Batch,
   CreatedMember,
   CreateMemberInput,
-  CvatLabel,
   CvatStatus,
-  Dataset,
   Delivery,
   DeliveryCandidate,
   Guideline,
   Member,
   MemberCredential,
-  MemberPerformance,
   NotificationFeed,
   PermissionMatrix,
   ProjectDetail,
@@ -25,7 +21,6 @@ import type {
   ProjectWriteInput,
   ProjectsSyncResult,
   ProjectSyncResult,
-  TeamRanking,
 } from './types'
 
 const p = (projectId: number, path: string) => `/projects/${projectId}/${path}`
@@ -46,21 +41,7 @@ export const listMembers = async (id: number, role?: string) =>
 export const getPermissionMatrix = async (id: number) =>
   (await apiClient.get<PermissionMatrix>(p(id, 'permission-matrix/'))).data
 
-// --- Project (Dataset model) ---
-export const listDatasets = async (id: number, params: { status?: string; search?: string } = {}) =>
-  (await apiClient.get<Dataset[]>(p(id, 'datasets/'), { params: cleanParams(params) })).data
-export const updateDataset = async (id: number, datasetId: number, data: Partial<Dataset>) =>
-  (await apiClient.patch<Dataset>(p(id, `datasets/${datasetId}/`), data)).data
-export const setDatasetLock = async (id: number, datasetId: number, lock: boolean) =>
-  (await apiClient.post<Dataset>(p(id, `datasets/${datasetId}/${lock ? 'lock' : 'unlock'}/`))).data
-
 // --- Task (Batch model) ---
-export const listBatches = async (id: number, params: { dataset?: number; status?: string; search?: string } = {}) =>
-  (await apiClient.get<Batch[]>(p(id, 'batches/'), { params: cleanParams(params) })).data
-export const updateBatch = async (id: number, batchId: number, data: { deadline?: string | null; team?: number | null }) =>
-  (await apiClient.patch<Batch>(p(id, `batches/${batchId}/`), data)).data
-export const setBatchLock = async (id: number, batchId: number, lock: boolean, note?: string) =>
-  (await apiClient.post<Batch>(p(id, `batches/${batchId}/${lock ? 'lock' : 'unlock'}/`), note ? { note } : {})).data
 export const confirmBatchQc2 = async (projectId: number, batchId: number, note = '') =>
   (await apiClient.post<Batch>(p(projectId, `batches/${batchId}/confirm-qc2/`), { note })).data
 
@@ -69,8 +50,6 @@ export const syncProjectWithCvat = async (id: number, countObjects = false) =>
   (await apiClient.post<ProjectSyncResult>(p(id, 'cvat-sync/'), { count_objects: countObjects }, { timeout: 120_000 })).data
 export const syncOrganizationsFromCvat = async () =>
   (await apiClient.post<ProjectsSyncResult>('/cvat/sync-organizations/', {}, { timeout: 120_000 })).data
-export const getDatasetLabels = async (id: number, datasetId: number) =>
-  (await apiClient.get<{ labels: CvatLabel[]; detail?: string }>(p(id, `datasets/${datasetId}/labels/`))).data
 
 // --- Bàn giao (Hybrid giữ để kiểm tra) ---
 export const listDeliveries = async (id: number) => (await apiClient.get<Delivery[]>(p(id, 'deliveries/'))).data
@@ -123,9 +102,6 @@ export const publishGuideline = async (id: number, data: { title: string; conten
 // --- Analytics ---
 export const getOverview = async (id: number, period: string) =>
   (await apiClient.get<ProjectOverview>(p(id, 'overview/'), { params: { period } })).data
-export const getTeamRanking = async (id: number) => (await apiClient.get<TeamRanking>(p(id, 'team-ranking/'))).data
-export const getMemberPerformance = async (id: number) =>
-  (await apiClient.get<MemberPerformance[]>(p(id, 'member-performance/'))).data
 
 // --- CVAT ---
 export const getCvatStatus = async () =>
@@ -137,10 +113,6 @@ export const getMemberCredential = async (id: number, userId: number) =>
 export const resetMemberPassword = async (id: number, userId: number) =>
   (await apiClient.post<MemberCredential>(p(id, `members/${userId}/reset-password/`))).data
 
-export const addMemberRole = async (id: number, userId: number, role: Role) =>
-  (await apiClient.post<MemberRoles>(p(id, `members/${userId}/roles/`), { role })).data
-export const removeMemberRole = async (id: number, userId: number, role: Role) =>
-  (await apiClient.delete<MemberRoles>(p(id, `members/${userId}/roles/${role}/`))).data
 export const offboardMember = async (id: number, userId: number) =>
   (
     await apiClient.post<{ user_id: number; offboarded_from_project: boolean; user_deactivated: boolean }>(
@@ -180,9 +152,3 @@ export const retryCvatOutbox = async (id: number, outboxIds?: number[]) =>
       outboxIds && outboxIds.length > 0 ? { outbox_ids: outboxIds } : {},
     )
   ).data
-
-export interface MemberRoles {
-  user: number
-  roles: Role[]
-  direct_roles: Role[]
-}

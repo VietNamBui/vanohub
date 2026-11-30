@@ -1,6 +1,5 @@
 import { apiClient } from '../../shared/api/client'
-import { cleanParams } from '../../shared/api/types'
-import type { Team, Workload } from './types'
+import type { Team } from './types'
 
 const p = (projectId: number, path: string) => `/projects/${projectId}/${path}`
 
@@ -12,13 +11,3 @@ export const updateTeam = async (projectId: number, teamId: number, data: { name
 export const deleteTeam = async (projectId: number, teamId: number) => {
   await apiClient.delete(p(projectId, `teams/${teamId}/`))
 }
-export const addTeamMember = async (projectId: number, teamId: number, user: number, capacity?: number) =>
-  (await apiClient.post<Team>(p(projectId, `teams/${teamId}/add-member/`), { user, capacity })).data
-export const removeTeamMember = async (projectId: number, teamId: number, user: number) =>
-  (await apiClient.post<Team>(p(projectId, `teams/${teamId}/remove-member/`), { user })).data
-export const setMemberCapacity = async (projectId: number, teamId: number, user: number, capacity: number) =>
-  (await apiClient.post<Team>(p(projectId, `teams/${teamId}/set-capacity/`), { user, capacity })).data
-export const transferMember = async (projectId: number, user: number, toTeam: number) =>
-  (await apiClient.post(p(projectId, 'teams/transfer/'), { user, to_team: toTeam })).data
-export const getWorkload = async (projectId: number, team?: number) =>
-  (await apiClient.get<Workload[]>(p(projectId, 'teams/workload/'), { params: cleanParams({ team }) })).data

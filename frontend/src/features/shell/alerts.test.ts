@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { alertPath, type Alert, type AlertKind } from './api'
+import { alertPath, isAlertRead, parsePersistedNotificationId, type Alert, type AlertKind } from './api'
 
 const ALL_ALERT_KINDS: AlertKind[] = [
   'overdue',
@@ -53,5 +53,18 @@ describe('AlertsBell alertPath routing', () => {
       expect(path).toBeTruthy()
       expect(path).not.toContain('undefined')
     }
+  })
+
+  it('parses persisted notification IDs and reconciles DB is_read with localStorage fallback', () => {
+    expect(parsePersistedNotificationId('notif:42')).toBe(42)
+    expect(parsePersistedNotificationId('overdue:1')).toBeNull()
+    expect(parsePersistedNotificationId('notif:abc')).toBeNull()
+
+    const empty = new Set<string>()
+    expect(isAlertRead({ key: 'notif:42', is_read: true }, empty)).toBe(true)
+    expect(isAlertRead({ key: 'notif:42', is_read: false }, empty)).toBe(false)
+    expect(isAlertRead({ key: 'notif:42', is_read: false }, new Set(['notif:42']))).toBe(true)
+    expect(isAlertRead({ key: 'overdue:1' }, empty)).toBe(false)
+    expect(isAlertRead({ key: 'overdue:1' }, new Set(['overdue:1']))).toBe(true)
   })
 })
