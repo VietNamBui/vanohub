@@ -346,16 +346,18 @@ describe('MVP P1 UI components & helpers', () => {
       in_progress_audits: 0,
       open_audits: 0,
       blocking_issues: 0,
-      cl12_status: 'fail',
+      cl12_status: 'pending',
       cl12_reasons: [
+        { code: 'incomplete_sample_coverage', message: 'Mới đo được 2/3 mẫu QC2 CVAT' },
         { code: 'quality_cl_below_threshold', message: 'Quality CL 82% < ngưỡng 95%' },
         'Legacy plain-text reason',
       ],
       cl12_measured_samples: 2,
       cl12_total_samples: 3,
       cl12_coverage_pct: 66.7,
+      cl12_requires_override: true,
       open_critical_errors: 0,
-      ready: false,
+      ready: true,
     }
 
     mockUseProject.mockReturnValue({ projectId: 1 })
@@ -367,8 +369,31 @@ describe('MVP P1 UI components & helpers', () => {
     })
 
     const html = renderToStaticMarkup(<DeliveryPage />)
+    expect(html).toContain('Mới đo được 2/3 mẫu QC2 CVAT')
     expect(html).toContain('Quality CL 82% &lt; ngưỡng 95%')
     expect(html).toContain('Legacy plain-text reason')
+    expect(html).toContain('Độ phủ đo mẫu QC2: 2/3 (66.7%)')
+    expect(html).toContain('Cần lý do ghi đè CL12 khi bàn giao')
     expect(html).not.toContain('[object Object]')
+
+    const plainCandidate: DeliveryCandidate = {
+      ...candidate,
+      batch: 100,
+      cl12_status: 'pass',
+      cl12_reasons: [],
+      cl12_total_samples: 0,
+      cl12_measured_samples: 0,
+      cl12_coverage_pct: null,
+      cl12_requires_override: false,
+    }
+    mockUseRequest.mockImplementation((key: string) => {
+      if (key.startsWith('delivery-candidates:')) {
+        return { data: [plainCandidate], error: null, isLoading: false, retry: vi.fn() }
+      }
+      return { data: [], error: null, isLoading: false, retry: vi.fn() }
+    })
+    const plainHtml = renderToStaticMarkup(<DeliveryPage />)
+    expect(plainHtml).not.toContain('Độ phủ đo mẫu QC2:')
+    expect(plainHtml).not.toContain('Cần lý do ghi đè CL12 khi bàn giao')
   })
 })

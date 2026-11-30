@@ -256,6 +256,7 @@ def _filter_eligible_candidates(
     states_by_team: dict[int | None, list[_CandidateState]],
     history: tuple[set[int], set[int], set[int]],
     respect_wip_limit: bool,
+    require_cvat_linked: bool = False,
 ) -> tuple[list[_CandidateState], str]:
     ann_ids, qc1_ids, qc2_ids = history
     blocked = (qc1_ids | qc2_ids) if stage == "annotation" else (ann_ids | qc2_ids)
@@ -267,10 +268,17 @@ def _filter_eligible_candidates(
     if not four_eyes_pool:
         return [], "four_eyes_conflict"
 
-    if not respect_wip_limit:
-        return four_eyes_pool, ""
+    if require_cvat_linked and job.cvat_job_id is not None:
+        linked_pool = [st for st in four_eyes_pool if st.cvat_linked]
+        if not linked_pool:
+            return [], "unlinked_cvat"
+    else:
+        linked_pool = four_eyes_pool
 
-    headroom_pool = [st for st in four_eyes_pool if st.load_for(stage) < st.cap_for(stage)]
+    if not respect_wip_limit:
+        return linked_pool, ""
+
+    headroom_pool = [st for st in linked_pool if st.load_for(stage) < st.cap_for(stage)]
     if not headroom_pool:
         return [], "all_candidates_at_wip_limit"
     return headroom_pool, ""
@@ -370,6 +378,7 @@ def _run_assignment_loop(
     stage: str,
     states: dict[int, _CandidateState],
     respect_wip_limit: bool,
+    require_cvat_linked: bool,
     dry_run: bool,
     actor: Any,
     note: str,
@@ -392,6 +401,7 @@ def _run_assignment_loop(
             states_by_team=states_by_team,
             history=history_by_job[job.pk],
             respect_wip_limit=respect_wip_limit,
+            require_cvat_linked=require_cvat_linked,
         )
         if not eligible:
             skipped.append({"job_id": job.pk, "job_name": job.name, "reason": skip_reason})
@@ -436,6 +446,7 @@ def smart_auto_assign(
     dataset_id: int | None = None,
     candidate_user_ids: Sequence[int] | None = None,
     respect_wip_limit: bool = True,
+    require_cvat_linked: bool = False,
     dry_run: bool = False,
     note: str = "",
     push_cvat: bool = True,
@@ -485,6 +496,7 @@ def smart_auto_assign(
             stage=stage,
             states=states,
             respect_wip_limit=respect_wip_limit,
+            require_cvat_linked=require_cvat_linked,
             dry_run=dry_run,
             actor=actor,
             note=note,

@@ -285,6 +285,7 @@ export interface DeliveryCandidate {
   cl12_measured_samples?: number
   cl12_total_samples?: number
   cl12_coverage_pct?: number | null
+  cl12_requires_override?: boolean
   open_critical_errors?: number
   ready: boolean
 }
@@ -331,6 +332,7 @@ export interface Metric {
   value: number | null
   status: 'ok' | 'provisional' | 'pending_definition'
   formula: string
+  evidence_overflow?: boolean
 }
 
 export interface DeliveryReadinessMetric extends Metric {
@@ -430,6 +432,9 @@ export interface ProjectOverview {
     measured_samples?: number
     total_decided_samples?: number
     coverage_pct?: number | null
+    has_cvat_jobs?: boolean
+    cvat_decided_samples?: number
+    cvat_measured_samples?: number
   }
   freshness?: { last_cvat_sync_at: string | null; dead_outbox_count: number }
   alerts: { level: 'error' | 'warning' | 'info'; type: string; job: number; message: string }[]

@@ -318,6 +318,10 @@ describe('assignee, modal payload & timeline helpers + component regressions', (
     expect(formatKpiDeltaText(0, 4, 'job')).toBe('vượt 4 job')
     expect(formatKpiDeltaText(0, 0, 'job')).toBe('đạt chỉ tiêu')
     expect(formatKpiDeltaText(150, undefined, '', (n) => `${n} obj`)).toBe('thiếu 150 obj')
+    expect(formatKpiDeltaText(null, null, 'job')).toBe('')
+    expect(formatKpiDeltaText(undefined, undefined, 'job')).toBe('')
+    expect(formatKpiDeltaText(null, 4, 'job')).toBe('vượt 4 job')
+    expect(formatKpiDeltaText(3, null, 'job')).toBe('thiếu 3 job')
   })
 
   it('guards bulk assign/deadline and QC2 auditor assignment across locked, post-QC1, and delivered states', () => {

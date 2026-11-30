@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from accounts.models import Role, RoleAssignment, User
 from accounts.testing import ProjectFixture, make_user
+from cvat_integration.models import CvatAccount, CvatAssigneeOutbox
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, EscalationPolicy, UserNotification
 from quality.models import Audit, AuditSample, JobIssue, ReviewError, ReviewStage, Severity
 from teams.models import Team, TeamMember
@@ -1605,3 +1606,239 @@ class Hardening74c2d30RegressionTests(TestCase):
             if 'FROM "accounts_user"' in q["sql"] and 'WHERE "accounts_user"."id" =' in q["sql"]
         ]
         self.assertEqual(per_user_lookups, [])
+
+
+class TrackB4ACvatSyncAndWorkStartTests(TestCase):
+    """Hồi quy Track B4-A: assignment_sync_status (5 trạng thái + không N+1), chặn start khi chưa liên kết CVAT, và require_cvat_linked."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture("B4A")
+        self.pm = self.f.client(self.f.pm)
+        self.ann1 = self.f.client(self.f.ann1)
+        self.ann2 = self.f.client(self.f.ann2)
+        self.qc1 = self.f.client(self.f.qc1)
+
+    def test_assignment_sync_status_all_five_states_and_n_plus_one_free_list(self) -> None:
+        CvatAccount.objects.create(user=self.f.ann2, cvat_user_id=7402, cvat_username="b4a_ann2")
+        CvatAccount.objects.create(user=self.f.qc2, cvat_user_id=7403, cvat_username="b4a_qc2")
+
+        j_not_cvat = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_job_id=None)
+        j_unlinked = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_job_id=6001)
+        j_synced = self.f.job(
+            status=JobStatus.ANNOTATING,
+            annotator=self.f.ann2,
+            cvat_job_id=6002,
+            cvat_assignee_id=7402,
+        )
+        j_none_synced = self.f.job(
+            status=JobStatus.APPROVED,
+            annotator=self.f.ann2,
+            cvat_job_id=6003,
+            cvat_assignee_id=None,
+        )
+        j_pending = self.f.job(
+            status=JobStatus.ANNOTATING,
+            annotator=self.f.ann2,
+            cvat_job_id=6004,
+            cvat_assignee_id=None,
+        )
+        CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=j_pending,
+            cvat_job_id=6004,
+            target_holder=self.f.ann2,
+            target_cvat_user_id=7402,
+            status=CvatAssigneeOutbox.Status.PENDING,
+        )
+        j_none_pending = self.f.job(
+            status=JobStatus.APPROVED,
+            annotator=self.f.ann2,
+            cvat_job_id=6005,
+            cvat_assignee_id=7402,
+        )
+        j_failed = self.f.job(
+            status=JobStatus.ANNOTATING,
+            annotator=self.f.ann2,
+            cvat_job_id=6006,
+            cvat_assignee_id=None,
+        )
+        CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=j_failed,
+            cvat_job_id=6006,
+            target_holder=self.f.ann2,
+            target_cvat_user_id=7402,
+            status=CvatAssigneeOutbox.Status.DONE,
+        )
+        CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=j_failed,
+            cvat_job_id=6006,
+            target_holder=self.f.ann2,
+            target_cvat_user_id=7402,
+            status=CvatAssigneeOutbox.Status.DEAD,
+        )
+        j_none_failed = self.f.job(
+            status=JobStatus.APPROVED,
+            annotator=self.f.ann2,
+            cvat_job_id=6007,
+            cvat_assignee_id=7402,
+        )
+        CvatAssigneeOutbox.objects.create(
+            project=self.f.project,
+            job=j_none_failed,
+            cvat_job_id=6007,
+            target_holder=None,
+            target_cvat_user_id=None,
+            status=CvatAssigneeOutbox.Status.DEAD,
+        )
+        j_qc2_synced = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann1,
+            cvat_job_id=6008,
+            cvat_assignee_id=7403,
+        )
+        audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=20,
+            seed=10,
+            eligible_count=1,
+            status=Audit.Status.IN_PROGRESS,
+        )
+        AuditSample.objects.create(
+            audit=audit,
+            job=j_qc2_synced,
+            rework_round=0,
+            auditor=self.f.qc2,
+            result=AuditSample.Result.PENDING,
+        )
+
+        with CaptureQueriesContext(connection) as ctx:
+            res = self.pm.get(self.f.url("jobs/"))
+        self.assertEqual(res.status_code, 200, res.data)
+        by_id = {row["id"]: row["assignment_sync_status"] for row in res.data["results"]}
+        self.assertEqual(by_id[j_not_cvat.id], "not_cvat")
+        self.assertEqual(by_id[j_unlinked.id], "unlinked_cvat")
+        self.assertEqual(by_id[j_synced.id], "synced")
+        self.assertEqual(by_id[j_none_synced.id], "synced")
+        self.assertEqual(by_id[j_pending.id], "pending_push")
+        self.assertEqual(by_id[j_none_pending.id], "pending_push")
+        self.assertEqual(by_id[j_failed.id], "push_failed")
+        self.assertEqual(by_id[j_none_failed.id], "push_failed")
+        self.assertEqual(by_id[j_qc2_synced.id], "synced")
+
+        # Prefetched list must not run per-job CvatAccount or CvatAssigneeOutbox queries
+        standalone_cvat_acct = [
+            q["sql"] for q in ctx.captured_queries if 'FROM "cvat_integration_cvataccount"' in q["sql"]
+        ]
+        outbox_queries = [
+            q["sql"] for q in ctx.captured_queries if 'FROM "cvat_integration_cvatassigneeoutbox"' in q["sql"]
+        ]
+        self.assertEqual(standalone_cvat_acct, [])
+        self.assertEqual(len(outbox_queries), 1)
+
+    def test_start_annotation_and_start_qc1_require_cvat_account_only_on_live_cvat_jobs(self) -> None:
+        # 1. Annotator: live CVAT + unlinked -> 400; offline (CVAT_URL="") -> 200; linked (even pending_push) -> 200; non-CVAT -> 200
+        cvat_ann_job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_job_id=6101)
+        non_cvat_ann_job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=None)
+
+        with override_settings(CVAT_URL="https://cvat.example.com"):
+            blocked = self.ann1.post(self.f.url(f"annotator/jobs/{cvat_ann_job.id}/start/"), {}, format="json")
+            self.assertEqual(blocked.status_code, 400)
+            self.assertIn("liên kết tài khoản CVAT", str(blocked.data))
+
+            # Non-CVAT job is unaffected even when CVAT_URL is configured
+            ok_non_cvat = self.ann2.post(self.f.url(f"annotator/jobs/{non_cvat_ann_job.id}/start/"), {}, format="json")
+            self.assertEqual(ok_non_cvat.status_code, 200, ok_non_cvat.data)
+
+        # Offline mode (CVAT_URL="") allows unlinked annotator
+        with override_settings(CVAT_URL=""):
+            ok_offline = self.ann1.post(self.f.url(f"annotator/jobs/{cvat_ann_job.id}/start/"), {}, format="json")
+            self.assertEqual(ok_offline.status_code, 200, ok_offline.data)
+
+        # Linked annotator succeeds on live CVAT even while cvat_assignee_id=None (pending_push)
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=7501, cvat_username="b4a_start_ann1")
+        cvat_ann_job2 = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION,
+            annotator=self.f.ann1,
+            cvat_job_id=6102,
+            cvat_assignee_id=None,
+        )
+        with override_settings(CVAT_URL="https://cvat.example.com"):
+            ok_linked = self.ann1.post(self.f.url(f"annotator/jobs/{cvat_ann_job2.id}/start/"), {}, format="json")
+            self.assertEqual(ok_linked.status_code, 200, ok_linked.data)
+
+        # 2. QC1: live CVAT + unlinked -> 400; offline -> 200; linked (even pending_push) -> 200
+        cvat_qc1_job = self.f.job(
+            status=JobStatus.PENDING_QC1,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=6103,
+        )
+        with override_settings(CVAT_URL="https://cvat.example.com"):
+            blocked_qc1 = self.qc1.post(self.f.url(f"qc1/jobs/{cvat_qc1_job.id}/start/"), {}, format="json")
+            self.assertEqual(blocked_qc1.status_code, 400)
+            self.assertIn("liên kết tài khoản CVAT", str(blocked_qc1.data))
+
+        with override_settings(CVAT_URL=""):
+            ok_qc1_offline = self.qc1.post(self.f.url(f"qc1/jobs/{cvat_qc1_job.id}/start/"), {}, format="json")
+            self.assertEqual(ok_qc1_offline.status_code, 200, ok_qc1_offline.data)
+
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=7502, cvat_username="b4a_start_qc1")
+        cvat_qc1_job2 = self.f.job(
+            status=JobStatus.PENDING_QC1,
+            annotator=self.f.ann1,
+            qc1_reviewer=self.f.qc1,
+            cvat_job_id=6104,
+            cvat_assignee_id=None,
+        )
+        with override_settings(CVAT_URL="https://cvat.example.com"):
+            ok_qc1_linked = self.qc1.post(self.f.url(f"qc1/jobs/{cvat_qc1_job2.id}/start/"), {}, format="json")
+            self.assertEqual(ok_qc1_linked.status_code, 200, ok_qc1_linked.data)
+
+    def test_auto_assign_endpoint_honors_require_cvat_linked_flag(self) -> None:
+        CvatAccount.objects.create(user=self.f.ann2, cvat_user_id=7602, cvat_username="b4a_auto_ann2")
+        cvat_pool_job = Job.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=self.f.batch,
+            name="B4A-AUTO-CVAT",
+            status=JobStatus.PENDING_ANNOTATION,
+            cvat_job_id=6201,
+        )
+
+        # With require_cvat_linked=True and only unlinked ann1 as candidate -> skipped with unlinked_cvat
+        res_skip = self.pm.post(
+            self.f.url("jobs/auto-assign/"),
+            {
+                "stage": "annotation",
+                "job_ids": [cvat_pool_job.id],
+                "candidate_user_ids": [self.f.ann1.id],
+                "require_cvat_linked": True,
+                "dry_run": True,
+            },
+            format="json",
+        )
+        self.assertEqual(res_skip.status_code, 200, res_skip.data)
+        self.assertEqual(res_skip.data["assigned_count"], 0)
+        self.assertEqual(res_skip.data["skipped"][0]["reason"], "unlinked_cvat")
+
+        # With require_cvat_linked=True and both candidates -> picks linked ann2
+        res_pick = self.pm.post(
+            self.f.url("jobs/auto-assign/"),
+            {
+                "stage": "annotation",
+                "job_ids": [cvat_pool_job.id],
+                "candidate_user_ids": [self.f.ann1.id, self.f.ann2.id],
+                "require_cvat_linked": True,
+                "dry_run": False,
+            },
+            format="json",
+        )
+        self.assertEqual(res_pick.status_code, 200, res_pick.data)
+        self.assertEqual(res_pick.data["assigned_count"], 1)
+        self.assertEqual(res_pick.data["assignments"][0]["user"]["id"], self.f.ann2.id)
+        cvat_pool_job.refresh_from_db()
+        self.assertEqual(cvat_pool_job.annotator_id, self.f.ann2.id)

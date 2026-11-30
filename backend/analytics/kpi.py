@@ -12,7 +12,7 @@ from django.db.models.functions import Greatest
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc, local_date
 from accounts.models import Role, RoleAssignment, User
 from accounts.serializers import UserBriefSerializer
-from jobs.models import DailyOutputRecord, JobStatus
+from jobs.models import DailyOutputRecord, Job, JobStatus
 from projects.models import ActivityLog, Project
 from quality.models import AuditSample, ReviewError, Severity
 
@@ -193,7 +193,8 @@ def member_kpi(
 
     outputs = _fetch_role_outputs(project, role_users, since, until, request=request)
 
-    evaluated = met = under = 0
+    user_all_met: dict[int, bool] = {}
+    user_any_under: dict[int, bool] = {}
     compliance_by_role: dict[str, dict[str, Any]] = {}
     under_by_role: dict[str, dict[str, Any]] = {}
     kpi_targets: dict[str, Any] = {"workdays": workdays}
@@ -209,15 +210,16 @@ def member_kpi(
         for uid in uids:
             actual = role_out.get(uid, 0)
             actual_total += actual
-            if actual >= target:
+            is_met = actual >= target
+            is_under = actual * 100 < target * 50
+            if is_met:
                 role_met += 1
-            if actual * 100 < target * 50:
+            if is_under:
                 role_under += 1
                 under_raw.append((uid, role_val, actual, target, _pct(actual, target)))
+            user_all_met[uid] = user_all_met.get(uid, True) and is_met
+            user_any_under[uid] = user_any_under.get(uid, False) or is_under
 
-        evaluated += role_eval
-        met += role_met
-        under += role_under
         compliance_by_role[role_val] = {
             "evaluated": role_eval,
             "met": role_met,
@@ -237,6 +239,9 @@ def member_kpi(
             "achievement_pct": _pct(actual_total, target_total),
         }
 
+    evaluated = len(user_all_met)
+    met = sum(1 for ok in user_all_met.values() if ok)
+    under = sum(1 for flagged in user_any_under.values() if flagged)
     under_members = _build_under_threshold_members(under_raw)
 
     return {
@@ -508,6 +513,9 @@ def _evaluate_cl12(
     open_critical: int,
     measured_samples: int = 0,
     total_decided_samples: int = 0,
+    has_cvat_jobs: bool = False,
+    cvat_decided_samples: int = 0,
+    cvat_measured_samples: int = 0,
 ) -> dict[str, Any]:
     """Đánh giá trạng thái CL12 thống nhất từ ngưỡng dự án, bộ chỉ số CL và số lỗi CRITICAL đang mở."""
     reasons: list[dict[str, str]] = []
@@ -544,10 +552,24 @@ def _evaluate_cl12(
             "message": f"Còn {open_critical} lỗi nghiêm trọng chưa xử lý",
         })
 
-    has_pending = (q_thresh is not None and q_metric.get("status") != "ok") or (
-        d_thresh is not None and d_metric.get("status") != "ok"
+    has_fail = bool(reasons)
+    incomplete_cvat_coverage = (
+        (q_thresh is not None or d_thresh is not None)
+        and has_cvat_jobs
+        and (cvat_decided_samples == 0 or cvat_measured_samples < cvat_decided_samples)
     )
-    if reasons:
+    if incomplete_cvat_coverage:
+        reasons.append({
+            "code": "incomplete_sample_coverage",
+            "message": f"Mới đo được {cvat_measured_samples}/{cvat_decided_samples} mẫu QC2 CVAT",
+        })
+
+    has_pending = (
+        (q_thresh is not None and q_metric.get("status") != "ok")
+        or (d_thresh is not None and d_metric.get("status") != "ok")
+        or incomplete_cvat_coverage
+    )
+    if has_fail:
         gate_status = "fail"
     elif has_pending:
         gate_status = "pending"
@@ -567,6 +589,9 @@ def _evaluate_cl12(
         "measured_samples": measured_samples,
         "total_decided_samples": total_decided_samples,
         "coverage_pct": _pct(measured_samples, total_decided_samples),
+        "has_cvat_jobs": has_cvat_jobs,
+        "cvat_decided_samples": cvat_decided_samples,
+        "cvat_measured_samples": cvat_measured_samples,
     }
 
 
@@ -592,21 +617,32 @@ def quality_gate(
         .count()
     )
     total_decided = len(resolved_ids)
-    measured = (
-        AuditSample.objects.filter(
-            pk__in=resolved_ids,
-            checked_object_count__isnull=False,
-            checked_object_count__gte=0,
-        ).count()
-        if resolved_ids
-        else 0
-    )
+    measured = cvat_decided = cvat_measured = 0
+    if resolved_ids:
+        agg = AuditSample.objects.filter(pk__in=resolved_ids).aggregate(
+            measured=Count("id", filter=Q(checked_object_count__isnull=False, checked_object_count__gte=0)),
+            cvat_decided=Count("id", filter=Q(job__cvat_job_id__isnull=False)),
+            cvat_measured=Count(
+                "id",
+                filter=Q(
+                    job__cvat_job_id__isnull=False,
+                    checked_object_count__isnull=False,
+                    checked_object_count__gte=0,
+                ),
+            ),
+        )
+        measured = int(agg["measured"] or 0)
+        cvat_decided = int(agg["cvat_decided"] or 0)
+        cvat_measured = int(agg["cvat_measured"] or 0)
     return _evaluate_cl12(
         project,
         cl_metrics,
         open_critical,
         measured_samples=measured,
         total_decided_samples=total_decided,
+        has_cvat_jobs=cvat_decided > 0,
+        cvat_decided_samples=cvat_decided,
+        cvat_measured_samples=cvat_measured,
     )
 
 
@@ -620,9 +656,21 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
     if not unique_ids:
         return {}
 
+    cvat_batch_ids = set(
+        Job.objects.filter(
+            project=project,
+            batch_id__in=unique_ids,
+            cvat_job_id__isnull=False,
+        )
+        .values_list("batch_id", flat=True)
+        .distinct()
+    )
+
     sample_to_batch: dict[int, int] = {}
+    cvat_sample_ids: set[int] = set()
     total_decided_by_batch: dict[int, int] = defaultdict(int)
-    for sid, bid in (
+    cvat_decided_by_batch: dict[int, int] = defaultdict(int)
+    for sid, bid, cvat_jid in (
         AuditSample.objects.filter(
             audit__project=project,
             audit__batch_id__in=unique_ids,
@@ -630,16 +678,20 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
         )
         .order_by("job_id", "-id")
         .distinct("job_id")
-        .values_list("id", "audit__batch_id")
+        .values_list("id", "audit__batch_id", "job__cvat_job_id")
     ):
         sid_int = int(sid)
         bid_int = int(bid)
         sample_to_batch[sid_int] = bid_int
         total_decided_by_batch[bid_int] += 1
+        if cvat_jid is not None:
+            cvat_sample_ids.add(sid_int)
+            cvat_decided_by_batch[bid_int] += 1
 
     all_latest_sample_ids = list(sample_to_batch.keys())
 
     checked_rows_by_batch: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    cvat_measured_by_batch: dict[int, int] = defaultdict(int)
     errors_by_sample: dict[int, list[_ErrorTargetRow]] = defaultdict(list)
     if all_latest_sample_ids:
         checked_ids: list[int] = []
@@ -650,7 +702,10 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
         ).values("id", "checked_object_count"):
             sid = int(row["id"])
             checked_ids.append(sid)
-            checked_rows_by_batch[sample_to_batch[sid]].append(row)
+            bid = sample_to_batch[sid]
+            checked_rows_by_batch[bid].append(row)
+            if sid in cvat_sample_ids:
+                cvat_measured_by_batch[bid] += 1
         if checked_ids:
             for row in ReviewError.objects.filter(audit_sample_id__in=checked_ids, is_voided=False).values(
                 "id",
@@ -662,6 +717,8 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
                 "category_id",
                 "cvat_object_id",
                 "location",
+                "job_issue_id",
+                "cvat_issue_id",
             ):
                 err_sid = row["audit_sample_id"]
                 if err_sid is not None:
@@ -675,6 +732,8 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
                             category_id=row["category_id"],
                             cvat_object_id=row["cvat_object_id"],
                             location=row["location"] or "",
+                            job_issue_id=row["job_issue_id"],
+                            cvat_issue_id=row["cvat_issue_id"],
                         )
                     )
 
@@ -699,6 +758,9 @@ def evaluate_batch_delivery_cl12(project: Project, batch_ids: list[int]) -> dict
             critical_by_batch.get(bid, 0),
             measured_samples=len(checked_rows_by_batch.get(bid, [])),
             total_decided_samples=total_decided_by_batch.get(bid, 0),
+            has_cvat_jobs=bid in cvat_batch_ids,
+            cvat_decided_samples=cvat_decided_by_batch.get(bid, 0),
+            cvat_measured_samples=cvat_measured_by_batch.get(bid, 0),
         )
         for bid in unique_ids
     }

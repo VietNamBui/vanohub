@@ -155,6 +155,17 @@ export default function DeliveryPage() {
                             CL12: {cl12Text}
                           </span>
                         )}
+                        {(c.cl12_total_samples ?? 0) > 0 && (
+                          <span className="text-xs text-tertiary tabular-nums">
+                            Độ phủ đo mẫu QC2: {c.cl12_measured_samples ?? 0}/{c.cl12_total_samples}
+                            {c.cl12_coverage_pct != null ? ` (${c.cl12_coverage_pct}%)` : ''}
+                          </span>
+                        )}
+                        {c.cl12_requires_override && (
+                          <span className="text-xs font-medium text-warning-primary">
+                            Cần lý do ghi đè CL12 khi bàn giao
+                          </span>
+                        )}
                       </div>
                     </Table.Cell>
                     <Table.Cell className="text-right">
@@ -338,6 +349,7 @@ function DeliverDialog({
   const [recipient, setRecipient] = useState('')
   const [outputPath, setOutputPath] = useState('')
   const [note, setNote] = useState('')
+  const [overrideReason, setOverrideReason] = useState('')
   const [showErrors, setShowErrors] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const { run, pending } = useAction()
@@ -345,11 +357,14 @@ function DeliverDialog({
 
   const recipientTrimmed = recipient.trim()
   const outputPathTrimmed = outputPath.trim()
+  const requiresOverride = Boolean(candidate.cl12_requires_override)
+  const overrideTrimmed = overrideReason.trim()
+  const overrideInvalid = requiresOverride && overrideTrimmed.length < 5
 
   async function submit() {
     setShowErrors(true)
     setSubmitError(null)
-    if (!recipientTrimmed || !outputPathTrimmed) return
+    if (!recipientTrimmed || !outputPathTrimmed || overrideInvalid) return
 
     const created = await run(
       () =>
@@ -358,6 +373,7 @@ function DeliverDialog({
           recipient: recipientTrimmed,
           output_path: outputPathTrimmed,
           note: note.trim(),
+          ...(requiresOverride ? { cl12_override_reason: overrideTrimmed } : {}),
         }).catch((err: unknown) => {
           setSubmitError(getErrorMessage(err))
           throw err
@@ -397,6 +413,22 @@ function DeliverDialog({
         hint={showErrors && !outputPathTrimmed ? 'Vui lòng nhập đường dẫn đầu ra.' : undefined}
         placeholder="VD: s3://bucket/path hoặc https://..."
       />
+      {requiresOverride && (
+        <TextArea
+          label="Lý do ghi đè CL12"
+          rows={3}
+          isRequired
+          value={overrideReason}
+          onChange={setOverrideReason}
+          isInvalid={showErrors && overrideInvalid}
+          hint={
+            showErrors && overrideInvalid
+              ? 'Vui lòng nhập lý do ghi đè CL12 tối thiểu 5 ký tự.'
+              : 'Task CVAT chưa đủ độ phủ đo mẫu QC2 — bắt buộc nhập lý do ghi đè (tối thiểu 5 ký tự).'
+          }
+          placeholder="VD: Đã đối soát thủ công toàn bộ khung hình mẫu với khách hàng…"
+        />
+      )}
       <TextArea
         label="Ghi chú"
         rows={3}

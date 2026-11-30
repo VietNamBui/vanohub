@@ -79,7 +79,14 @@ export const listDeliveryCandidates = async (id: number) =>
   (await apiClient.get<DeliveryCandidate[]>(p(id, 'deliveries/candidates/'))).data
 export const createDelivery = async (
   id: number,
-  data: { batch: number; recipient: string; output_path: string; note?: string; client_feedback?: string },
+  data: {
+    batch: number
+    recipient: string
+    output_path: string
+    note?: string
+    client_feedback?: string
+    cl12_override_reason?: string
+  },
 ) => (await apiClient.post<Delivery>(p(id, 'deliveries/'), data)).data
 export const updateDelivery = async (
   id: number,

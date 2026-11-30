@@ -156,6 +156,7 @@ class DeliveryViewSet(
                 "cl12_measured_samples": cl12.get("measured_samples", 0),
                 "cl12_total_samples": cl12.get("total_decided_samples", 0),
                 "cl12_coverage_pct": cl12.get("coverage_pct"),
+                "cl12_requires_override": bool(cl12.get("has_cvat_jobs") and cl12["status"] == "pending"),
                 "ready": (
                     b.status == DataStatus.ACTIVE
                     and b.dataset.status == DataStatus.ACTIVE
@@ -170,7 +171,9 @@ class DeliveryViewSet(
         return Response(rows)
 
     def perform_create(self, serializer):
-        batch_id = validated_dict(serializer)["batch"].pk
+        validated = validated_dict(serializer)
+        batch_id = validated["batch"].pk
+        override_reason = (validated.get("cl12_override_reason") or "").strip()
         try:
             with transaction.atomic():
                 dataset_id = (
@@ -218,9 +221,23 @@ class DeliveryViewSet(
                 if cl12["status"] == "fail":
                     reason_text = "; ".join(r["message"] for r in cl12["reasons"])
                     raise ValidationError(f"Không đạt cổng chất lượng bàn giao (CL12): {reason_text}.")
+                requires_override = bool(cl12.get("has_cvat_jobs") and cl12["status"] == "pending")
+                if requires_override and len(override_reason) < 5:
+                    raise ValidationError({
+                        "cl12_override_reason": (
+                            "Task CVAT chưa đủ dữ liệu đo CL12 — nhập lý do ghi đè tối thiểu 5 ký tự để bàn giao."
+                        )
+                    })
+                save_kwargs: dict[str, Any] = {
+                    "project": self.project,
+                    "batch": batch,
+                    "delivered_by": self.request.user,
+                }
+                if requires_override and not (validated.get("note") or "").strip():
+                    save_kwargs["note"] = f"[CL12 override] {override_reason}"
                 delivery = cast(
                     Delivery,
-                    serializer.save(project=self.project, batch=batch, delivered_by=self.request.user),
+                    serializer.save(**save_kwargs),
                 )
                 Job.objects.filter(pk__in=[j.pk for j in jobs]).update(
                     status=JobStatus.DELIVERED,
@@ -249,17 +266,20 @@ class DeliveryViewSet(
                         ],
                     )
                 ).update(is_pinned_pending=False)
+                after_payload: dict[str, Any] = {
+                    "delivery": delivery.id,
+                    "jobs": job_count,
+                    "recipient": delivery.recipient,
+                    "output_path": delivery.output_path,
+                }
+                if requires_override:
+                    after_payload["cl12_override_reason"] = override_reason
                 ActivityLog.record(
                     project=self.project,
                     actor=self.request.user,
                     action="batch.deliver",
                     target=batch,
-                    after={
-                        "delivery": delivery.id,
-                        "jobs": job_count,
-                        "recipient": delivery.recipient,
-                        "output_path": delivery.output_path,
-                    },
+                    after=after_payload,
                 )
         except IntegrityError as exc:
             raise ValidationError("Task đã được bàn giao.") from exc

@@ -2,6 +2,7 @@ import logging
 from datetime import timedelta
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Case, F, IntegerField, When
 from django.utils import timezone
@@ -12,6 +13,7 @@ from accounts.models import Role, User
 from analytics.metrics import _count_unique_error_targets
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError
+from cvat_integration.models import CvatAccount
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from projects.notifications import (
     notify_assigned,
@@ -120,6 +122,12 @@ def start_annotation(job_id, *, project, actor, note=""):
             f"Chỉ bắt đầu gán nhãn khi job ở trạng thái Chờ annotate hoặc Rework "
             f"(hiện tại: {job.get_status_display()})."
         )
+    if (
+        job.cvat_job_id is not None
+        and bool((getattr(settings, "CVAT_URL", "") or "").strip())
+        and not CvatAccount.objects.filter(user=actor).exists()
+    ):
+        raise ValidationError("Vui lòng liên kết tài khoản CVAT trước khi bắt đầu làm job trên CVAT.")
 
     prev_status = job.status
     now = timezone.now()

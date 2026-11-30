@@ -225,6 +225,8 @@ class AuditSampleSerializer(serializers.ModelSerializer):
     reviewed_by = UserBriefSerializer(read_only=True)
     created_at = RFC3339DateTimeField(read_only=True)
     reviewed_at = RFC3339DateTimeField(read_only=True)
+    reviewed_cvat_updated_at = RFC3339DateTimeField(read_only=True)
+    annotation_modified_after_review = serializers.SerializerMethodField()
     audit_status = serializers.CharField(source="audit.status", read_only=True)
 
     class Meta(ModelMetaBase):
@@ -247,9 +249,18 @@ class AuditSampleSerializer(serializers.ModelSerializer):
             "created_at",
             "reviewed_by",
             "reviewed_at",
+            "reviewed_cvat_updated_at",
+            "annotation_modified_after_review",
             "comment",
             "errors",
         ]
+
+    def get_annotation_modified_after_review(self, sample: AuditSample) -> bool:
+        return bool(
+            sample.reviewed_cvat_updated_at is not None
+            and sample.job.cvat_updated_at is not None
+            and sample.job.cvat_updated_at > sample.reviewed_cvat_updated_at
+        )
 
     def get_fields(self) -> dict[str, Any]:
         fields = super().get_fields()

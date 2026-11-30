@@ -5094,6 +5094,13 @@ components:
           type: string
           format: date-time
           readOnly: true
+        reviewed_cvat_updated_at:
+          type: string
+          format: date-time
+          readOnly: true
+        annotation_modified_after_review:
+          type: boolean
+          readOnly: true
         comment:
           type: string
         errors:
@@ -5102,6 +5109,7 @@ components:
             $ref: '#/components/schemas/ReviewError'
           readOnly: true
       required:
+      - annotation_modified_after_review
       - audit
       - audit_status
       - auditor
@@ -5115,6 +5123,7 @@ components:
       - job_name
       - reviewed_at
       - reviewed_by
+      - reviewed_cvat_updated_at
     AuditStatusEnum:
       enum:
       - in_progress
@@ -5724,6 +5733,10 @@ components:
           type: string
         client_feedback:
           type: string
+        cl12_override_reason:
+          type: string
+          writeOnly: true
+          maxLength: 500
       required:
       - batch
     ErrorCategory:
@@ -6115,6 +6128,9 @@ components:
         cvat_url:
           type: string
           readOnly: true
+        assignment_sync_status:
+          type: string
+          readOnly: true
         updated_at:
           type: string
           format: date-time
@@ -6123,6 +6139,7 @@ components:
       - annotation_completed_at
       - annotator
       - assigned_at
+      - assignment_sync_status
       - batch
       - batch_name
       - code
@@ -6365,6 +6382,9 @@ components:
         cvat_url:
           type: string
           readOnly: true
+        assignment_sync_status:
+          type: string
+          readOnly: true
         updated_at:
           type: string
           format: date-time
@@ -6398,6 +6418,7 @@ components:
       - annotation_completed_at
       - annotator
       - assigned_at
+      - assignment_sync_status
       - batch
       - batch_name
       - code
@@ -6946,6 +6967,10 @@ components:
           type: string
         client_feedback:
           type: string
+        cl12_override_reason:
+          type: string
+          writeOnly: true
+          maxLength: 500
     PatchedErrorCategoryRequest:
       type: object
       properties:

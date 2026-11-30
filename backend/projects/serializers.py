@@ -745,6 +745,12 @@ class DeliverySerializer(ProjectScopedSerializer):
     reopen_reason = serializers.CharField(read_only=True)
     is_reopened = serializers.SerializerMethodField()
     job_count = serializers.SerializerMethodField()
+    cl12_override_reason = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        max_length=500,
+        write_only=True,
+    )
 
     def get_job_count(self, delivery: Delivery) -> int:
         annotated = getattr(delivery, "job_count", None)
@@ -775,6 +781,7 @@ class DeliverySerializer(ProjectScopedSerializer):
             "reopen_reason",
             "is_reopened",
             "job_count",
+            "cl12_override_reason",
         ]
 
     def get_fields(self):
@@ -805,6 +812,16 @@ class DeliverySerializer(ProjectScopedSerializer):
         if batch.project_id != self.project.id:
             raise serializers.ValidationError(_INVALID_BATCH_MSG)
         return batch
+
+    def validate_cl12_override_reason(self, value: str) -> str:
+        clean = (value or "").strip()
+        if clean and len(clean) < 5:
+            raise serializers.ValidationError("Lý do ghi đè CL12 cần tối thiểu 5 ký tự.")
+        return clean
+
+    def create(self, validated_data: dict[str, Any]) -> Delivery:
+        validated_data.pop("cl12_override_reason", None)
+        return super().create(validated_data)
 
     def validate(self, attrs):
         errors: dict[str, str] = {}

@@ -318,14 +318,15 @@ export function isJobEscalationWarnOnly(
 
 /** Định dạng phần thiếu / vượt chỉ tiêu KPI (KPI03 & KPI04). */
 export function formatKpiDeltaText(
-  shortfall: number,
-  surplus: number | undefined,
+  shortfall: number | null | undefined,
+  surplus: number | null | undefined,
   unit = '',
   formatter: (n: number) => string = String,
 ): string {
+  if (shortfall == null && surplus == null) return ''
   const suffix = unit ? ` ${unit}` : ''
   if ((surplus ?? 0) > 0) return `vượt ${formatter(surplus ?? 0)}${suffix}`
-  if (shortfall > 0) return `thiếu ${formatter(shortfall)}${suffix}`
+  if ((shortfall ?? 0) > 0) return `thiếu ${formatter(shortfall ?? 0)}${suffix}`
   return 'đạt chỉ tiêu'
 }
 

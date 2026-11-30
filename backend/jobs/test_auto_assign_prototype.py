@@ -417,6 +417,85 @@ class Qc1WipLimitAndSmartAssignTests(TestCase):
         self.assertTrue(all(n.action_url == f"/projects/{self.f.project.id}/qc1/work" for n in qc1_notifs))
         self.assertEqual(Job.objects.filter(pk__in=[j.pk for j in ann_small], annotator__isnull=False).count(), 2)
 
+    def test_smart_auto_assign_require_cvat_linked_filters_cvat_jobs_only(self):
+        self.f.project.annotator_wip_limit = 4
+        self.f.project.save(update_fields=["annotator_wip_limit"])
+
+        # Only ann1 is linked to CVAT; give ann1 a heavier existing job so unlinked ann2 would normally win
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=88010, cvat_username="ann1_linked")
+        Job.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=self.f.batch,
+            name="HeavyExistingLinked",
+            status=JobStatus.ANNOTATING,
+            annotator=self.f.ann1,
+            object_count=300,
+        )
+
+        cvat_assignable = Job.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=self.f.batch,
+            name="CvatAssignable",
+            status=JobStatus.PENDING_ANNOTATION,
+            cvat_job_id=8801,
+            annotator=None,
+        )
+        cvat_unlinked_only = Job.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=self.f.batch,
+            name="CvatUnlinkedOnly",
+            status=JobStatus.PENDING_ANNOTATION,
+            cvat_job_id=8802,
+            annotator=None,
+            qc1_reviewer=self.f.ann1,  # four-eyes removes linked ann1, leaving only unlinked ann2
+        )
+        local_job = Job.objects.create(
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=self.f.batch,
+            name="LocalUnlinkedOk",
+            status=JobStatus.PENDING_ANNOTATION,
+            cvat_job_id=None,
+            annotator=None,
+            qc1_reviewer=self.f.ann1,  # only unlinked ann2 can take it; non-CVAT job must still be assigned
+        )
+
+        res = smart_auto_assign(
+            self.f.project,
+            stage="annotation",
+            actor=self.f.pm,
+            job_ids=[cvat_assignable.pk, cvat_unlinked_only.pk, local_job.pk],
+            require_cvat_linked=True,
+            push_cvat=False,
+        )
+        self.assertEqual(res["assigned_count"], 2)
+        self.assertEqual(res["skipped_count"], 1)
+        self.assertEqual(res["skipped"][0]["job_id"], cvat_unlinked_only.pk)
+        self.assertEqual(res["skipped"][0]["reason"], "unlinked_cvat")
+
+        cvat_assignable.refresh_from_db()
+        cvat_unlinked_only.refresh_from_db()
+        local_job.refresh_from_db()
+        self.assertEqual(cvat_assignable.annotator_id, self.f.ann1.pk)
+        self.assertIsNone(cvat_unlinked_only.annotator_id)
+        self.assertEqual(local_job.annotator_id, self.f.ann2.pk)
+
+        # Without require_cvat_linked, the remaining CVAT job assigns to unlinked ann2 as before
+        fallback = smart_auto_assign(
+            self.f.project,
+            stage="annotation",
+            actor=self.f.pm,
+            job_ids=[cvat_unlinked_only.pk],
+            require_cvat_linked=False,
+            push_cvat=False,
+        )
+        self.assertEqual(fallback["assigned_count"], 1)
+        cvat_unlinked_only.refresh_from_db()
+        self.assertEqual(cvat_unlinked_only.annotator_id, self.f.ann2.pk)
+
 
 class CvatAssigneeReconcileSyncTests(TestCase):
     def setUp(self):

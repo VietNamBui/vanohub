@@ -129,7 +129,16 @@ export default function AnnotatorDashboardPage() {
               }
               subtitle={
                 data.kpi_summary.target_objects
-                  ? `${formatNumber(data.kpi_summary.actual_objects)} / ${formatNumber(data.kpi_summary.target_objects)} · ${formatKpiDeltaText(data.kpi_summary.shortfall, data.kpi_summary.surplus, '', formatNumber)}`
+                  ? (() => {
+                      const delta = formatKpiDeltaText(
+                        data.kpi_summary.shortfall,
+                        data.kpi_summary.surplus,
+                        '',
+                        formatNumber,
+                      )
+                      const base = `${formatNumber(data.kpi_summary.actual_objects)} / ${formatNumber(data.kpi_summary.target_objects)}`
+                      return delta ? `${base} · ${delta}` : base
+                    })()
                   : `${formatNumber(data.kpi_summary.actual_objects)} object-frame hoàn tất`
               }
               tone="brand"

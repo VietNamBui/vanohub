@@ -199,3 +199,15 @@ Supersedes / superseded by:
 ~~~
 
 Updating a record does not update the application. Link its implementation task and completed change entry.
+
+## Track B Operational Policy Resolutions (2026-11-30)
+
+Concise policy resolutions applied across `D02`–`D06` on `feature/annotator-qclv1` (base `f54af3e`):
+
+- **B1-A (CL12 strict CVAT sample coverage & audited override — extends `D05`):** When `quality_cl_threshold` or `defect_rate_threshold` is configured on a batch with CVAT-linked jobs (`cvat_job_id IS NOT NULL`) and QC2 sample measurement coverage is incomplete (`cvat_decided_samples == 0` or `cvat_measured_samples < cvat_decided_samples`), CL12 evaluates to `status="pending"` with reason `incomplete_sample_coverage` rather than silently passing or hard-failing. Delivery of a `"pending"` CVAT batch requires an explicit `cl12_override_reason` from the PM, persisted for audit (`Delivery` + `ActivityLog`). Hard `"fail"` breaches remain strictly blocked; non-CVAT batches are unaffected.
+- **B2-A (CVAT QC1 sync authority — extends `D02` + `A1-1`):** Retain `D02` + Track `A1-1` strict verified-actor CVAT QC1 sync (requiring an active, non-conflicted `Role.QC1` via linked CVAT assignee or existing `job.qc1_reviewer` on all `POST_QC1_CVAT_STATES` promotions including initial `_new_job` import). VanoHub-only QC1 approval is rejected until dedicated in-app QC1 Pass/Reject UI exists.
+- **B3-A (Worker-first CVAT outbox cadence — resolves `D03` reliability follow-up):** Set `CVAT_OUTBOX_ON_COMMIT_LIMIT=0` by default (`backend/config/settings.py`, `backend/.env.example`) so workflow mutations durably enqueue `CvatAssigneeOutbox(PENDING)` without blocking request threads on CVAT HTTP I/O, and tighten default `OUTBOX_INTERVAL_SECONDS` from `60` to `10` in `docker-compose.prod.yml` and `deploy/worker_loop.sh`. Synchronous `push_assignees` is retained only on `/api/cvat/link/` and `sync_organization`.
+- **B4-A (Assignment sync visibility & live-CVAT work-start guard — extends `D03`):** Expose computed `assignment_sync_status` (`not_cvat` | `synced` | `pending_push` | `unlinked_cvat` | `push_failed`) on job contracts, add optional `require_cvat_linked` to `smart_auto_assign` / `POST .../jobs/auto-assign/`, and require an active `CvatAccount` in `start_annotation` and `start_qc1` when `job.cvat_job_id` is set and `settings.CVAT_URL` is configured. Do **not** block work-start on `pending_push` (prevents async lockout under `B3-A`).
+- **P0-05 Light (Post-review annotation drift detection — extends `D05`):** Capture `AuditSample.reviewed_cvat_updated_at` at QC2 review completion and expose computed `annotation_modified_after_review` when subsequent CVAT sync observes `job.cvat_updated_at > sample.reviewed_cvat_updated_at`.
+- **B5 (Telemetry & Auto-QC scope boundaries — reaffirms `D03` & `D04`):** Reject direct ClickHouse queries (`D04` remains stock CVAT REST API-only) and reject transactional outbound CVAT `stage`/`state` writes (`D03` outbound writes remain strictly limited to job `assignee` and org `worker` invitations). Defer advisory Auto-QC integration to Post-MVP clean re-implementation.
+

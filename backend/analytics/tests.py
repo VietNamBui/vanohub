@@ -11,7 +11,7 @@ from accounts.models import Role
 from accounts.testing import ProjectFixture, make_user
 from jobs.models import DailyOutputRecord, Job, JobStatus, ReworkScope, record_daily_output
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery
-from quality.models import AuditSample, ErrorCategory, ErrorVerdict, ReviewError, ReviewStage, Severity
+from quality.models import AuditSample, ErrorCategory, ErrorVerdict, JobIssue, ReviewError, ReviewStage, Severity
 from quality.qc2 import ensure_qc2_sample
 from teams.models import Team, TeamMember
 
@@ -2140,26 +2140,50 @@ class TrackAAnalyticsOpsTests(TestCase):
 
         by_batch = evaluate_batch_delivery_cl12(self.f.project, [self.f.batch.id, batch_empty.id])
         b1 = by_batch[self.f.batch.id]
-        self.assertEqual(b1["status"], "pass")
+        # Track B1-A: CVAT batch with 1/2 measured decided samples stays "pending" with incomplete_sample_coverage.
+        self.assertEqual(b1["status"], "pending")
         self.assertEqual(b1["quality_cl"], 100.0)
         self.assertEqual(b1["measured_samples"], 1)
         self.assertEqual(b1["total_decided_samples"], 2)
         self.assertEqual(b1["coverage_pct"], 50.0)
+        self.assertTrue(b1["has_cvat_jobs"])
+        self.assertEqual(b1["cvat_decided_samples"], 2)
+        self.assertEqual(b1["cvat_measured_samples"], 1)
+        self.assertEqual(
+            b1["reasons"],
+            [{"code": "incomplete_sample_coverage", "message": "Mới đo được 1/2 mẫu QC2 CVAT"}],
+        )
 
         b_empty = by_batch[batch_empty.id]
         self.assertEqual(b_empty["measured_samples"], 0)
         self.assertEqual(b_empty["total_decided_samples"], 0)
         self.assertIsNone(b_empty["coverage_pct"])
+        self.assertFalse(b_empty["has_cvat_jobs"])
+        self.assertEqual(b_empty["cvat_decided_samples"], 0)
+        self.assertEqual(b_empty["cvat_measured_samples"], 0)
 
         ov = self.pm.get(self.f.url("overview/")).data
+        self.assertEqual(ov["quality_gate"]["status"], "pending")
         self.assertEqual(ov["quality_gate"]["measured_samples"], 1)
         self.assertEqual(ov["quality_gate"]["total_decided_samples"], 2)
         self.assertEqual(ov["quality_gate"]["coverage_pct"], 50.0)
+        self.assertEqual(ov["quality_gate"]["cvat_measured_samples"], 1)
+        self.assertEqual(ov["quality_gate"]["cvat_decided_samples"], 2)
 
         qc2_sum = self.pm.get(self.f.url("qc2-summary/")).data
+        self.assertEqual(qc2_sum["quality_gate"]["status"], "pending")
         self.assertEqual(qc2_sum["quality_gate"]["measured_samples"], 1)
         self.assertEqual(qc2_sum["quality_gate"]["total_decided_samples"], 2)
         self.assertEqual(qc2_sum["quality_gate"]["coverage_pct"], 50.0)
+
+        # Once s2 is measured, 2/2 CVAT coverage transitions CL12 to "pass".
+        s2.checked_object_count = 10
+        s2.save(update_fields=["checked_object_count"])
+        b1_full = evaluate_batch_delivery_cl12(self.f.project, [self.f.batch.id])[self.f.batch.id]
+        self.assertEqual(b1_full["status"], "pass")
+        self.assertEqual(b1_full["reasons"], [])
+        self.assertEqual(b1_full["cvat_measured_samples"], 2)
+        self.assertEqual(b1_full["coverage_pct"], 100.0)
 
         # _count_unique_error_targets reuses _error_target_key for both existing and missing targets.
         errs = [
@@ -2576,3 +2600,437 @@ class TrackAAnalyticsOpsTests(TestCase):
         self.assertEqual(leg_out[leg.qc1.id]["qc1"], 1)
         leg_daily = {r["date"]: r["qc1"] for r in production.daily_output(leg.project, leg.qc1.id, 7)}
         self.assertEqual(leg_daily[today_start.date().isoformat()], 1)
+
+
+class TrackBAnalyticsTests(TestCase):
+    """Kiểm thử Track B: B1-A (CVAT CL12 coverage), B6-1..B6-5 (missing issue dedup, multi-role KPI, pace day, nullable delta, overflow)."""
+
+    def setUp(self) -> None:
+        self.f = ProjectFixture()
+        self.pm = self.f.client(self.f.pm)
+        self.qc1 = self.f.client(self.f.qc1)
+        self.qc2 = self.f.client(self.f.qc2)
+        self.ann1 = self.f.client(self.f.ann1)
+
+    def test_b1a_cl12_cvat_incomplete_coverage_pending_vs_non_cvat_pass_and_fail_precedence(self) -> None:
+        from analytics.kpi import evaluate_batch_delivery_cl12
+
+        now = timezone.now()
+        self.f.project.quality_cl_threshold = Decimal("95.00")
+        self.f.project.defect_rate_threshold = Decimal("5.00")
+        self.f.project.save(update_fields=["quality_cl_threshold", "defect_rate_threshold"])
+
+        # Batch 1: CVAT job with 0 decided samples -> pending + incomplete_sample_coverage (0/0).
+        b_cvat_zero = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B_CVAT_ZERO")
+        self.f.job(batch=b_cvat_zero, status=JobStatus.APPROVED, annotator=self.f.ann1, frame_count=5, cvat_job_id=9701)
+
+        # Batch 2: CVAT partial coverage (1/2) AND failing quality_cl (50% < 95%) -> stays "fail" (never downgraded).
+        b_cvat_fail = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B_CVAT_FAIL")
+        jf1 = self.f.job(
+            batch=b_cvat_fail, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9702
+        )
+        jf2 = self.f.job(
+            batch=b_cvat_fail, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=5, cvat_job_id=9703
+        )
+        sf1 = ensure_qc2_sample(jf1)
+        sf2 = ensure_qc2_sample(jf2)
+        assert sf1 is not None and sf2 is not None
+        AuditSample.objects.filter(pk=sf1.pk).update(
+            result=AuditSample.Result.PASS, checked_object_count=2, reviewed_by=self.f.qc2, reviewed_at=now
+        )
+        ReviewError.objects.create(
+            job=jf1,
+            audit_sample=sf1,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=sf1.frames[0],
+            cvat_object_id=1,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+        )
+        AuditSample.objects.filter(pk=sf2.pk).update(
+            result=AuditSample.Result.PASS, checked_object_count=None, reviewed_by=self.f.qc2, reviewed_at=now
+        )
+
+        # Batch 3: non-CVAT batch with partial coverage (1/2) and 100% CL -> "pass", no incomplete_sample_coverage.
+        b_manual = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B_MANUAL")
+        jm1 = self.f.job(batch=b_manual, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5)
+        jm2 = self.f.job(batch=b_manual, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=5)
+        sm1 = ensure_qc2_sample(jm1)
+        sm2 = ensure_qc2_sample(jm2)
+        assert sm1 is not None and sm2 is not None
+        AuditSample.objects.filter(pk=sm1.pk).update(
+            result=AuditSample.Result.PASS, checked_object_count=10, reviewed_by=self.f.qc2, reviewed_at=now
+        )
+        AuditSample.objects.filter(pk=sm2.pk).update(
+            result=AuditSample.Result.PASS, checked_object_count=None, reviewed_by=self.f.qc2, reviewed_at=now
+        )
+
+        res = evaluate_batch_delivery_cl12(self.f.project, [b_cvat_zero.id, b_cvat_fail.id, b_manual.id])
+
+        r_zero = res[b_cvat_zero.id]
+        self.assertEqual(r_zero["status"], "pending")
+        self.assertTrue(r_zero["has_cvat_jobs"])
+        self.assertEqual(r_zero["cvat_decided_samples"], 0)
+        self.assertEqual(r_zero["cvat_measured_samples"], 0)
+        self.assertEqual(
+            r_zero["reasons"],
+            [{"code": "incomplete_sample_coverage", "message": "Mới đo được 0/0 mẫu QC2 CVAT"}],
+        )
+
+        r_fail = res[b_cvat_fail.id]
+        self.assertEqual(r_fail["status"], "fail")
+        self.assertTrue(r_fail["has_cvat_jobs"])
+        self.assertEqual(r_fail["cvat_decided_samples"], 2)
+        self.assertEqual(r_fail["cvat_measured_samples"], 1)
+        fail_codes = {r["code"] for r in r_fail["reasons"]}
+        self.assertIn("quality_cl_below_threshold", fail_codes)
+        self.assertIn("incomplete_sample_coverage", fail_codes)
+
+        r_manual = res[b_manual.id]
+        self.assertEqual(r_manual["status"], "pass")
+        self.assertFalse(r_manual["has_cvat_jobs"])
+        self.assertEqual(r_manual["cvat_decided_samples"], 0)
+        self.assertEqual(r_manual["cvat_measured_samples"], 0)
+        self.assertEqual(r_manual["reasons"], [])
+
+        # Unconfigured thresholds keep status="unconfigured" even for CVAT batch with 0/0 samples.
+        self.f.project.quality_cl_threshold = None
+        self.f.project.defect_rate_threshold = None
+        self.f.project.save(update_fields=["quality_cl_threshold", "defect_rate_threshold"])
+        r_unconf = evaluate_batch_delivery_cl12(self.f.project, [b_cvat_zero.id])[b_cvat_zero.id]
+        self.assertEqual(r_unconf["status"], "unconfigured")
+        self.assertEqual(r_unconf["reasons"], [])
+
+    def test_b6_1_missing_object_cvat_issues_do_not_collapse_same_frame_and_category(self) -> None:
+        from analytics.kpi import evaluate_batch_delivery_cl12
+        from analytics.metrics import (
+            _count_unique_error_targets,
+            _error_target_key,
+            _qc2_quality_metrics_for_sample_ids,
+        )
+
+        job = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9710)
+        sample = ensure_qc2_sample(job)
+        assert sample is not None
+        sample.result = AuditSample.Result.REJECT
+        sample.checked_object_count = 8
+        sample.reviewed_by = self.f.qc2
+        sample.reviewed_at = timezone.now()
+        sample.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+
+        ji1 = JobIssue.objects.create(project=self.f.project, job=job, cvat_issue_id=501, frame_number=0)
+        ji2 = JobIssue.objects.create(project=self.f.project, job=job, cvat_issue_id=502, frame_number=0)
+        e1 = ReviewError.objects.create(
+            job=job,
+            audit_sample=sample,
+            job_issue=ji1,
+            cvat_issue_id=501,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+            frame_number=0,
+            cvat_object_id=None,
+            is_missing_object=True,
+        )
+        e2 = ReviewError.objects.create(
+            job=job,
+            audit_sample=sample,
+            job_issue=ji2,
+            cvat_issue_id=502,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+            frame_number=0,
+            cvat_object_id=None,
+            is_missing_object=True,
+        )
+
+        self.assertEqual(_error_target_key(e1), (True, ("missing_issue", ji1.id)))
+        self.assertEqual(_error_target_key(e2), (True, ("missing_issue", ji2.id)))
+        self.assertEqual(_count_unique_error_targets([e1, e2]), (0, 2))
+
+        cl = _qc2_quality_metrics_for_sample_ids([sample.id])
+        self.assertEqual(cl["defect_error_rate"]["fail_objects"], 2)
+        self.assertEqual(cl["defect_error_rate"]["checked_objects"], 10)
+        self.assertEqual(cl["defect_error_rate"]["value"], 20.0)
+        self.assertEqual(cl["quality_cl"]["value"], 80.0)
+
+        batch_cl12 = evaluate_batch_delivery_cl12(self.f.project, [self.f.batch.id])[self.f.batch.id]
+        self.assertEqual(batch_cl12["defect_error_rate"], 20.0)
+        self.assertEqual(batch_cl12["quality_cl"], 80.0)
+
+        # Fallback: cvat_issue_id-only uses ("missing_issue", cvat_issue_id); unlinked missing collapses by (frame, category).
+        e_cvat_only = ReviewError.objects.create(
+            job=job,
+            job_issue=None,
+            cvat_issue_id=601,
+            stage=ReviewStage.QC1,
+            rework_round=0,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+            frame_number=1,
+            cvat_object_id=None,
+            is_missing_object=True,
+        )
+        e_unlinked_1 = ReviewError.objects.create(
+            job=job,
+            stage=ReviewStage.QC1,
+            rework_round=0,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+            frame_number=1,
+            cvat_object_id=None,
+            is_missing_object=True,
+        )
+        e_unlinked_2 = ReviewError.objects.create(
+            job=job,
+            stage=ReviewStage.QC1,
+            rework_round=0,
+            category=self.f.category,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+            frame_number=1,
+            cvat_object_id=None,
+            is_missing_object=True,
+        )
+        self.assertEqual(_error_target_key(e_cvat_only), (True, ("missing_issue", 601)))
+        self.assertEqual(_count_unique_error_targets([e_unlinked_1, e_unlinked_2]), (0, 1))
+        self.assertEqual(_count_unique_error_targets([e_cvat_only, e_unlinked_1, e_unlinked_2]), (0, 2))
+
+    def test_b6_2_member_kpi_deduplicates_multi_role_users(self) -> None:
+        from accounts.datetime_utils import app_timezone
+
+        tz = app_timezone()
+        fixed_now = datetime(2026, 11, 29, 12, 0, tzinfo=tz)
+
+        f = ProjectFixture("B62")
+        f.project.kpi_annotation_target = 100
+        f.project.kpi_qc1_target = 2
+        f.project.kpi_qc2_target = None
+        f.project.save(update_fields=["kpi_annotation_target", "kpi_qc1_target", "kpi_qc2_target"])
+
+        dual_a = make_user("b62_dual_a", Role.ANNOTATOR, Role.QC1, project=f.project)  # met anno, under qc1
+        dual_b = make_user("b62_dual_b", Role.ANNOTATOR, Role.QC1, project=f.project)  # under anno, under qc1
+        dual_c = make_user("b62_dual_c", Role.ANNOTATOR, Role.QC1, project=f.project)  # met anno, met qc1
+
+        job = f.job(status=JobStatus.ANNOTATING, annotator=f.ann1)
+        for user_obj, count in ((f.ann1, 120), (f.ann2, 120), (dual_a, 120), (dual_b, 10), (dual_c, 120)):
+            record_daily_output(
+                job=job,
+                user=user_obj,
+                object_count=count,
+                is_rework=False,
+                rework_round=0,
+                source=DailyOutputRecord.Source.SUBMIT,
+                at=fixed_now,
+            )
+
+        for reviewer in (f.qc1, dual_c):
+            for _ in range(2):
+                log = ActivityLog.record(
+                    project=f.project,
+                    actor=reviewer,
+                    action="qc1.pass",
+                    target=job,
+                    job=job,
+                    after={"status": JobStatus.PENDING_QC2},
+                )
+                ActivityLog.objects.filter(pk=log.pk).update(created_at=fixed_now - timedelta(hours=1))
+
+        with patch("django.utils.timezone.now", return_value=fixed_now):
+            ov = f.client(f.pm).get(f.url("overview/?period=day")).data
+
+        comp = ov["metrics"]["kpi_compliance_rate"]
+        self.assertEqual(comp["evaluated"], 6)
+        self.assertEqual(comp["met"], 4)
+        self.assertEqual(comp["value"], 66.7)
+        self.assertEqual(comp["by_role"]["annotator"], {"evaluated": 5, "met": 4, "rate": 80.0})
+        self.assertEqual(comp["by_role"]["qc1"], {"evaluated": 4, "met": 2, "rate": 50.0})
+
+        under = ov["metrics"]["under_threshold_rate"]
+        self.assertEqual(under["evaluated"], 6)
+        self.assertEqual(under["under"], 2)
+        self.assertEqual(under["value"], 33.3)
+        self.assertEqual(under["by_role"]["annotator"], {"evaluated": 5, "under": 1, "rate": 20.0})
+        self.assertEqual(under["by_role"]["qc1"], {"evaluated": 4, "under": 2, "rate": 50.0})
+
+        self.assertEqual(ov["kpi_targets"]["annotator"]["members"], 5)
+        self.assertEqual(ov["kpi_targets"]["qc1"]["members"], 4)
+
+    def test_b6_3_pace_matched_day_window_across_qc1_qc2_and_dashboard(self) -> None:
+        from types import SimpleNamespace
+
+        from accounts.datetime_utils import app_timezone
+        from analytics.metrics import _period_window, _prev_window_end
+        from jobs.submissions import log_object_count
+
+        tz = app_timezone()
+        fixed_now = datetime(2026, 11, 29, 10, 0, tzinfo=tz)
+        y_early = datetime(2026, 11, 28, 8, 0, tzinfo=tz)
+        y_late = datetime(2026, 11, 28, 16, 0, tzinfo=tz)
+        t_early = datetime(2026, 11, 29, 9, 0, tzinfo=tz)
+
+        # Direct _prev_window_end helper checks: day pace-matched vs week/custom returning `since`.
+        day_req = SimpleNamespace(query_params={"period": "day"})
+        since_d, until_d, prev_d, _ = _period_window(day_req, now=fixed_now)
+        self.assertEqual(_prev_window_end(since_d, until_d, prev_d, day_req), datetime(2026, 11, 28, 10, 0, tzinfo=tz))
+
+        week_req = SimpleNamespace(query_params={"period": "week"})
+        since_w, until_w, prev_w, _ = _period_window(week_req, now=fixed_now)
+        self.assertEqual(_prev_window_end(since_w, until_w, prev_w, week_req), since_w)
+
+        custom_req = SimpleNamespace(query_params={"period": "day", "date_from": "2026-11-29"})
+        since_c, until_c, prev_c, _ = _period_window(custom_req, now=fixed_now)
+        self.assertEqual(_prev_window_end(since_c, until_c, prev_c, custom_req), since_c)
+
+        # Annotator ObjectCountLog: yesterday early=+100, yesterday late=+300 (excluded), today=+150 -> +50.0%.
+        j_out = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1)
+        log_object_count(j_out, 100, at=y_early)
+        log_object_count(j_out, 400, at=y_late)
+        log_object_count(j_out, 550, at=t_early)
+
+        # QC1 ActivityLog & QC2 AuditSample: yesterday early=1, yesterday late=3 (excluded), today=2 -> delta +1, +100.0%.
+        for idx, ts in enumerate((y_early, y_late, y_late, y_late, t_early, t_early)):
+            j_q = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9720 + idx)
+            log = ActivityLog.record(
+                project=self.f.project,
+                actor=self.f.qc1,
+                action="qc1.pass",
+                target=j_q,
+                job=j_q,
+                after={"status": JobStatus.PENDING_QC2},
+            )
+            ActivityLog.objects.filter(pk=log.pk).update(created_at=ts)
+            sample = ensure_qc2_sample(j_q)
+            assert sample is not None
+            AuditSample.objects.filter(pk=sample.pk).update(
+                result=AuditSample.Result.PASS,
+                reviewed_by=self.f.qc2,
+                reviewed_at=ts,
+            )
+
+        with patch("django.utils.timezone.now", return_value=fixed_now):
+            qc1_day = self.qc1.get(self.f.url("qc1-summary/?period=day")).data
+            qc2_day = self.qc2.get(self.f.url("qc2-summary/?period=day")).data
+            dash = self.pm.get(self.f.url("dashboard/")).data
+
+        self.assertEqual(qc1_day["kpi"]["current"]["reviewed"], 2)
+        self.assertEqual(qc1_day["kpi"]["previous"]["reviewed"], 1)
+        self.assertEqual(qc1_day["kpi"]["comparison"]["reviewed"], {"delta": 1, "pct_change": 100.0})
+
+        self.assertEqual(qc2_day["kpi"]["current"]["audited"], 2)
+        self.assertEqual(qc2_day["kpi"]["previous"]["audited"], 1)
+        self.assertEqual(qc2_day["kpi"]["comparison"]["audited"], {"delta": 1, "pct_change": 100.0})
+
+        self.assertEqual(dash["output_today"], 150)
+        self.assertEqual(dash["output_change"], 50.0)
+
+    def test_b6_4_kpi_progress_returns_none_shortfall_and_surplus_when_unconfigured(self) -> None:
+        from analytics.metrics import _kpi_progress
+
+        self.assertEqual(
+            _kpi_progress(50, None),
+            {"actual": 50, "target": None, "achievement_pct": None, "shortfall": None, "surplus": None},
+        )
+        self.assertEqual(
+            _kpi_progress(50, 0),
+            {"actual": 50, "target": 0, "achievement_pct": None, "shortfall": None, "surplus": None},
+        )
+        self.assertEqual(
+            _kpi_progress(50, 100),
+            {"actual": 50, "target": 100, "achievement_pct": 50.0, "shortfall": 50, "surplus": 0},
+        )
+
+        self.f.project.kpi_annotation_target = None
+        self.f.project.kpi_qc1_target = None
+        self.f.project.kpi_qc2_target = None
+        self.f.project.save(update_fields=["kpi_annotation_target", "kpi_qc1_target", "kpi_qc2_target"])
+
+        ann_dash = self.ann1.get(self.f.url("annotator/dashboard/")).data
+        self.assertIsNone(ann_dash["kpi_summary"]["shortfall"])
+        self.assertIsNone(ann_dash["kpi_summary"]["surplus"])
+        self.assertIsNone(ann_dash["kpi_summary"]["achievement_pct"])
+
+        qc1_sum = self.qc1.get(self.f.url("qc1-summary/")).data
+        self.assertIsNone(qc1_sum["kpi_summary"]["shortfall"])
+        self.assertIsNone(qc1_sum["kpi_summary"]["surplus"])
+
+        qc2_sum = self.qc2.get(self.f.url("qc2-summary/")).data
+        self.assertIsNone(qc2_sum["kpi_summary"]["shortfall"])
+        self.assertIsNone(qc2_sum["kpi_summary"]["surplus"])
+
+    def test_b6_5_qc2_quality_metrics_evidence_overflow_flag(self) -> None:
+        from analytics.metrics import _qc2_quality_metrics_for_sample_ids
+
+        # Normal sample: 1 FAIL + 1 EDGE <= 10 checked -> evidence_overflow=False.
+        j_ok = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=5, cvat_job_id=9740)
+        s_ok = ensure_qc2_sample(j_ok)
+        assert s_ok is not None
+        AuditSample.objects.filter(pk=s_ok.pk).update(
+            result=AuditSample.Result.REJECT,
+            checked_object_count=10,
+            reviewed_by=self.f.qc2,
+            reviewed_at=timezone.now(),
+        )
+        ReviewError.objects.create(
+            job=j_ok,
+            audit_sample=s_ok,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s_ok.frames[0],
+            cvat_object_id=1,
+            severity=Severity.MAJOR,
+            verdict=ErrorVerdict.FAIL,
+        )
+        ReviewError.objects.create(
+            job=j_ok,
+            audit_sample=s_ok,
+            stage=ReviewStage.QC2,
+            rework_round=0,
+            category=self.f.category,
+            frame_number=s_ok.frames[0],
+            cvat_object_id=2,
+            severity=Severity.MINOR,
+            verdict=ErrorVerdict.EDGE,
+        )
+        cl_ok = _qc2_quality_metrics_for_sample_ids([s_ok.id])
+        for key in ("quality_cl", "edge_rate", "defect_error_rate", "defect_rate_by_severity"):
+            self.assertFalse(cl_ok[key]["evidence_overflow"])
+
+        # Overflow sample: 2 FAIL + 1 EDGE = 3 > 2 checked -> evidence_overflow=True with clamped percentages.
+        j_ov = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=5, cvat_job_id=9741)
+        s_ov = ensure_qc2_sample(j_ov)
+        assert s_ov is not None
+        AuditSample.objects.filter(pk=s_ov.pk).update(
+            result=AuditSample.Result.REJECT,
+            checked_object_count=2,
+            reviewed_by=self.f.qc2,
+            reviewed_at=timezone.now(),
+        )
+        for obj_id, verdict in ((1, ErrorVerdict.FAIL), (2, ErrorVerdict.FAIL), (3, ErrorVerdict.EDGE)):
+            ReviewError.objects.create(
+                job=j_ov,
+                audit_sample=s_ov,
+                stage=ReviewStage.QC2,
+                rework_round=0,
+                category=self.f.category,
+                frame_number=s_ov.frames[0],
+                cvat_object_id=obj_id,
+                severity=Severity.MAJOR,
+                verdict=verdict,
+            )
+        cl_ov = _qc2_quality_metrics_for_sample_ids([s_ov.id])
+        self.assertEqual(cl_ov["quality_cl"]["value"], 0.0)
+        self.assertEqual(cl_ov["defect_error_rate"]["value"], 100.0)
+        self.assertEqual(cl_ov["edge_rate"]["value"], 50.0)
+        for key in ("quality_cl", "edge_rate", "defect_error_rate", "defect_rate_by_severity"):
+            self.assertTrue(cl_ov[key]["evidence_overflow"])

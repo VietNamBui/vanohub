@@ -237,6 +237,11 @@ class AuditSample(models.Model):
     created_at = models.DateTimeField(default=timezone.now)
     reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_cvat_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Mốc job.cvat_updated_at tại thời điểm QC2 chốt mẫu để phát hiện chỉnh sửa sau duyệt.",
+    )
     comment = models.TextField(blank=True)
     frame_marks = models.JSONField(default=dict, blank=True)
 

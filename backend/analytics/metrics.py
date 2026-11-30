@@ -107,11 +107,16 @@ class _ErrorTargetRow:
     category_id: int | None
     cvat_object_id: int | None
     location: str
+    job_issue_id: int | None = None
+    cvat_issue_id: int | None = None
 
 
 def _error_target_key(err: ReviewError | _ErrorTargetRow) -> tuple[bool, tuple[object, ...]]:
     """Chuẩn hóa định danh mục tiêu lỗi trong 1 AuditSample: (is_missing, unique_key)."""
     if err.is_missing_object:
+        if err.job_issue_id is not None or err.cvat_issue_id is not None:
+            issue_key = err.job_issue_id if err.job_issue_id is not None else err.cvat_issue_id
+            return True, ("missing_issue", issue_key)
         if err.frame_number is not None:
             return True, ("missing", err.frame_number, err.category_id)
         return True, ("missing_err", err.id)
@@ -219,6 +224,7 @@ def _build_qc2_quality_metrics(
         return _pending_qc2_quality_metrics()
 
     pass_objects = max(0, gt_denom - total_fail - total_edge)
+    evidence_overflow = bool(total_fail + total_edge > gt_denom)
 
     return {
         "quality_cl": _metric(
@@ -228,18 +234,21 @@ def _build_qc2_quality_metrics(
             edge_objects=total_edge,
             fail_objects=total_fail,
             checked_objects=gt_denom,
+            evidence_overflow=evidence_overflow,
         ),
         "edge_rate": _metric(
             _clamp_pct(_pct(total_edge, gt_denom)),
             formula="Mục tiêu EDGE ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100%",
             edge_objects=total_edge,
             checked_objects=gt_denom,
+            evidence_overflow=evidence_overflow,
         ),
         "defect_error_rate": _metric(
             _clamp_pct(_pct(total_fail, gt_denom)),
             formula="Mục tiêu lỗi FAIL ÷ (Cuboid trên các frame đã kiểm CVAT + thiếu sót) × 100% (CL02)",
             fail_objects=total_fail,
             checked_objects=gt_denom,
+            evidence_overflow=evidence_overflow,
         ),
         "defect_rate_by_severity": _metric(
             {
@@ -252,6 +261,7 @@ def _build_qc2_quality_metrics(
             major_count=sev_counts[Severity.MAJOR.value],
             critical_count=sev_counts[Severity.CRITICAL.value],
             checked_objects=gt_denom,
+            evidence_overflow=evidence_overflow,
         ),
     }
 
@@ -283,6 +293,8 @@ def _qc2_quality_metrics_for_sample_ids(sample_ids: list[int]) -> dict[str, dict
         "category_id",
         "cvat_object_id",
         "location",
+        "job_issue_id",
+        "cvat_issue_id",
     ):
         sid = row["audit_sample_id"]
         if sid is not None:
@@ -296,6 +308,8 @@ def _qc2_quality_metrics_for_sample_ids(sample_ids: list[int]) -> dict[str, dict
                     category_id=row["category_id"],
                     cvat_object_id=row["cvat_object_id"],
                     location=row["location"] or "",
+                    job_issue_id=row["job_issue_id"],
+                    cvat_issue_id=row["cvat_issue_id"],
                 )
             )
 
@@ -371,6 +385,15 @@ def _period_window(request: Any, *, now: datetime | None = None) -> tuple[dateti
     return start, current, start - timedelta(days=days), trend_days
 
 
+def _prev_window_end(since: datetime, until: datetime, prev_start: datetime, request: Any) -> datetime:
+    """Mốc kết thúc cửa sổ kỳ trước: khớp theo giờ trong ngày (pace-matched) khi ?period=day."""
+    params = getattr(request, "query_params", {}) if request is not None else {}
+    if not params.get("date_from") and not params.get("date_to") and params.get("period") == "day":
+        elapsed = max(until - since, timedelta(0))
+        return min(prev_start + elapsed, since)
+    return since
+
+
 def _delta_metrics(current_val: int | float, previous_val: int | float) -> dict[str, Any]:
     """KPI08 (chênh lệch) & KPI09 (% tăng/giảm, kỳ trước = 0 thì None)."""
     delta = current_val - previous_val
@@ -380,7 +403,7 @@ def _delta_metrics(current_val: int | float, previous_val: int | float) -> dict[
 
 def _kpi_progress(actual: int, target: int | None) -> dict[str, Any]:
     """KPI02 (gộp KPI07) + KPI03 (shortfall) + KPI04 (surplus)."""
-    if target:
+    if target and target > 0:
         return {
             "actual": actual,
             "target": target,
@@ -392,8 +415,8 @@ def _kpi_progress(actual: int, target: int | None) -> dict[str, Any]:
         "actual": actual,
         "target": target,
         "achievement_pct": None,
-        "shortfall": 0,
-        "surplus": 0,
+        "shortfall": None,
+        "surplus": None,
     }
 
 

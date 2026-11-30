@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from django.db import IntegrityError, connection
@@ -10,6 +10,7 @@ from django.utils import timezone
 from accounts.models import Role, RoleAssignment
 from accounts.testing import ProjectFixture, make_user
 from cvat_integration.client import CvatError
+from cvat_integration.models import CvatAccount
 from jobs.models import FirstQc1Result, Job, JobStatus, ReworkScope
 from projects.models import ActivityLog, Batch, DataStatus, EscalationPolicy, UserNotification
 from teams.models import Team, TeamMember
@@ -1446,3 +1447,113 @@ class Qc2CountCaptureAndLockOrderTests(TestCase):
         self.assertIn("projects_batch", reject_locks[0])
         self.assertIn("quality_auditsample", reject_locks[1])
         self.assertIn("jobs_job", reject_locks[2])
+
+    def test_qc2_finish_stamps_reviewed_cvat_updated_at_and_flags_post_review_drift(self) -> None:
+        t0 = datetime(2026, 11, 29, 10, 0, tzinfo=UTC)
+        t1 = t0 + timedelta(minutes=15)
+
+        job_pass = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann1,
+            frame_count=10,
+            cvat_job_id=7721,
+            cvat_updated_at=t0,
+        )
+        sample_pass = ensure_qc2_sample(job_pass)
+        assert sample_pass is not None
+
+        before = self.qc2.get(self.f.url(f"audit-samples/{sample_pass.id}/"))
+        self.assertEqual(before.status_code, 200, before.data)
+        self.assertIsNone(before.data["reviewed_cvat_updated_at"])
+        self.assertFalse(before.data["annotation_modified_after_review"])
+
+        with patch("quality.views.audits.schedule_assignee_push"):
+            res_pass = self.qc2.post(self.f.url(f"audit-samples/{sample_pass.id}/pass/"), {}, format="json")
+        self.assertEqual(res_pass.status_code, 200, res_pass.data)
+        sample_pass.refresh_from_db()
+        self.assertEqual(sample_pass.reviewed_cvat_updated_at, t0)
+        self.assertEqual(res_pass.data["reviewed_cvat_updated_at"], "2026-11-29T10:00:00Z")
+        self.assertFalse(res_pass.data["annotation_modified_after_review"])
+
+        # Subsequent CVAT annotation edit after QC2 review raises drift flag
+        job_pass.cvat_updated_at = t1
+        job_pass.save(update_fields=["cvat_updated_at"])
+        after_drift = self.qc2.get(self.f.url(f"audit-samples/{sample_pass.id}/"))
+        self.assertEqual(after_drift.status_code, 200, after_drift.data)
+        self.assertTrue(after_drift.data["annotation_modified_after_review"])
+
+        # Reject also stamps reviewed_cvat_updated_at
+        job_reject = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann2,
+            frame_count=10,
+            cvat_job_id=7722,
+            cvat_updated_at=t0,
+        )
+        sample_reject = ensure_qc2_sample(job_reject)
+        assert sample_reject is not None
+        with patch("quality.views.audits.schedule_assignee_push"):
+            res_reject = self.qc2.post(
+                self.f.url(f"audit-samples/{sample_reject.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "frame_number": sample_reject.frames[0]}]},
+                format="json",
+            )
+        self.assertEqual(res_reject.status_code, 200, res_reject.data)
+        sample_reject.refresh_from_db()
+        self.assertEqual(sample_reject.reviewed_cvat_updated_at, t0)
+        self.assertFalse(res_reject.data["annotation_modified_after_review"])
+
+        # Non-CVAT job without cvat_updated_at stays None and never reports drift
+        job_local = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        sample_local = ensure_qc2_sample(job_local)
+        assert sample_local is not None
+        with patch("quality.views.audits.schedule_assignee_push"):
+            res_local = self.qc2.post(self.f.url(f"audit-samples/{sample_local.id}/pass/"), {}, format="json")
+        self.assertEqual(res_local.status_code, 200, res_local.data)
+        self.assertIsNone(res_local.data["reviewed_cvat_updated_at"])
+        self.assertFalse(res_local.data["annotation_modified_after_review"])
+
+    def test_qc2_start_requires_cvat_account_only_for_cvat_jobs_when_cvat_url_set(self) -> None:
+        job_cvat = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann1,
+            frame_count=10,
+            cvat_job_id=7731,
+        )
+        sample_cvat = ensure_qc2_sample(job_cvat)
+        assert sample_cvat is not None
+
+        job_local = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=10)
+        sample_local = ensure_qc2_sample(job_local)
+        assert sample_local is not None
+
+        with override_settings(CVAT_URL="http://cvat.local"):
+            blocked = self.qc2.post(self.f.url(f"audit-samples/{sample_cvat.id}/start/"), {}, format="json")
+            self.assertEqual(blocked.status_code, 400)
+            self.assertIn("liên kết tài khoản CVAT", str(blocked.data))
+
+            # Non-CVAT job is allowed even when CVAT_URL is set and user is unlinked
+            ok_local = self.qc2.post(self.f.url(f"audit-samples/{sample_local.id}/start/"), {}, format="json")
+            self.assertEqual(ok_local.status_code, 200, ok_local.data)
+
+            # Linking CvatAccount unblocks starting the CVAT job
+            CvatAccount.objects.create(user=self.f.qc2, cvat_user_id=77310, cvat_username="qc2_linked")
+            ok_cvat = self.qc2.post(self.f.url(f"audit-samples/{sample_cvat.id}/start/"), {}, format="json")
+            self.assertEqual(ok_cvat.status_code, 200, ok_cvat.data)
+            self.assertEqual(ok_cvat.data["cvat_state"], "in progress")
+
+        # Offline mode (CVAT_URL="") allows unlinked QC2 to start a CVAT job
+        qc2_offline = make_user("qc2_offline_start", Role.QC2, project=self.f.project)
+        job_offline = self.f.job(
+            status=JobStatus.PENDING_QC2,
+            annotator=self.f.ann1,
+            frame_count=10,
+            cvat_job_id=7732,
+        )
+        sample_offline = ensure_qc2_sample(job_offline, auditor=qc2_offline)
+        assert sample_offline is not None
+        with override_settings(CVAT_URL=""):
+            ok_offline = self.f.client(qc2_offline).post(
+                self.f.url(f"audit-samples/{sample_offline.id}/start/"), {}, format="json"
+            )
+            self.assertEqual(ok_offline.status_code, 200, ok_offline.data)

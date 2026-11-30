@@ -1,5 +1,6 @@
 from typing import Any
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -8,6 +9,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from accounts.datetime_utils import app_timezone, format_rfc3339_utc
 from accounts.models import Role, User
 from cvat_integration.assignee import schedule_assignee_push
+from cvat_integration.models import CvatAccount
 from jobs.models import DailyOutputRecord, FirstQc1Result, Job, JobStatus, ObjectCountLog, ReworkScope
 from jobs.services import ensure_editable, ensure_not_escalated, lock_job, lock_job_with_batch
 from jobs.submissions import record_qc_baseline
@@ -141,6 +143,12 @@ def start_qc1(job_id: int, *, project: Any, actor: Any, note: str = "") -> Job:
         raise ValidationError(
             f"Chỉ bắt đầu QC1 khi job ở trạng thái Chờ QC1 (hiện tại: {job.get_status_display()})."
         )
+    if (
+        job.cvat_job_id is not None
+        and bool((getattr(settings, "CVAT_URL", "") or "").strip())
+        and not CvatAccount.objects.filter(user=locked_actor).exists()
+    ):
+        raise ValidationError("Vui lòng liên kết tài khoản CVAT trước khi bắt đầu làm job trên CVAT.")
 
     now = timezone.now()
     job.status = JobStatus.QC1_REVIEWING

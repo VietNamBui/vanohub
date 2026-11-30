@@ -22,6 +22,7 @@ from accounts.serializers import UserBriefSerializer
 from accounts.validation import validated_dict
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError
+from cvat_integration.models import CvatAccount
 from jobs.models import Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.services import ensure_editable, ensure_not_escalated
@@ -550,10 +551,18 @@ class AuditSampleViewSet(
         sample.result = result
         sample.reviewed_by = self.request.user
         sample.reviewed_at = timezone.now()
+        sample.reviewed_cvat_updated_at = sample.job.cvat_updated_at
         sample.comment = comment
         if not sample.auditor_id:
             sample.auditor = self.request.user
-        update_fields = ["result", "reviewed_by", "reviewed_at", "comment", "auditor"]
+        update_fields = [
+            "result",
+            "reviewed_by",
+            "reviewed_at",
+            "reviewed_cvat_updated_at",
+            "comment",
+            "auditor",
+        ]
         if (
             checked_object_count is not None
             and sample.checked_object_count is None
@@ -767,6 +776,14 @@ class AuditSampleViewSet(
             ):
                 if request.user.id in four_eyes_conflicts(job):
                     raise PermissionDenied("Luật bốn mắt: bạn đã annotate hoặc QC1 job này.")
+                if (
+                    job.cvat_job_id is not None
+                    and bool((getattr(settings, "CVAT_URL", "") or "").strip())
+                    and not CvatAccount.objects.filter(user=request.user).exists()
+                ):
+                    raise ValidationError(
+                        "Vui lòng liên kết tài khoản CVAT trước khi bắt đầu kiểm tra job trên CVAT."
+                    )
                 target_stage = job.cvat_stage if job.cvat_stage in ("validation", "acceptance") else "validation"
                 job.cvat_stage = target_stage
                 job.cvat_state = "in progress"

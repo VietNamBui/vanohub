@@ -62,6 +62,7 @@ export interface AutoAssignPayload {
   batch?: number | null
   dataset?: number | null
   respect_wip_limit?: boolean
+  require_cvat_linked?: boolean
   dry_run?: boolean
   note?: string
 }

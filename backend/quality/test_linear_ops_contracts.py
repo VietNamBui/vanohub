@@ -426,6 +426,9 @@ class LinearWorkflowAndOpsContractTests(TestCase):
     @override_settings(CVAT_URL="https://cvat.example.com", CVAT_AUTO_SYNC_ON_READ=True)
     def test_create_cvat_organization_and_workflow_stage_helpers(self) -> None:
         CvatAccount.objects.create(user=self.f.pm, cvat_user_id=77, cvat_username="pm_cvat")
+        CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=78, cvat_username="ann1_cvat")
+        CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=79, cvat_username="qc1_cvat")
+        CvatAccount.objects.create(user=self.f.qc2, cvat_user_id=80, cvat_username="qc2_cvat")
         fake_client = MagicMock()
         fake_client.__enter__.return_value = fake_client
         fake_client.list_organizations.return_value = []

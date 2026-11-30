@@ -15,6 +15,7 @@ export type JobStatus =
 export type Stage = 'annotation' | 'qc1' | 'qc2' | 'done'
 export type ReworkScope = 'partial' | 'full'
 export type DueState = 'overdue' | 'soon' | 'normal' | 'none'
+export type AssignmentSyncStatus = 'not_cvat' | 'synced' | 'pending_push' | 'unlinked_cvat' | 'push_failed'
 
 export interface Job {
   id: number
@@ -70,6 +71,7 @@ export interface Job {
   cvat_state: string
   source_missing?: boolean
   count_sync_pending?: boolean
+  assignment_sync_status?: AssignmentSyncStatus
   cvat_url: string | null
   updated_at: string
 }
@@ -274,8 +276,8 @@ export interface AnnotatorDashboard {
     today_unsubmitted_cvat_objects?: number
     target_objects: number | null
     achievement_pct: number | null
-    shortfall: number
-    surplus?: number
+    shortfall: number | null
+    surplus?: number | null
     rework_jobs_count: number
     pending_rework_errors?: number
     max_rework_round_active: number

@@ -9,6 +9,8 @@ from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField, format_r
 from accounts.models import Role, User
 from accounts.permissions import Cap, get_project_capabilities
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
+from cvat_integration.assignee import current_holder
+from cvat_integration.models import CvatAssigneeOutbox
 from projects.models import DataStatus
 from projects.serializers import ActivityLogSerializer
 from quality.models import Audit, AuditSample, JobIssue, ReviewError
@@ -46,6 +48,7 @@ class JobSerializer(serializers.ModelSerializer):
     progress_percent = serializers.IntegerField(read_only=True)
     open_error_count = serializers.SerializerMethodField()
     cvat_url = serializers.CharField(read_only=True)
+    assignment_sync_status = serializers.SerializerMethodField()
     qc2 = serializers.SerializerMethodField()
     participants = serializers.SerializerMethodField()
 
@@ -104,12 +107,30 @@ class JobSerializer(serializers.ModelSerializer):
             "source_missing",
             "count_sync_pending",
             "cvat_url",
+            "assignment_sync_status",
             "updated_at",
         ]
         read_only_fields = fields
 
     def get_code(self, job: Job) -> str:
         return f"J-{job.cvat_job_id or job.pk}"
+
+    def get_assignment_sync_status(self, job: Job) -> str:
+        if job.cvat_job_id is None:
+            return "not_cvat"
+        holder = current_holder(job)
+        if holder is None:
+            if job.cvat_assignee_id is None:
+                return "synced"
+            latest = _latest_outbox_status(job)
+            return "push_failed" if latest == CvatAssigneeOutbox.Status.DEAD else "pending_push"
+        account = getattr(holder, "cvat_account", None)
+        if account is None:
+            return "unlinked_cvat"
+        if job.cvat_assignee_id == account.cvat_user_id:
+            return "synced"
+        latest = _latest_outbox_status(job)
+        return "push_failed" if latest == CvatAssigneeOutbox.Status.DEAD else "pending_push"
 
     def get_participants(self, job: Job) -> list[dict[str, Any]]:
         current: dict[tuple[int, str], bool] = {}
@@ -184,6 +205,18 @@ class JobSerializer(serializers.ModelSerializer):
                 if e.rework_round == active_round and not e.is_voided
             )
         return job.review_errors.filter(rework_round=active_round, is_voided=False).count()
+
+
+def _latest_outbox_status(job: Job) -> str | None:
+    prefetched = getattr(job, "_cvat_outbox_entries", None)
+    if prefetched is not None:
+        return prefetched[0].status if prefetched else None
+    return (
+        CvatAssigneeOutbox.objects.filter(job=job)
+        .order_by("-id")
+        .values_list("status", flat=True)
+        .first()
+    )
 
 
 def _open_sample(job):
@@ -391,6 +424,7 @@ class AutoAssignSerializer(serializers.Serializer):
         allow_null=True,
     )
     respect_wip_limit = serializers.BooleanField(required=False, default=True)
+    require_cvat_linked = serializers.BooleanField(required=False, default=False)
     dry_run = serializers.BooleanField(required=False, default=False)
     note = serializers.CharField(allow_blank=True, required=False, default="", max_length=2000)
 

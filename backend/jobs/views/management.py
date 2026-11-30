@@ -2,7 +2,7 @@ from datetime import timedelta
 from typing import Any
 
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
@@ -21,7 +21,8 @@ from accounts.datetime_utils import (
 from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
-from cvat_integration.assignee import schedule_assignee_push
+from cvat_integration.assignee import pending_samples_prefetch, schedule_assignee_push
+from cvat_integration.models import CvatAssigneeOutbox
 from cvat_integration.workflow import sync_if_stale
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery, UserNotification
 from projects.notifications import (
@@ -66,6 +67,21 @@ from ..services import (
 from ._common import _base_job_queryset, _parse_int_list, _parse_pk
 
 
+def _management_job_queryset(project: Any) -> Any:
+    return (
+        _base_job_queryset(project)
+        .select_related("annotator__cvat_account", "qc1_reviewer__cvat_account")
+        .prefetch_related(
+            pending_samples_prefetch(),
+            Prefetch(
+                "cvat_assignee_outbox",
+                queryset=CvatAssigneeOutbox.objects.order_by("-id"),
+                to_attr="_cvat_outbox_entries",
+            ),
+        )
+    )
+
+
 class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """Danh sách & chi tiết Job cấp organization (PM)."""
 
@@ -88,7 +104,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self) -> Any:
-        queryset = _base_job_queryset(self.project)
+        queryset = _management_job_queryset(self.project)
         p = self.request.query_params
         now = timezone.now()
         if p.get("cvat_state"):
@@ -168,7 +184,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         return queryset
 
     def _detail(self, job):
-        fresh = _base_job_queryset(self.project).get(pk=job.pk)
+        fresh = _management_job_queryset(self.project).get(pk=job.pk)
         return Response(JobDetailSerializer(fresh, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=["post"])
@@ -294,6 +310,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             dataset_id=data.get("dataset"),
             candidate_user_ids=data.get("candidate_user_ids"),
             respect_wip_limit=data["respect_wip_limit"],
+            require_cvat_linked=data["require_cvat_linked"],
             dry_run=data["dry_run"],
             note=data["note"],
         )
@@ -477,7 +494,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         sync_if_stale(self.project, request.user)
         assigned = AuditSample.objects.filter(result=AuditSample.Result.PENDING, auditor__isnull=False).values("job_id")
         jobs = (
-            _base_job_queryset(self.project)
+            _management_job_queryset(self.project)
             .filter(status__in=[JobStatus.PENDING_QC2, JobStatus.QC1_PASSED])
             .exclude(pk__in=assigned)
             .order_by("status_changed_at", "id")

@@ -54,6 +54,7 @@ from ..metrics import (
     _metric,
     _pct,
     _period_window,
+    _prev_window_end,
     _qc2_quality_metrics,
     _severity_breakdown,
 )
@@ -89,6 +90,7 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
 
         now = timezone.now()
         since, until, prev_start, trend_days = _period_window(request, now=now)
+        prev_end = _prev_window_end(since, until, prev_start, request)
         tz = app_timezone()
         today = local_date(now)
         today_start = _local_day_start(today)
@@ -140,7 +142,7 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
         reworked_after_audit = reviewed_samples.filter(result=AuditSample.Result.REJECT).values("job").distinct().count()
 
         current_win = self._window(reviewed_samples, errors, since, until, inclusive_end=True)
-        prev_win = self._window(reviewed_samples, errors, prev_start, since, inclusive_end=False)
+        prev_win = self._window(reviewed_samples, errors, prev_start, prev_end, inclusive_end=False)
         kpi = {
             "current": current_win,
             "previous": prev_win,
@@ -490,6 +492,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
 
         now = timezone.now()
         since, until, prev_start, trend_days = _period_window(request, now=now)
+        prev_end = _prev_window_end(since, until, prev_start, request)
         tz = app_timezone()
         today = local_date(now)
         today_start = _local_day_start(today)
@@ -529,7 +532,7 @@ class Qc1SummaryView(ProjectScopedViewMixin, APIView):
         on_time_count, on_time_total, on_time_pct = _qc1_on_time_stats(logs, since, until)
 
         current_win = self._window(logs, qc1_errors, since, until, inclusive_end=True)
-        prev_win = self._window(logs, qc1_errors, prev_start, since, inclusive_end=False)
+        prev_win = self._window(logs, qc1_errors, prev_start, prev_end, inclusive_end=False)
         kpi = {
             "current": current_win,
             "previous": prev_win,

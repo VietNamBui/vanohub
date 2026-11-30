@@ -2356,3 +2356,153 @@ class NotificationMatrixUpdateTests(TestCase):
         self.assertEqual(partial_row["cl12_total_samples"], 2)
         self.assertEqual(partial_row["cl12_coverage_pct"], 50.0)
         self.assertTrue(partial_row["ready"])
+
+    def test_cvat_batch_pending_cl12_requires_override_reason_while_non_cvat_delivers_normally(self) -> None:
+        from decimal import Decimal
+
+        from quality.models import AuditSample
+
+        self.f.project.quality_cl_threshold = Decimal("95.00")
+        self.f.project.save(update_fields=["quality_cl_threshold"])
+        now = timezone.now()
+
+        # 1. Non-CVAT batch with pending CL12 does NOT require override
+        b_local = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Local-Pending")
+        j_local = self.f.job(batch=b_local, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
+        s_local = ensure_qc2_sample(j_local)
+        assert s_local is not None
+        s_local.result = AuditSample.Result.PASS
+        s_local.checked_object_count = None
+        s_local.reviewed_by = self.f.qc2
+        s_local.reviewed_at = now
+        s_local.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+        j_local.status = JobStatus.APPROVED
+        j_local.save(update_fields=["status"])
+
+        cands_local = self.pm.get(self.f.url("deliveries/candidates/")).data
+        row_local = next(r for r in cands_local if r["batch"] == b_local.id)
+        self.assertEqual(row_local["cl12_status"], "pending")
+        self.assertFalse(row_local["cl12_requires_override"])
+        self.assertTrue(row_local["ready"])
+
+        res_local = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": b_local.id, "recipient": "Client Local", "output_path": "s3://local"},
+            format="json",
+        )
+        self.assertEqual(res_local.status_code, 201, res_local.data)
+        self.assertEqual(res_local.data["note"], "")
+
+        # 2. CVAT batch with partial sample measurement coverage -> status=pending + cl12_requires_override=True
+        b_cvat = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Cvat-Partial")
+        j_c1 = self.f.job(
+            batch=b_cvat, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10, cvat_job_id=9601
+        )
+        j_c2 = self.f.job(
+            batch=b_cvat, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=10, cvat_job_id=9602
+        )
+        s_c1 = ensure_qc2_sample(j_c1)
+        s_c2 = ensure_qc2_sample(j_c2)
+        assert s_c1 is not None and s_c2 is not None
+        for sample, job, count in ((s_c1, j_c1, 10), (s_c2, j_c2, None)):
+            sample.result = AuditSample.Result.PASS
+            sample.checked_object_count = count
+            sample.reviewed_by = self.f.qc2
+            sample.reviewed_at = now
+            sample.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+            job.status = JobStatus.APPROVED
+            job.save(update_fields=["status"])
+
+        cands_cvat = self.pm.get(self.f.url("deliveries/candidates/")).data
+        row_cvat = next(r for r in cands_cvat if r["batch"] == b_cvat.id)
+        self.assertEqual(row_cvat["cl12_status"], "pending")
+        self.assertTrue(row_cvat["cl12_requires_override"])
+        self.assertTrue(row_cvat["ready"])
+        self.assertEqual(row_cvat["cl12_measured_samples"], 1)
+        self.assertEqual(row_cvat["cl12_total_samples"], 2)
+        self.assertEqual(row_cvat["cl12_coverage_pct"], 50.0)
+        self.assertTrue(any(r["code"] == "incomplete_sample_coverage" for r in row_cvat["cl12_reasons"]))
+
+        # Missing or <5 char override reason is rejected with 400
+        res_missing = self.pm.post(
+            self.f.url("deliveries/"),
+            {"batch": b_cvat.id, "recipient": "Client CVAT", "output_path": "s3://cvat"},
+            format="json",
+        )
+        self.assertEqual(res_missing.status_code, 400)
+        self.assertIn("cl12_override_reason", res_missing.data)
+
+        res_short = self.pm.post(
+            self.f.url("deliveries/"),
+            {
+                "batch": b_cvat.id,
+                "recipient": "Client CVAT",
+                "output_path": "s3://cvat",
+                "cl12_override_reason": "abc",
+            },
+            format="json",
+        )
+        self.assertEqual(res_short.status_code, 400)
+        self.assertIn("cl12_override_reason", res_short.data)
+
+        # Valid override reason (>= 5 chars) succeeds, populates blank note, and audits in ActivityLog
+        override_text = "CVAT bảo trì, đã kiểm thủ công đủ frame"
+        res_ok = self.pm.post(
+            self.f.url("deliveries/"),
+            {
+                "batch": b_cvat.id,
+                "recipient": "Client CVAT",
+                "output_path": "s3://cvat",
+                "cl12_override_reason": override_text,
+            },
+            format="json",
+        )
+        self.assertEqual(res_ok.status_code, 201, res_ok.data)
+        self.assertEqual(res_ok.data["note"], f"[CL12 override] {override_text}")
+        log = ActivityLog.objects.filter(project=self.f.project, action="batch.deliver", target_id=b_cvat.id).latest(
+            "id"
+        )
+        assert log.after is not None
+        self.assertEqual(log.after["cl12_override_reason"], override_text)
+
+        # PUT update without cl12_override_reason still succeeds cleanly
+        res_put = self.pm.put(
+            self.f.url(f"deliveries/{res_ok.data['id']}/"),
+            {"recipient": "Client CVAT v2", "output_path": "s3://cvat-v2", "note": res_ok.data["note"]},
+            format="json",
+        )
+        self.assertEqual(res_put.status_code, 200, res_put.data)
+
+        # 3. CVAT override with explicit note preserves the PM's note while auditing override reason
+        b_cvat2 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-Cvat-ExplicitNote")
+        j_c3 = self.f.job(
+            batch=b_cvat2, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10, cvat_job_id=9603
+        )
+        s_c3 = ensure_qc2_sample(j_c3)
+        assert s_c3 is not None
+        s_c3.result = AuditSample.Result.PASS
+        s_c3.checked_object_count = None
+        s_c3.reviewed_by = self.f.qc2
+        s_c3.reviewed_at = now
+        s_c3.save(update_fields=["result", "checked_object_count", "reviewed_by", "reviewed_at"])
+        j_c3.status = JobStatus.APPROVED
+        j_c3.save(update_fields=["status"])
+
+        res_explicit = self.pm.post(
+            self.f.url("deliveries/"),
+            {
+                "batch": b_cvat2.id,
+                "recipient": "Client 2",
+                "output_path": "s3://cvat2",
+                "note": "Ghi chú bàn giao riêng",
+                "cl12_override_reason": "Đã xác nhận ngoại lệ cùng khách hàng",
+            },
+            format="json",
+        )
+        self.assertEqual(res_explicit.status_code, 201, res_explicit.data)
+        self.assertEqual(res_explicit.data["note"], "Ghi chú bàn giao riêng")
+        log2 = ActivityLog.objects.filter(project=self.f.project, action="batch.deliver", target_id=b_cvat2.id).latest(
+            "id"
+        )
+        assert log2.after is not None
+        self.assertEqual(log2.after["cl12_override_reason"], "Đã xác nhận ngoại lệ cùng khách hàng")

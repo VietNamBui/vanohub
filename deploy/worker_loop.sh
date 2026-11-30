@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Lightweight scheduler loop for CVAT assignee outbox draining and periodic CVAT sync.
 # Uses PostgreSQL advisory locks inside management commands so overlapping runs are safe.
-OUTBOX_INTERVAL="${OUTBOX_INTERVAL_SECONDS:-60}"
+OUTBOX_INTERVAL="${OUTBOX_INTERVAL_SECONDS:-10}"
 SYNC_INTERVAL="${CVAT_SYNC_INTERVAL_SECONDS:-300}"
 SYNC_COUNT_OBJECTS="${CVAT_SYNC_COUNT_OBJECTS:-false}"
 

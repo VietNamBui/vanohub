@@ -752,6 +752,7 @@ class AssigneePushTests(TestCase):
         push_assignees([job])
         self.assertEqual(FakeCvatClient.pushed, [(6, 22)])
 
+    @override_settings(CVAT_OUTBOX_ON_COMMIT_LIMIT=20)
     def test_pm_assignment_pushes_after_commit(self):
         job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=7)
         with self.captureOnCommitCallbacks(execute=True):
@@ -763,6 +764,7 @@ class AssigneePushTests(TestCase):
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(FakeCvatClient.pushed, [(7, 11)])
 
+    @override_settings(CVAT_OUTBOX_ON_COMMIT_LIMIT=20)
     def test_assignment_succeeds_even_if_cvat_is_down(self):
         job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=8)
         with (
@@ -777,6 +779,58 @@ class AssigneePushTests(TestCase):
         self.assertEqual(response.status_code, 200)
         job.refresh_from_db()
         self.assertEqual((job.annotator, job.cvat_assignee_id), (self.f.ann1, None))
+
+    def test_default_outbox_on_commit_limit_zero_enqueues_without_inline_drain_while_link_and_org_sync_stay_sync(
+        self,
+    ) -> None:
+        self.assertEqual(settings.CVAT_OUTBOX_ON_COMMIT_LIMIT, 0)
+        job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=77)
+        with (
+            patch("cvat_integration.assignee.drain_cvat_outbox_quietly") as mock_drain,
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.f.client(self.f.pm).post(
+                self.f.url(f"jobs/{job.id}/assign/"),
+                {"annotator": self.f.ann1.id},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 200, response.data)
+        mock_drain.assert_not_called()
+        self.assertEqual(FakeCvatClient.pushed, [])
+        row = CvatAssigneeOutbox.objects.get(job=job)
+        self.assertEqual(row.status, CvatAssigneeOutbox.Status.PENDING)
+        self.assertEqual(row.target_holder_id, self.f.ann1.pk)
+        self.assertEqual(row.target_cvat_user_id, 11)
+
+        # Synchronous push_assignees remains active on POST /api/cvat/link/ even when ON_COMMIT_LIMIT == 0.
+        job_link = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann2, cvat_job_id=78)
+        with (
+            patch("cvat_integration.views.CvatClient", FakeCvatClient),
+            patch("cvat_integration.views.sync_organizations_quietly", return_value={"created": []}),
+            patch("cvat_integration.views.ensure_user_in_orgs", return_value={"added": [], "warnings": []}),
+        ):
+            link_res = self.f.client(self.f.ann2).post("/api/cvat/link/", {"token": "tok-other"}, format="json")
+        self.assertEqual(link_res.status_code, 200, link_res.data)
+        self.assertEqual(link_res.data["sync"], {"pushed": 1, "error": None})
+        self.assertEqual(FakeCvatClient.pushed, [(78, 99)])
+        job_link.refresh_from_db()
+        self.assertEqual(job_link.cvat_assignee_id, 99)
+
+        # Synchronous push_assignees remains active on sync_organization even when ON_COMMIT_LIMIT == 0.
+        self.f.project.cvat_org_id = 7
+        self.f.project.cvat_org_slug = "acme"
+        self.f.project.save(update_fields=["cvat_org_id", "cvat_org_slug"])
+        self.f.dataset.cvat_project_id = 900
+        self.f.dataset.save(update_fields=["cvat_project_id"])
+        self.f.batch.cvat_task_id = 5
+        self.f.batch.save(update_fields=["cvat_task_id"])
+        self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, cvat_job_id=79)
+        sync_client = _FakeSyncClient(
+            [{"id": 79, "stage": "annotation", "state": "in progress"}],
+            memberships={7: [{"user": {"id": 11}, "is_active": True}, {"user": {"id": 99}, "is_active": True}]},
+        )
+        sync.sync_organization(self.f.project, self.f.pm, client=sync_client, cooldown_seconds=0)
+        self.assertIn((79, 11), sync_client.pushed)
 
 
 class FakeOrgCvat:

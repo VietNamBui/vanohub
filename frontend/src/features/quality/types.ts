@@ -155,6 +155,8 @@ export interface AuditSample {
   frames: number[]
   rework_round: number
   checked_object_count: number | null
+  reviewed_cvat_updated_at?: string | null
+  annotation_modified_after_review?: boolean
   auditor: UserBrief | null
   result: 'pending' | 'pass' | 'reject'
   created_at: string
@@ -274,8 +276,8 @@ export interface KpiProgress {
   actual: number
   target: number | null
   achievement_pct: number | null
-  shortfall: number
-  surplus: number
+  shortfall: number | null
+  surplus: number | null
 }
 
 export interface Qc1EscapeError {

@@ -90,8 +90,10 @@ class DashboardView(ProjectScopedViewMixin, APIView):
         jobs = Job.objects.filter(project=project)
         done = jobs.filter(status__in=DONE_STATUSES)
         overdue = jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES)
+        elapsed_today = max(now - today, timedelta(0))
+        yesterday_pace_end = min(yesterday + elapsed_today, today)
         out_today = credited_objects(project, today, now + timedelta(seconds=1))
-        out_yesterday = credited_objects(project, yesterday, today)
+        out_yesterday = credited_objects(project, yesterday, yesterday_pace_end)
 
         tasks: list[dict[str, Any]] = []
         for batch in (
