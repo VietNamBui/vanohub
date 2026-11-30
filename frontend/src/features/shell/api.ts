@@ -40,7 +40,6 @@ export interface Alert {
       | 'qc1_job'
       | 'qc2_audit'
       | 'qc2_audits'
-      | 'announcements'
       | 'dashboard'
     id?: number | null
     task?: number | null
@@ -90,8 +89,6 @@ export function alertPath(alert: Alert): string {
       return link.id ? `qc2/audits/${link.id}${link.sample ? `?sample=${link.sample}` : ''}` : 'qc2/audits'
     case 'qc2_audits':
       return 'qc2/audits'
-    case 'announcements':
-      return 'announcements'
     case 'dashboard':
     default:
       return 'dashboard'

@@ -4,13 +4,10 @@ from typing import Any
 from django.db import transaction
 from django.db.models import Case, Exists, F, IntegerField, OuterRef, Prefetch, Q, When
 from django.utils import timezone
-from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import extend_schema
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from accounts.datetime_utils import (
     PG_INT32_MAX,
@@ -510,38 +507,3 @@ class AnnotatorRequestViewSet(
         )
         fresh = self._base_queryset().get(pk=req.pk)
         return Response(AnnotatorRequestSerializer(fresh).data)
-
-
-@extend_schema(responses={200: OpenApiTypes.OBJECT})
-class AnnotatorQuickSearchView(ProjectScopedViewMixin, APIView):
-    """GET /api/projects/{id}/annotator/search/?q=... — Tìm kiếm nhanh (⌘K) trong phạm vi job của Annotator."""
-
-    required_capabilities = {"*": Cap.ANNOTATE_JOBS}
-
-    def get(self, request, project_id):
-        q = (request.query_params.get("q") or "").strip()
-        qs = order_by_db06_priority(
-            Job.objects.filter(project=self.project, annotator=request.user).select_related("batch")
-        )
-        if q:
-            cond = Q(name__icontains=q) | Q(batch__name__icontains=q)
-            if q.isdigit():
-                num = int(q)
-                if num <= PG_INT32_MAX:
-                    cond |= Q(cvat_job_id=num) | Q(pk=num)
-            qs = qs.filter(cond)
-        jobs = list(qs[:8])
-        return Response({
-            "jobs": [
-                {
-                    "id": j.id,
-                    "name": j.name,
-                    "batch_name": j.batch.name,
-                    "status": j.status,
-                    "status_label": j.get_status_display(),
-                    "rework_round": j.rework_round,
-                    "progress_percent": j.progress_percent,
-                }
-                for j in jobs
-            ]
-        })

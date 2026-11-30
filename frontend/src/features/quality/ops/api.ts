@@ -22,20 +22,8 @@ export interface AuditDetail extends AuditRow {
   samples: { id: number; job: number; code: string; task: number; frames: number[]; result: 'pending' | 'pass' | 'reject'; reason: string; auditor: UserBrief | null }[]
 }
 
-export interface CreateAuditInput {
-  scope: 'task' | 'job'
-  tasks?: number[]
-  jobs?: number[]
-  rate: number
-  auditor: number
-}
-
 const p = (orgId: number, path: string) => `/projects/${orgId}/${path}`
 
 export const listAudits = async (orgId: number, f: QualityFilters) =>
   (await apiClient.get<AuditRow[]>(p(orgId, 'audits/'), { params: cleanParams({ ...f }) })).data
 export const getAudit = async (orgId: number, id: number) => (await apiClient.get<AuditDetail>(p(orgId, `audits/${id}/`))).data
-export const createAudit = async (orgId: number, input: CreateAuditInput) =>
-  (await apiClient.post<AuditRow[]>(p(orgId, 'audits/'), input)).data
-export const reopenAudit = async (orgId: number, id: number) => (await apiClient.post<AuditRow>(p(orgId, `audits/${id}/reopen/`))).data
-export const raiseAuditRate = async (orgId: number, id: number) => (await apiClient.post<AuditRow>(p(orgId, `audits/${id}/raise-rate/`))).data

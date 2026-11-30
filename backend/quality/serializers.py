@@ -6,7 +6,6 @@ from rest_framework import serializers
 from accounts.datetime_utils import PG_INT32_MAX, RFC3339DateTimeField
 from accounts.serializers import ModelMetaBase, UserBriefSerializer
 from jobs.models import Job, ReworkScope
-from projects.models import SamplingMethod, StratifyBy
 
 from .models import Audit, AuditSample, ErrorCategory, ErrorVerdict, JobIssue, ReviewError, Severity
 
@@ -350,31 +349,6 @@ class AuditDetailSerializer(AuditSerializer):
                 }
             )
         return rows
-
-
-class CreateAuditSerializer(serializers.Serializer):
-    scope = serializers.ChoiceField(choices=Audit.Scope.choices)
-    tasks = serializers.ListField(
-        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
-        required=False,
-        default=list,
-    )
-    jobs = serializers.ListField(
-        child=serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX),
-        required=False,
-        default=list,
-    )
-    rate = serializers.IntegerField(min_value=10, max_value=100)
-    auditor = serializers.IntegerField(min_value=1, max_value=PG_INT32_MAX)
-    method = serializers.ChoiceField(choices=SamplingMethod.choices, required=False, allow_blank=True, default="")
-    stratify_by = serializers.ChoiceField(choices=StratifyBy.choices, required=False, allow_blank=True, default="")
-
-    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
-        if attrs["scope"] == Audit.Scope.TASK and not attrs["tasks"]:
-            raise serializers.ValidationError("Chọn ít nhất một task.")
-        if attrs["scope"] == Audit.Scope.JOB and not attrs["jobs"]:
-            raise serializers.ValidationError("Chọn ít nhất một job.")
-        return attrs
 
 
 _INVALID_CATEGORY_MSG = "Loại lỗi không hợp lệ hoặc không thuộc dự án này."

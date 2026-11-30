@@ -759,9 +759,6 @@ def sync_organization(
             project.cvat_synced_at = now
             project.save(update_fields=["cvat_synced_at", "updated_at"])
 
-        from ..workflow import lock_overdue_jobs
-
-        summary["jobs_locked"] = len(lock_overdue_jobs(project, actor))
         summary["assignees_adopted"] = assignee_ctx.adopted_count
         summary["preserved_unlinked_assignees"] = len(assignee_ctx.preserved_unlinked_job_ids)
         summary["assignee_conflicts"] = assignee_ctx.conflicts

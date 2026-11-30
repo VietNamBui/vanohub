@@ -12,7 +12,6 @@ router.register(f"{P}/datasets", views.DatasetViewSet, basename="dataset")
 router.register(f"{P}/batches", views.BatchViewSet, basename="batch")
 router.register(f"{P}/deliveries", views.DeliveryViewSet, basename="delivery")
 router.register(f"{P}/activity", views.ActivityLogViewSet, basename="activity")
-router.register(f"{P}/announcements", views.AnnouncementViewSet, basename="announcement")
 router.register(f"{P}/guidelines", views.GuidelineViewSet, basename="guideline")
 
 urlpatterns = [

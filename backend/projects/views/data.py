@@ -16,9 +16,6 @@ from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from analytics.kpi import evaluate_batch_delivery_cl12
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.client import CvatError, sanitize_cvat_gateway_error
-from cvat_integration.sync import dataset_labels
-from cvat_integration.workflow import sync_if_stale
 from jobs.models import OPEN_STATUSES, Job, JobStatus
 from quality.issues import acceptance_blocking_batch_ids, acceptance_blocking_issues_for_jobs
 from quality.models import AuditSample
@@ -81,10 +78,6 @@ class DatasetViewSet(
 
     serializer_class = DatasetSerializer
     required_capabilities = {"list": Cap.VIEW_JOBS, "retrieve": Cap.VIEW_JOBS, "*": Cap.MANAGE_DATA}
-
-    def list(self, request, *args, **kwargs):
-        sync_if_stale(self.project, request.user)
-        return super().list(request, *args, **kwargs)
 
     def _base_queryset(self):
         return Dataset.objects.filter(project=self.project).annotate(
@@ -204,17 +197,6 @@ class DatasetViewSet(
                     after=after_changes,
                 )
 
-    @action(detail=True)
-    def labels(self, request, project_id, pk=None):
-        """Bộ nhãn của CVAT project (đặt trên CVAT) — chỉ đọc."""
-        dataset = self.get_object()
-        if not dataset.cvat_project_id:
-            return Response({"labels": [], "detail": "Project này không gắn CVAT."})
-        try:
-            return Response({"labels": dataset_labels(dataset)})
-        except CvatError as exc:
-            return Response({"labels": [], "detail": sanitize_cvat_gateway_error(exc)})
-
     def _set_dataset_status(self, request, pk, new_status, action_name):
         try:
             dataset_pk = parse_int_param(pk, "pk")
@@ -278,10 +260,6 @@ class BatchViewSet(
         "confirm_qc2": Cap.MANAGE_DATA,
         "*": Cap.MANAGE_DATA,
     }
-
-    def list(self, request, *args, **kwargs):
-        sync_if_stale(self.project, request.user)
-        return super().list(request, *args, **kwargs)
 
     def _base_queryset(self):
         done = [JobStatus.APPROVED, JobStatus.DELIVERED]

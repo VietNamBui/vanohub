@@ -14,7 +14,6 @@ router.register(
 
 urlpatterns = [
     path("projects/<int:project_id>/job-queue/", views.JobQueueView.as_view(), name="job-queue"),
-    path("projects/<int:project_id>/annotator/search/", views.AnnotatorQuickSearchView.as_view(), name="annotator-search"),
     path("projects/<int:project_id>/my/jobs/", views.MyJobsView.as_view(), name="my-jobs"),
     path("projects/<int:project_id>/my/jobs/<int:pk>/", views.MyJobDetailView.as_view(), name="my-job-detail"),
     path("projects/<int:project_id>/my/jobs/<int:pk>/start/", views.MyJobStartView.as_view(), name="my-job-start"),

@@ -100,10 +100,9 @@ class Qc2ReviewTests(TestCase):
         assert sample is not None
         self.sample = sample
 
-    def test_audits_create_validates_capability_and_payload(self) -> None:
+    def test_audits_endpoint_is_read_only(self) -> None:
         self.assertEqual(self.qc2.post(self.f.url("audits/"), {}, format="json").status_code, 403)
-        bad = self.pm.post(self.f.url("audits/"), {"batch": self.f.batch.id}, format="json")
-        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(self.pm.post(self.f.url("audits/"), {"batch": self.f.batch.id}, format="json").status_code, 405)
         listed = self.pm.get(self.f.url("audits/")).data
         self.assertEqual((len(listed), listed[0]["sample_count"]), (1, 1))
 
@@ -274,48 +273,6 @@ class DeletionRulesTests(TestCase):
     def test_project_with_review_errors_can_be_deleted(self) -> None:
         self.f.project.delete()
         self.assertFalse(ReviewError.objects.exists())
-
-
-class Qc2ScreensTests(TestCase):
-    """Mọi tài khoản QC2 có Tổng quan (số liệu của mình). Quy tắc QC2 (tỉ lệ frame) chỉ PM xem."""
-
-    def setUp(self) -> None:
-        self.f = ProjectFixture()
-        self.jobs = [self.f.job(frame_count=10) for _ in range(3)]
-        self.samples = [ensure_qc2_sample(job) for job in self.jobs]
-        self.pm = self.f.client(self.f.pm)
-        self.qc2 = self.f.client(self.f.qc2)
-
-    def test_qc2_only_sees_own_dashboard_but_no_strategy(self) -> None:
-        summary = self.qc2.get(self.f.url("qc2-summary/"))
-        self.assertEqual(summary.status_code, 200)
-        self.assertEqual(summary.data["scope"], "mine")
-        self.assertEqual(self.qc2.get(self.f.url("audit-strategy/")).status_code, 403)
-
-    def test_pm_strategy_with_history_and_stats(self) -> None:
-        self.pm.patch(self.f.url("settings/"), {"sampling_rate": 30}, format="json")
-        data = self.pm.get(self.f.url("audit-strategy/")).data
-        self.assertTrue(data["can_edit"])
-        self.assertEqual(data["sampling_rate"], 30)
-        self.assertEqual(data["history"][0]["after"], {"sampling_rate": 30})
-        self.assertEqual(data["stats"]["pending"], 3)
-
-    def test_pm_summary_has_kpi_comparison_trend_and_pending_definition_metrics(self) -> None:
-        sample0 = self.samples[0]
-        assert sample0 is not None
-        self.qc2.post(self.f.url(f"audit-samples/{sample0.id}/pass/"), {}, format="json")
-        data = self.pm.get(self.f.url("qc2-summary/?period=week")).data
-        self.assertEqual(data["kpi"]["current"]["passed"], 1)
-        self.assertEqual(data["kpi"]["previous"]["audited"], 0)
-        self.assertEqual(len(data["trend"]), 7)
-        self.assertEqual(data["trend"][-1]["audited"], 1)
-        self.assertEqual(data["audit_speed"]["status"], "pending_definition")
-        self.assertEqual(data["error_percent_in_job"]["status"], "pending_definition")
-        self.assertIsNone(data["error_percent_in_job"]["value"])
-        self.assertEqual(data["quality_cl"]["status"], "pending_definition")
-        self.assertIsNone(data["quality_cl"]["value"])
-        self.assertEqual(data["defect_rate_by_severity"]["status"], "pending_definition")
-        self.assertIsNone(data["defect_rate_by_severity"]["value"])
 
 
 class Qc1WorkflowTests(TestCase):

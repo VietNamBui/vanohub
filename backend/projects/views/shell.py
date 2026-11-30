@@ -51,8 +51,6 @@ def _notification_alert_link(
         if prefix == "qc2" or not can_view_jobs:
             return {"type": "qc2_audit", "id": audit_id}
         return {"type": "audit", "id": audit_id}
-    if "/announcements" in url:
-        return {"type": "announcements"}
     if ("/annotator/jobs/" in url or "/anno/jobs" in url) and can_annotate:
         return {"type": "my_job", "id": notif.job_id}
     if "/qc1/" in url and can_qc1:

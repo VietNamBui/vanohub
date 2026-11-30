@@ -23,7 +23,6 @@ from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
 from cvat_integration.assignee import pending_samples_prefetch, schedule_assignee_push
 from cvat_integration.models import CvatAssigneeOutbox
-from cvat_integration.workflow import sync_if_stale
 from projects.models import ActivityLog, Batch, Dataset, DataStatus, Delivery, UserNotification
 from projects.notifications import (
     notify_assigned,
@@ -47,7 +46,6 @@ from ..serializers import (
     AssignQc2Serializer,
     AssignSerializer,
     AutoAssignSerializer,
-    BulkDeadlineSerializer,
     BulkMoveBatchSerializer,
     BulkSerializer,
     DeadlineSerializer,
@@ -98,10 +96,6 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
 
     def get_serializer_class(self) -> Any:
         return JobDetailSerializer if self.action == "retrieve" else JobSerializer
-
-    def list(self, request: Any, *args: Any, **kwargs: Any) -> Response:
-        sync_if_stale(self.project, request.user)
-        return super().list(request, *args, **kwargs)
 
     def get_queryset(self) -> Any:
         queryset = _management_job_queryset(self.project)
@@ -316,20 +310,6 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         )
         return Response(result)
 
-    @action(detail=False, methods=["post"], url_path="bulk-deadline")
-    def bulk_deadline(self, request, project_id):
-        data = validated_dict(BulkDeadlineSerializer(data=request.data))
-        with transaction.atomic():
-            jobs = list(
-                Job.objects.select_for_update(of=("self",))
-                .select_related("batch", "dataset", "project", "annotator", "qc1_reviewer")
-                .filter(project=self.project, pk__in=data["ids"])
-                .order_by("id")
-            )
-            for job in jobs:
-                set_job_deadline(job, data["deadline"], data["note"], request.user, self.project)
-        return Response({"updated": len(jobs)})
-
     @action(detail=False, methods=["post"], url_path="bulk-move-batch")
     def bulk_move_batch(self, request, project_id):
         """Chuyển hàng loạt job nội bộ sang một task đích trong cùng organization (chặn job liên kết CVAT)."""
@@ -491,7 +471,6 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
     @action(detail=False, url_path="qc2-queue")
     def qc2_queue(self, request: Any, project_id: Any) -> Response:
         """Hàng 'Chờ QC2': job đã qua QC1 nhưng chưa có người QC2 được giao."""
-        sync_if_stale(self.project, request.user)
         assigned = AuditSample.objects.filter(result=AuditSample.Result.PENDING, auditor__isnull=False).values("job_id")
         jobs = (
             _management_job_queryset(self.project)

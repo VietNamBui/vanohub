@@ -22,16 +22,10 @@ export const updateErrorRule = async (orgId: number, id: number, data: Partial<E
   (await apiClient.patch<ErrorRule>(p(orgId, `error-categories/${id}/`), data)).data
 export const deleteErrorRule = async (orgId: number, id: number) => { await apiClient.delete(p(orgId, `error-categories/${id}/`)) }
 
-export const setProjectOverride = async (orgId: number, datasetId: number, rate: number | null) =>
-  (await apiClient.patch(p(orgId, `datasets/${datasetId}/`), { sampling_rate_override: rate })).data
-
 export const remindCvatLink = async (orgId: number, userId: number) =>
   (await apiClient.post<{ sent_to: string }>(p(orgId, `members/${userId}/remind-cvat/`))).data
 
-export const createOrganization = async (data: { name: string; data_type: string; description: string }) =>
-  (await apiClient.post<{ id: number; name: string; slug: string; warning: string | null }>('/cvat/organizations/', data, { timeout: 60_000 })).data
-
-export const updateProfile = async (data: { first_name?: string; last_name?: string; email?: string; notify_prefs?: Record<string, boolean> }) =>
-  (await apiClient.patch<CurrentUser & { notify_prefs: Record<string, boolean> }>('/auth/me/', data)).data
+export const updateProfile = async (data: { first_name?: string; last_name?: string; email?: string }) =>
+  (await apiClient.patch<CurrentUser>('/auth/me/', data)).data
 
 export const DATA_TYPES = ['Cuboid 3D', 'Bounding box 2D', 'Polygon / Segmentation', 'Điểm landmark', 'Polyline / Lane', 'Phân loại ảnh']

@@ -4,7 +4,6 @@ import type { Job, JobDetail, ReworkScope } from '../jobs/types'
 import type {
   Audit,
   AuditSample,
-  AuditStrategy,
   ErrorCategory,
   ErrorCategoryInput,
   ErrorInput,
@@ -85,9 +84,6 @@ export const assignSampleAuditor = async (projectId: number, sampleId: number, a
 
 export const getQc2Summary = async (projectId: number, period: string, scope?: 'mine') =>
   (await apiClient.get<Qc2Summary>(p(projectId, 'qc2-summary/'), { params: cleanParams({ period, scope }) })).data
-
-export const getAuditStrategy = async (projectId: number) =>
-  (await apiClient.get<AuditStrategy>(p(projectId, 'audit-strategy/'))).data
 
 // --- Level 1 QC (QC1) ---
 export const listQc1Jobs = async (

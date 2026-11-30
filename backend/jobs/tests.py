@@ -58,33 +58,31 @@ class JobManagementTests(TestCase):
         delivered.save(update_fields=["is_locked"])
         self.assertEqual(self.pm.post(self.f.url(f"jobs/{delivered.id}/unlock/"), {}, format="json").status_code, 400)
 
-    def test_bulk_deadline_and_overdue_filter_and_note_required_on_change(self):
+    def test_overdue_filter_and_note_required_on_deadline_change(self):
         other = self.f.job(status=JobStatus.PENDING_QC1)
         past = (timezone.now() - timedelta(hours=1)).isoformat()
-        body = {"ids": [self.job.id, other.id], "deadline": past}
-        self.assertEqual(self.pm.post(self.f.url("jobs/bulk-deadline/"), body, format="json").status_code, 200)
+        self.assertEqual(
+            self.pm.post(self.f.url(f"jobs/{self.job.id}/deadline/"), {"deadline": past}, format="json").status_code,
+            200,
+        )
+        self.assertEqual(
+            self.pm.post(self.f.url(f"jobs/{other.id}/deadline/"), {"deadline": past}, format="json").status_code,
+            200,
+        )
         self.assertEqual(self.pm.get(self.f.url("jobs/?overdue=1")).data["count"], 2)
 
-        # Thay đổi deadline đã đặt mà không ghi lý do (note) → 400 trên cả single & bulk
+        # Thay đổi deadline đã đặt mà không ghi lý do (note) → 400
         new_dl = (timezone.now() + timedelta(days=2)).isoformat()
         self.assertEqual(
             self.pm.post(self.f.url(f"jobs/{self.job.id}/deadline/"), {"deadline": new_dl}, format="json").status_code,
             400,
         )
-        self.assertEqual(
-            self.pm.post(
-                self.f.url("jobs/bulk-deadline/"),
-                {"ids": [self.job.id, other.id], "deadline": new_dl, "note": "   "},
-                format="json",
-            ).status_code,
-            400,
-        )
-        ok_bulk = self.pm.post(
-            self.f.url("jobs/bulk-deadline/"),
-            {"ids": [self.job.id, other.id], "deadline": new_dl, "note": "Khách hàng gia hạn"},
+        ok = self.pm.post(
+            self.f.url(f"jobs/{self.job.id}/deadline/"),
+            {"deadline": new_dl, "note": "Khách hàng gia hạn"},
             format="json",
         )
-        self.assertEqual(ok_bulk.status_code, 200, ok_bulk.data)
+        self.assertEqual(ok.status_code, 200, ok.data)
 
     def test_deadline_enforces_strict_rfc3339_and_normalizes_to_utc(self):
         ok = self.pm.post(
@@ -570,10 +568,6 @@ class AnnotatorWorkflowTests(TestCase):
         mark = self.ann1.post(self.f.url("notifications/mark-read/"), {}, format="json")
         self.assertEqual(mark.status_code, 200)
 
-        search = self.ann1.get(self.f.url(f"annotator/search/?q={self.job_mine.name}"))
-        self.assertEqual(search.status_code, 200)
-        self.assertEqual([j["id"] for j in search.data["jobs"]], [self.job_mine.id])
-
     def test_escalation_warn_only_policy_bulk_move_batch_and_team_claim_scoping(self):
         # warn_only cho phép annotator tiếp tục sửa dù is_escalated=True
         self.f.project.escalation_policy = EscalationPolicy.WARN_ONLY
@@ -760,7 +754,6 @@ class JobHardeningAndSecurityTests(TestCase):
         giant = "999999999999999999999"
         self.assertEqual(self.pm.get(self.f.url(f"jobs/?search={giant}")).status_code, 200)
         self.assertEqual(self.ann1.get(self.f.url(f"annotator/jobs/?search={giant}")).status_code, 200)
-        self.assertEqual(self.ann1.get(self.f.url(f"annotator/search/?q={giant}")).status_code, 200)
 
         over = self.ann1.post(
             self.f.url(f"annotator/jobs/{j_soon_active.id}/submit/"),
@@ -1588,24 +1581,6 @@ class Hardening74c2d30RegressionTests(TestCase):
         ]
         self.assertEqual(len(lookup_queries), 1)
         self.assertIn("IN (", lookup_queries[0])
-
-        # bulk_deadline should not N+1 fetch annotator/qc1_reviewer users per job
-        j1 = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
-        j2 = self.f.job(status=JobStatus.ANNOTATING, annotator=self.f.ann2, qc1_reviewer=self.f.qc1)
-        new_dl = (timezone.now() + timedelta(days=2)).isoformat()
-        with CaptureQueriesContext(connection) as ctx_bulk:
-            res_bulk = self.pm.post(
-                self.f.url("jobs/bulk-deadline/"),
-                {"ids": [j1.id, j2.id], "deadline": new_dl, "note": "Cập nhật đồng loạt"},
-                format="json",
-            )
-        self.assertEqual(res_bulk.status_code, 200, res_bulk.data)
-        per_user_lookups = [
-            q["sql"]
-            for q in ctx_bulk.captured_queries
-            if 'FROM "accounts_user"' in q["sql"] and 'WHERE "accounts_user"."id" =' in q["sql"]
-        ]
-        self.assertEqual(per_user_lookups, [])
 
 
 class TrackB4ACvatSyncAndWorkStartTests(TestCase):

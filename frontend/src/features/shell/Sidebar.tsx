@@ -84,7 +84,6 @@ const MENU: Group[] = [
       { to: 'config/audit', label: 'Audit', cap: 'manage_settings' },
       { to: 'config/errors', label: 'Danh mục lỗi', cap: 'manage_quality_catalog' },
       { to: 'config/cvat', label: 'Tích hợp CVAT', cap: 'manage_team' },
-      { to: 'announcements', label: 'Lịch sử thông báo', cap: 'view_dashboard' },
       { to: 'activity', label: 'Nhật ký hoạt động', cap: 'view_activity' },
     ],
   },

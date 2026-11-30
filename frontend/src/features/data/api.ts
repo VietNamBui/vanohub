@@ -25,7 +25,7 @@ export const getDataTask = async (orgId: number, taskId: number) =>
 export const updateDataTask = async (
   orgId: number,
   taskId: number,
-  data: Partial<Pick<DataTask, 'deadline' | 'team' | 'auto_lock_overdue' | 'priority' | 'assigned_at'>>,
+  data: Partial<Pick<DataTask, 'deadline' | 'team' | 'priority' | 'assigned_at'>>,
 ) => (await apiClient.patch<DataTask>(p(orgId, `batches/${taskId}/`), data)).data
 
 export const confirmBatchQc2 = async (orgId: number, batchId: number, note = '') =>

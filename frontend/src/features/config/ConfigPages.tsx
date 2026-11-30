@@ -8,7 +8,6 @@ import {
   Badge, Button, CancelButton, Card, EmptyRow, ErrorBox, Field, Input, Loading, Modal, Notice, PageHeader, Person, Segmented, Select, Table, Td, Th, Toggle,
 } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
-import { listDataProjects } from '../data/api'
 import { listOrgMembers } from '../people/api'
 import { PositionBadges } from '../people/components'
 import {
@@ -18,7 +17,7 @@ import {
 import { useProject } from '../projects/projectContext'
 import type { ProjectSettings } from '../projects/types'
 import {
-  createErrorRule, createOrganization, DATA_TYPES, deleteErrorRule, listErrorRules, remindCvatLink, setProjectOverride,
+  createErrorRule, DATA_TYPES, deleteErrorRule, listErrorRules, remindCvatLink,
   updateErrorRule, type ErrorRule,
 } from './api'
 import { toast } from '../../shared/ui/toast'
@@ -72,7 +71,6 @@ export function GeneralPage() {
   const s = useSettingsDraft()
   const { projectId: orgId, project, reload } = useProject()
   const orgs = useRequest('orgs', listProjects)
-  const [creating, setCreating] = useState(false)
   const [deadlineDraft, setDeadlineDraft] = useState<string | null>(null)
   const { run: runProjectSave, pending: savingProject } = useAction()
   const v = s.value
@@ -121,7 +119,7 @@ export function GeneralPage() {
                   </Field>
                 </div>
               </Card>
-              <Card title="Organization quản lý" extra={<Button icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>Tạo Organization</Button>}>
+              <Card title="Organization quản lý">
                 <Table>
                   <thead><tr><Th>Tên</Th><Th>Loại dữ liệu</Th><Th className="text-right">Thành viên</Th></tr></thead>
                   <tbody>
@@ -153,74 +151,22 @@ export function GeneralPage() {
             </Card>
             <Card title="Thông báo cho PM">
               <Table>
-                <thead><tr><Th>Sự kiện</Th><Th className="w-28 text-center">Trong app</Th><Th className="w-28 text-center">Email</Th></tr></thead>
+                <thead><tr><Th>Sự kiện</Th><Th className="w-28 text-center">Trong app</Th></tr></thead>
                 <tbody>
                   {Object.entries(v.notifications ?? {}).map(([key, pref]) => (
                     <tr key={key}>
                       <Td>{pref.label}</Td>
                       <Td className="text-center"><Toggle label={`${pref.label} trong app`} checked={pref.app}
                                                           onChange={(on) => s.set('notifications', { ...(v.notifications ?? {}), [key]: { ...pref, app: on } })} /></Td>
-                      <Td className="text-center"><Toggle label={`${pref.label} qua email`} checked={pref.email}
-                                                          onChange={(on) => s.set('notifications', { ...(v.notifications ?? {}), [key]: { ...pref, email: on } })} /></Td>
                     </tr>
                   ))}
                 </tbody>
               </Table>
-              <p className="mt-3 text-xs text-[#6B6B6B]">Email gửi cho PM có email, qua lệnh <code>python manage.py send_alert_emails</code> chạy định kỳ.</p>
             </Card>
           </div>
         )}
       </State>
-      {creating && <CreateOrgDialog onClose={() => setCreating(false)} onDone={() => { setCreating(false); orgs.retry() }} />}
     </>
-  )
-}
-
-function CreateOrgDialog({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const [name, setName] = useState('')
-  const [dataType, setDataType] = useState('')
-  const [description, setDescription] = useState('')
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [warning, setWarning] = useState<string | null>(null)
-
-  async function submit() {
-    if (!name.trim()) return setError('Nhập tên Organization.')
-    setPending(true)
-    setError(null)
-    try {
-      const result = await createOrganization({ name: name.trim(), data_type: dataType, description })
-      if (result.warning) setWarning(result.warning)
-      else { toast.success('Đã tạo organization', name.trim()); onDone() }
-    } catch (e) {
-      setError(getErrorMessage(e))
-    } finally {
-      setPending(false)
-    }
-  }
-
-  return (
-    <Modal title="Tạo Organization" onClose={warning ? onDone : onClose}
-           footer={warning ? <Button variant="primary" onClick={onDone}>Đóng</Button>
-             : <><CancelButton /><Button variant="primary" onClick={submit} disabled={pending}>Tạo Organization</Button></>}>
-      {warning ? <Notice tone="orange">Đã tạo organization. {warning}</Notice> : (
-        <div className="space-y-5">
-          <Field label="Tên Organization"><Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Nhập tên Organization" autoFocus /></Field>
-          <Field label="Loại dữ liệu">
-            <Select value={dataType} onChange={(e) => setDataType(e.target.value)}>
-              <option value="">Chọn loại dữ liệu</option>
-              {DATA_TYPES.map((t) => <option key={t}>{t}</option>)}
-            </Select>
-          </Field>
-          <Field label="Mô tả">
-            <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={3} placeholder="Nhập mô tả (không bắt buộc)"
-                      className="w-full rounded-xl border border-[#E3E2E3] p-3 text-sm outline-none focus:border-[#1570EF]" />
-          </Field>
-          <p className="text-xs text-[#6B6B6B]">Organization được tạo trên CVAT; tài khoản CVAT đã liên kết của bạn được thêm làm Maintainer (= PM).</p>
-          {error && <Notice tone="pink">{error}</Notice>}
-        </div>
-      )}
-    </Modal>
   )
 }
 
@@ -251,8 +197,7 @@ export function KpiPage() {
               </div>
             </Card>
             <Card title="Ngưỡng tự động">
-              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-                <NumberField label="Tự khoá Job quá hạn sau" unit="giờ" hint="Chỉ với task bật Tự khoá" value={v.auto_lock_after_hours ?? 0} onChange={(n) => s.set('auto_lock_after_hours', n)} />
+              <div className="grid gap-4 md:grid-cols-3">
                 <NumberField label='Audit "Không đạt" khi tỉ lệ lỗi >' unit="%" max={100} value={v.audit_fail_error_rate ?? 0} onChange={(n) => s.set('audit_fail_error_rate', n)} />
                 <NumberField label="Cảnh báo khi bị trả về ≥" unit="lần/job" min={1} value={v.max_rework_rounds} onChange={(n) => s.set('max_rework_rounds', n)} />
                 <NumberField label="Quá tải khi giữ ≥" unit="job" min={1} value={v.overload_job_threshold ?? 1} onChange={(n) => s.set('overload_job_threshold', n)} />
@@ -322,59 +267,20 @@ export function KpiPage() {
 
 export function AuditConfigPage() {
   const s = useSettingsDraft()
-  const { projectId: orgId } = useProject()
-  const projects = useRequest(`data-projects:${orgId}`, () => listDataProjects(orgId))
-  const [overrides, setOverrides] = useState<Record<number, string>>({})
-  const { run } = useAction()
   const v = s.value
-
-  async function saveAll() {
-    await s.save()
-    for (const [id, raw] of Object.entries(overrides)) {
-      const rate = raw === '' ? null : Number(raw)
-      if (rate !== null && !(rate >= 10 && rate <= 100)) continue
-      await run(() => setProjectOverride(orgId, Number(id), rate), 'Đã lưu % lấy mẫu')
-    }
-    if (Object.keys(overrides).length) { setOverrides({}); projects.retry() }
-  }
 
   return (
     <>
-      <PageHeader title="Audit" actions={<SaveButton onClick={saveAll} pending={s.pending} dirty={s.dirty || Object.keys(overrides).length > 0} />} />
+      <PageHeader title="Audit" actions={<SaveButton onClick={s.save} pending={s.pending} dirty={s.dirty} />} />
       <State {...s}>
         {v && (
-          <div className="grid gap-3 xl:grid-cols-2">
-            <Card title="Lấy mẫu mặc định">
-              <NumberField label="% frame mỗi Job" unit="%" min={10} max={100} hint="Cho phép lấy mẫu từ 10% đến 100% frame."
-                           value={v.sampling_rate} onChange={(n) => s.set('sampling_rate', n)} />
-              <p className="mt-4 border-t border-[#ECEBEC] pt-4 text-sm text-[#6B6B6B]">
-                Frame mẫu được chọn ngẫu nhiên trong mỗi job (cố định theo job và vòng sửa). Audit phạm vi Task giao mọi job của task cho QC2 phụ trách.
-              </p>
-            </Card>
-            <Card title="Ghi đè theo Project">
-              <Table>
-                <thead><tr><Th>Project</Th><Th>Tỷ lệ riêng</Th><Th>Áp dụng</Th></tr></thead>
-                <tbody>
-                  {(projects.data ?? []).map((p) => {
-                    const raw = overrides[p.id] ?? (p.sampling_rate_override === null ? '' : String(p.sampling_rate_override))
-                    return (
-                      <tr key={p.id}>
-                        <Td>{p.name}</Td>
-                        <Td>
-                          <span className="relative inline-block w-24">
-                            <Input type="number" min={10} max={100} value={raw} placeholder="—" className="h-9 bg-[#F4F3F4] pr-7"
-                                   onChange={(e) => setOverrides({ ...overrides, [p.id]: e.target.value })} />
-                            <span className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs text-[#6B6B6B]">%</span>
-                          </span>
-                        </Td>
-                        <Td>{raw ? <Badge tone="blue">Ghi đè</Badge> : <span className="text-sm">Mặc định {v.sampling_rate}%</span>}</Td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </Table>
-            </Card>
-          </div>
+          <Card title="Lấy mẫu mặc định">
+            <NumberField label="% frame mỗi Job" unit="%" min={10} max={100} hint="Cho phép lấy mẫu từ 10% đến 100% frame."
+                         value={v.sampling_rate} onChange={(n) => s.set('sampling_rate', n)} />
+            <p className="mt-4 border-t border-[#ECEBEC] pt-4 text-sm text-[#6B6B6B]">
+              Frame mẫu được chọn ngẫu nhiên trong mỗi job (cố định theo job và vòng sửa). Audit phạm vi Task tự tạo lượt kiểm cho mọi job khi qua QC1.
+            </p>
+          </Card>
         )}
       </State>
     </>

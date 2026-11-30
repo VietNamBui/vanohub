@@ -12,9 +12,9 @@ describe('RBAC frontend contracts', () => {
     expect(GRANTABLE_ROLES).not.toContain('project_manager')
   })
 
-  it('defines labels for all 16 backend capabilities', () => {
+  it('defines labels for all 15 backend capabilities', () => {
     const capabilities = Object.keys(CAPABILITY_LABELS) as Capability[]
-    expect(capabilities).toHaveLength(16)
+    expect(capabilities).toHaveLength(15)
     for (const cap of capabilities) {
       expect(CAPABILITY_LABELS[cap].trim().length).toBeGreaterThan(0)
     }

@@ -31,7 +31,6 @@ export interface CurrentUser {
   notify_deadline?: boolean
   notify_request_updates?: boolean
   notify_qc_pass?: boolean
-  notify_prefs?: Record<string, boolean>
   is_pm: boolean
   cvat_linked?: boolean
   cvat_username?: string | null
@@ -49,7 +48,6 @@ export interface ProfileUpdateInput {
   notify_deadline?: boolean
   notify_request_updates?: boolean
   notify_qc_pass?: boolean
-  notify_prefs?: Record<string, boolean>
 }
 
 export interface TokenPair {

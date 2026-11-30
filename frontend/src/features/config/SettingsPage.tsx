@@ -5,7 +5,7 @@ import { getErrorMessage } from '../../shared/api/errors'
 import { useAction } from '../../shared/hooks/useAction'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { dayMonthTime, initials } from '../../shared/ui/format'
-import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Notice, PageHeader, Segmented, Toggle } from '../../shared/ui/primitives'
+import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Notice, PageHeader, Segmented } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
 import { changePassword } from '../auth/api'
 import { useAuth } from '../auth/useAuth'
@@ -38,9 +38,6 @@ function ProfileTab({ tabs }: { tabs: React.ReactNode }) {
   const { project } = useProject()
   const [name, setName] = useState([user?.first_name, user?.last_name].filter(Boolean).join(' '))
   const [email, setEmail] = useState(user?.email ?? '')
-  const prefs = user?.notify_prefs ?? {}
-  const [progress, setProgress] = useState(prefs.progress ?? true)
-  const [digest, setDigest] = useState(prefs.email_digest ?? false)
   const [pw, setPw] = useState({ current: '', next: '', confirm: '' })
   const [pwError, setPwError] = useState<string | null>(null)
   const { run, pending } = useAction()
@@ -48,7 +45,7 @@ function ProfileTab({ tabs }: { tabs: React.ReactNode }) {
   const short = isManager ? 'PM' : initials(name || user?.username)
 
   async function save() {
-    const ok = await run(() => updateProfile({ first_name: name.trim(), last_name: '', email: email.trim(), notify_prefs: { progress, email_digest: digest } }),
+    const ok = await run(() => updateProfile({ first_name: name.trim(), last_name: '', email: email.trim() }),
       pw.current || pw.next ? undefined : 'Đã lưu hồ sơ')
     if (!ok) return
     if (pw.current || pw.next || pw.confirm) {
@@ -87,12 +84,6 @@ function ProfileTab({ tabs }: { tabs: React.ReactNode }) {
         </div>
       </Card>
       <div className="space-y-3">
-        <Card title="Thông báo">
-          {isManager
-            ? <Row title="Tiến độ công việc" sub="Nhận tin khi Task trễ hạn hoặc audit hoàn tất." checked={progress} onChange={setProgress} />
-            : <Row title="Giao job và trả về" sub="Nhận tin khi có Job mới hoặc cần sửa." checked={progress} onChange={setProgress} />}
-          <Row title="Tóm tắt qua email" sub="Nhận bản tổng hợp hoạt động mỗi ngày." checked={digest} onChange={setDigest} />
-        </Card>
         <Card title="Bảo mật">
           <div className="space-y-3">
             {([['current', 'Mật khẩu hiện tại', 'Nhập mật khẩu hiện tại'], ['next', 'Mật khẩu mới', 'Nhập mật khẩu mới'], ['confirm', 'Xác nhận mật khẩu mới', 'Nhập lại mật khẩu mới']] as const).map(([k, l, ph]) => (
@@ -106,15 +97,6 @@ function ProfileTab({ tabs }: { tabs: React.ReactNode }) {
       </div>
     </div>
     </>
-  )
-}
-
-function Row({ title, sub, checked, onChange }: { title: string; sub: string; checked: boolean; onChange: (v: boolean) => void }) {
-  return (
-    <div className="flex items-center justify-between gap-4 border-b border-[#ECEBEC] py-3 last:border-0">
-      <span><b className="block font-medium">{title}</b><span className="text-sm text-[#6B6B6B]">{sub}</span></span>
-      <Toggle label={title} checked={checked} onChange={onChange} />
-    </div>
   )
 }
 

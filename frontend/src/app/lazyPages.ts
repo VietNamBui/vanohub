@@ -2,7 +2,6 @@ import { lazy } from 'react'
 
 export const AccountSettingsPage = lazy(() => import('../features/accounts/AccountSettingsPage'))
 export const ActivityLogPage = lazy(() => import('../features/projects/pages/ActivityLogPage'))
-export const AnnotatorAnalyticsPage = lazy(() => import('../features/analytics/AnnotatorAnalyticsPage'))
 export const LoginPage = lazy(() => import('../features/auth/LoginPage'))
 export const CvatLinkPage = lazy(() => import('../features/cvat/pages/CvatLinkPage'))
 
@@ -28,7 +27,6 @@ export const AuditDetailPage = lazy(() =>
   import('../features/quality/ops/QualityPages').then((m) => ({ default: m.AuditDetailPage })),
 )
 
-export const AuditStrategyPage = lazy(() => import('../features/quality/qc2/AuditStrategyPage'))
 export const Qc2DashboardPage = lazy(() => import('../features/qc2/Qc2DashboardPage'))
 export const Qc2AuditsPage = lazy(() => import('../features/qc2/Qc2AuditsPage'))
 export const Qc2AuditPage = lazy(() => import('../features/qc2/Qc2AuditPage'))
@@ -36,7 +34,6 @@ export const Qc1DashboardPage = lazy(() => import('../features/qc1/Qc1DashboardP
 export const Qc1QueuePage = lazy(() => import('../features/qc1/Qc1QueuePage'))
 
 export const GuidelinesPage = lazy(() => import('../features/guides/GuidelinesPage'))
-export const AnnouncementsPage = lazy(() => import('../features/projects/pages/AnnouncementsPage'))
 export const DeliveryPage = lazy(() => import('../features/projects/pages/DeliveryPage'))
 export const ProjectListPage = lazy(() => import('../features/projects/pages/ProjectListPage'))
 

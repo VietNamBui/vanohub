@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from io import StringIO
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
-from django.core import mail
-from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -15,7 +12,6 @@ from accounts.models import Role, User
 from accounts.testing import ProjectFixture, make_user
 from cvat_integration.models import CvatAccount
 from cvat_integration.sync.objects import _apply_object_count
-from cvat_integration.workflow import lock_overdue_jobs, sync_if_stale
 from jobs.models import AnnotationSubmission, Job, JobStatus, ObjectCountLog
 from jobs.submissions import credited_by_user, credited_daily_for_user, credited_objects
 from projects.models import Batch, DataStatus, Delivery
@@ -91,15 +87,20 @@ class LinearWorkflowAndOpsContractTests(TestCase):
             ObjectCountLog.objects.filter(job=job, annotator=self.f.ann1, kind=ObjectCountLog.Kind.SUBMIT).exists()
         )
 
-        # 2. QC1: xem hàng đợi (bucket + counts), trả về bằng endpoint rút gọn /return/
+        # 2. QC1: xem hàng đợi (bucket + counts), trả về bằng endpoint chuẩn /reject/
         qc1_list = self.qc1.get(self.f.url("qc1/jobs/"))
         self.assertEqual(qc1_list.status_code, 200)
         self.assertEqual(qc1_list.data["counts"]["waiting"], 1)
         self.assertEqual(qc1_list.data["results"][0]["bucket"], "waiting")
 
         returned = self.qc1.post(
-            self.f.url(f"qc1/jobs/{job.id}/return/"),
-            {"category": self.f.category.id, "location": "frame 4", "description": "Thiếu nhãn xe tải"},
+            self.f.url(f"qc1/jobs/{job.id}/reject/"),
+            {
+                "errors": [
+                    {"category": self.f.category.id, "location": "frame 4", "description": "Thiếu nhãn xe tải"}
+                ],
+                "comment": "Thiếu nhãn xe tải",
+            },
             format="json",
         )
         self.assertEqual(returned.status_code, 200, returned.data)
@@ -224,57 +225,17 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         finally:
             register_frame_sampler("stratified", original_strat)
 
-        # Cấu hình project sang stratified + xem audit-strategy
+        # Cấu hình project sampling_rate và kiểm tra AuditViewSet chỉ đọc (POST bị chặn 405)
         cfg = self.pm.patch(
             self.f.url("settings/"),
-            {"sampling_rate": 30, "sampling_method": "stratified", "stratify_by": "annotator"},
+            {"sampling_rate": 30},
             format="json",
         )
         self.assertEqual(cfg.status_code, 200, cfg.data)
-        strat_view = self.pm.get(self.f.url("audit-strategy/")).data
-        self.assertEqual(strat_view["sampling_method"], "stratified")
-        self.assertEqual(strat_view["stratify_by"], "annotator")
-
-        # Tạo audit phạm vi Job, chấm Reject → tự đóng (scope='job'), sau đó raise-rate và reopen
-        created = self.pm.post(
-            self.f.url("audits/"),
-            {"scope": "job", "jobs": [job.id], "rate": 40, "auditor": self.f.qc2.id},
-            format="json",
+        self.assertEqual(
+            self.pm.post(self.f.url("audits/"), {"scope": "job", "jobs": [job.id]}, format="json").status_code,
+            405,
         )
-        self.assertEqual(created.status_code, 201, created.data)
-        audit_id = created.data[0]["id"]
-        self.assertEqual(created.data[0]["method"], "stratified")
-
-        detail = self.pm.get(self.f.url(f"audits/{audit_id}/")).data
-        self.assertEqual(len(detail["samples"]), 1)
-        sample_id = detail["samples"][0]["id"]
-
-        rej = self.qc2.post(
-            self.f.url(f"audit-samples/{sample_id}/reject/"),
-            {"errors": [{"category": self.f.category.id, "frame_number": detail["samples"][0]["frames"][0]}]},
-            format="json",
-        )
-        self.assertEqual(rej.status_code, 200)
-        audit_obj = Audit.objects.get(pk=audit_id)
-        self.assertEqual(audit_obj.status, Audit.Status.COMPLETED)
-
-        raised = self.pm.post(self.f.url(f"audits/{audit_id}/raise-rate/"), {}, format="json")
-        self.assertEqual(raised.status_code, 200)
-        self.assertEqual((raised.data["sampling_rate"], raised.data["status"]), (50, Audit.Status.IN_PROGRESS))
-
-        Audit.objects.filter(pk=audit_id).update(status=Audit.Status.COMPLETED)
-        reopened = self.pm.post(self.f.url(f"audits/{audit_id}/reopen/"), {}, format="json")
-        self.assertEqual(reopened.status_code, 200)
-        self.assertEqual(reopened.data["status"], Audit.Status.IN_PROGRESS)
-
-        # Tạo audit phạm vi Task
-        task_audit = self.pm.post(
-            self.f.url("audits/"),
-            {"scope": "task", "tasks": [self.f.batch.id], "rate": 60, "auditor": self.f.qc2.id},
-            format="json",
-        )
-        self.assertEqual(task_audit.status_code, 201, task_audit.data)
-        self.assertEqual(task_audit.data[0]["sampling_rate"], 60)
 
     def test_error_category_destroy_deletes_unused_and_deactivates_referenced(self) -> None:
         unused = ErrorCategory.objects.create(project=self.f.project, name="Lỗi thử nghiệm", weight=3, auto_return=True)
@@ -286,8 +247,8 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         job = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann1, qc1_reviewer=self.f.qc1)
         self.assertEqual(
             self.qc1.post(
-                self.f.url(f"qc1/jobs/{job.id}/return/"),
-                {"category": self.f.category.id, "description": "Lỗi thật"},
+                self.f.url(f"qc1/jobs/{job.id}/reject/"),
+                {"errors": [{"category": self.f.category.id, "description": "Lỗi thật"}], "comment": "Lỗi thật"},
                 format="json",
             ).status_code,
             200,
@@ -386,23 +347,18 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         self.assertIn("history", job_detail)
         self.assertIn("participants", job_detail)
 
-        # 4. Alerts, Search, lock_overdue_jobs & send_alert_emails
+        # 4. Alerts & Search
         overdue_batch = Batch.objects.create(
             project=self.f.project,
             dataset=self.f.dataset,
             name="Overdue Batch",
-            auto_lock_overdue=True,
         )
-        overdue_job = self.f.job(
+        self.f.job(
             batch=overdue_batch,
             status=JobStatus.ANNOTATING,
             annotator=self.f.ann1,
             deadline=timezone.now() - timedelta(hours=48),
         )
-        locked_ids = lock_overdue_jobs(self.f.project, actor=self.f.pm)
-        self.assertEqual(locked_ids, [overdue_job.id])
-        overdue_job.refresh_from_db()
-        self.assertTrue(overdue_job.is_locked)
 
         pm_alerts = self.pm.get(self.f.url("alerts/")).data
         self.assertTrue(any(a["kind"] == "overdue" for a in pm_alerts))
@@ -412,38 +368,12 @@ class LinearWorkflowAndOpsContractTests(TestCase):
         search_res = self.pm.get(self.f.url("search/?q=505")).data
         self.assertTrue(any(j["id"] == unassigned_qc2_job.id for j in search_res["jobs"]))
 
-        User.objects.filter(pk=self.f.pm.pk).update(email="pm@example.com")
-        self.f.project.notification_prefs = {"overdue": {"app": True, "email": True}}
-        self.f.project.save(update_fields=["notification_prefs"])
-        mail.outbox.clear()
-        out = StringIO()
-        call_command("send_alert_emails", stdout=out)
-        self.assertEqual(len(mail.outbox), 1)
-        # Chạy lần hai không gửi trùng cùng key
-        call_command("send_alert_emails", stdout=StringIO())
-        self.assertEqual(len(mail.outbox), 1)
-
-    @override_settings(CVAT_URL="https://cvat.example.com", CVAT_AUTO_SYNC_ON_READ=True)
-    def test_create_cvat_organization_and_workflow_stage_helpers(self) -> None:
+    @override_settings(CVAT_URL="https://cvat.example.com")
+    def test_workflow_never_pushes_stage_to_cvat_and_me_capabilities(self) -> None:
         CvatAccount.objects.create(user=self.f.pm, cvat_user_id=77, cvat_username="pm_cvat")
         CvatAccount.objects.create(user=self.f.ann1, cvat_user_id=78, cvat_username="ann1_cvat")
         CvatAccount.objects.create(user=self.f.qc1, cvat_user_id=79, cvat_username="qc1_cvat")
         CvatAccount.objects.create(user=self.f.qc2, cvat_user_id=80, cvat_username="qc2_cvat")
-        fake_client = MagicMock()
-        fake_client.__enter__.return_value = fake_client
-        fake_client.list_organizations.return_value = []
-        fake_client.create_organization.return_value = {"id": 888, "slug": "org-888", "name": "Org 888"}
-        fake_client.get_user.return_value = {"id": 77, "username": "pm_cvat", "email": "pm@cvat.local"}
-
-        with patch("cvat_integration.views.CvatClient", return_value=fake_client):
-            res = self.pm.post(
-                "/api/cvat/organizations/",
-                {"name": "Org 888", "description": "Mô tả", "data_type": "Bounding Box 2D"},
-                format="json",
-            )
-        self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data["slug"], "org-888")
-        fake_client.invite_org_maintainer.assert_called_once_with("org-888", "pm@cvat.local")
 
         job = self.f.job(
             status=JobStatus.PENDING_ANNOTATION,
@@ -467,8 +397,8 @@ class LinearWorkflowAndOpsContractTests(TestCase):
             self.assertEqual(self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/start/"), {}, format="json").status_code, 200)
             self.assertEqual(
                 self.qc1.post(
-                    self.f.url(f"qc1/jobs/{job.id}/return/"),
-                    {"category": self.f.category.id, "description": "Lỗi kiểm"},
+                    self.f.url(f"qc1/jobs/{job.id}/reject/"),
+                    {"errors": [{"category": self.f.category.id, "description": "Lỗi kiểm"}], "comment": "Lỗi kiểm"},
                     format="json",
                 ).status_code,
                 200,
@@ -482,21 +412,13 @@ class LinearWorkflowAndOpsContractTests(TestCase):
             self.assertEqual(self.pm.post(self.f.url("jobs/deliver/"), {"ids": [job.id]}, format="json").status_code, 200)
         mock_update_job.assert_not_called()
 
-        self.f.project.cvat_org_id = 889
-        self.f.project.cvat_org_slug = "org-889"
-        self.f.project.save(update_fields=["cvat_org_id", "cvat_org_slug"])
-        with patch("cvat_integration.sync.sync_organization", return_value={"jobs_updated": 0}) as mock_sync:
-            sync_if_stale(self.f.project, self.f.pm)
-        mock_sync.assert_called_once()
-
-        # Hồ sơ cá nhân PATCH /api/auth/me/ hỗ trợ notify_prefs
         me_patch = self.ann1.patch(
             "/api/auth/me/",
-            {"notify_prefs": {"progress": True, "email_digest": False, "ignored": True}},
+            {"first_name": "Updated"},
             format="json",
         )
         self.assertEqual(me_patch.status_code, 200)
-        self.assertEqual(me_patch.data["notify_prefs"], {"progress": True, "email_digest": False})
+        self.assertNotIn("notify_prefs", me_patch.data)
         proj_caps = me_patch.data["projects"][0]["capabilities"]
         self.assertIn("annotate_jobs", proj_caps)
         self.assertIn("annotate", proj_caps)

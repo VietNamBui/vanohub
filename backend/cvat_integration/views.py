@@ -4,21 +4,17 @@ from typing import Any, cast
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.utils.text import slugify
 from django.views.decorators.debug import sensitive_post_parameters
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema
 from rest_framework import status as http_status
 from rest_framework.decorators import api_view
 from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.permissions import IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from accounts.models import Role, RoleAssignment, User
+from accounts.models import User
 from projects.models import ActivityLog, Project
-from quality.models import seed_default_error_categories
 
 from .assignee import _close_quietly, jobs_held_by, push_assignees
 from .client import CvatClient, CvatError, sanitize_cvat_gateway_error
@@ -235,73 +231,3 @@ def sync_organizations_view(request: Request) -> Response:
     except CvatError as exc:
         logger.warning("CVAT org sync failed: %s", exc)
         return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
-
-
-class CreateOrganizationView(APIView):
-    """POST /api/cvat/organizations/ {"name", "data_type", "description"} — tạo CVAT organization & VanoHub Project."""
-
-    permission_classes = [IsAuthenticated]
-
-    @extend_schema(request=OpenApiTypes.OBJECT, responses={201: OpenApiTypes.OBJECT})
-    def post(self, request: Request) -> Response:
-        user = cast(User, request.user)
-        if not user.is_pm():
-            raise PermissionDenied("Chỉ Project Manager mới tạo được organization.")
-        account = CvatAccount.objects.filter(user=user).first()
-        if account is None:
-            raise ValidationError(
-                "Liên kết tài khoản CVAT trước (Cài đặt → Liên kết CVAT) để trở thành PM của organization mới."
-            )
-        if not isinstance(request.data, Mapping):
-            raise ValidationError({"detail": "Dữ liệu yêu cầu không hợp lệ."})
-        name = str(request.data.get("name") or "").strip()
-        if not name:
-            raise ValidationError({"name": "Nhập tên organization."})
-        data_type = str(request.data.get("data_type") or "").strip()[:60]
-        description = str(request.data.get("description") or "").strip()
-
-        slug = (slugify(name) or "org")[:14]
-        client: CvatClient | None = None
-        warning: str | None = None
-        try:
-            client = CvatClient(timeout=15)
-            existing = {o.get("slug") for o in client.list_organizations()}
-            base, n = slug, 2
-            while slug in existing:
-                slug, n = f"{base[:12]}{n}", n + 1
-            org = client.create_organization(slug, name[:64], description)
-            cvat_user = client.get_user(account.cvat_user_id)
-            email = str(cvat_user.get("email") or "").strip()
-            if email:
-                client.invite_org_maintainer(str(org.get("slug") or slug), email)
-            else:
-                warning = "Tài khoản CVAT của bạn chưa có email nên chưa tự thêm vào organization — thêm tay trên CVAT."
-        except CvatError as exc:
-            logger.warning("CVAT create organization failed: %s", exc)
-            return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
-        finally:
-            if client is not None:
-                _close_quietly(client)
-
-        with transaction.atomic():
-            project = Project.objects.create(
-                name=name[:200],
-                cvat_org_id=int(org["id"]),
-                cvat_org_slug=str(org.get("slug") or slug)[:60],
-                data_type=data_type,
-                description=description,
-                created_by=user,
-            )
-            RoleAssignment.objects.create(user=user, role=Role.PROJECT_MANAGER, project=project, granted_by=user)
-            seed_default_error_categories(project)
-            ActivityLog.record(
-                project=project,
-                actor=user,
-                action="project.create",
-                target=project,
-                after={"cvat_org_id": int(org["id"]), "slug": project.cvat_org_slug},
-            )
-        return Response(
-            {"id": project.id, "name": project.name, "slug": project.cvat_org_slug, "warning": warning},
-            status=http_status.HTTP_201_CREATED,
-        )

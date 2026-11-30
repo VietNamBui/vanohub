@@ -263,7 +263,6 @@ NOTIFICATION_EVENTS: list[tuple[str, str]] = [
     ("cvat_unlinked", "Thành viên chưa liên kết CVAT"),
     ("new_task", "Task mới chưa phân công"),
 ]
-DEFAULT_EMAIL_EVENTS = {"overdue", "rework", "audit_fail"}
 
 
 def notification_prefs(project: Project) -> dict[str, dict[str, Any]]:
@@ -272,9 +271,6 @@ def notification_prefs(project: Project) -> dict[str, dict[str, Any]]:
         key: {
             "label": label,
             "app": bool((saved.get(key) or {}).get("app", True)) if isinstance(saved.get(key), dict) else True,
-            "email": bool((saved.get(key) or {}).get("email", key in DEFAULT_EMAIL_EVENTS))
-            if isinstance(saved.get(key), dict)
-            else (key in DEFAULT_EMAIL_EVENTS),
         }
         for key, label in NOTIFICATION_EVENTS
     }
@@ -289,7 +285,6 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
     effective_qc1_wip_limit = serializers.IntegerField(read_only=True)
     sampling_rate = serializers.IntegerField(min_value=1, max_value=100, required=False)
     overload_job_threshold = serializers.IntegerField(min_value=1, max_value=1000, required=False)
-    auto_lock_after_hours = serializers.IntegerField(min_value=1, max_value=8760, required=False)
     kpi_fpy_target = serializers.IntegerField(min_value=0, max_value=100, required=False)
     kpi_qc1_return_max = serializers.IntegerField(min_value=0, max_value=100, required=False)
     kpi_qc2_pass_min = serializers.IntegerField(min_value=0, max_value=100, required=False)
@@ -345,7 +340,6 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
             "kpi_qc1_return_max",
             "kpi_qc2_pass_min",
             "kpi_qc1_miss_max",
-            "auto_lock_after_hours",
             "audit_fail_error_rate",
             "rework_warn_per_week",
             "overload_job_threshold",
@@ -386,7 +380,6 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
                 if key in valid and isinstance(v, dict):
                     existing[key] = {
                         "app": bool(v.get("app", True)),
-                        "email": bool(v.get("email", key in DEFAULT_EMAIL_EVENTS)),
                     }
             attrs["notification_prefs"] = existing
         return attrs
@@ -643,7 +636,6 @@ class BatchSerializer(ProjectScopedSerializer):
             "team_name",
             "assigned_at",
             "priority",
-            "auto_lock_overdue",
             "cvat_task_id",
             "source_missing",
             "last_synced_at",

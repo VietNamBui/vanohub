@@ -1,6 +1,5 @@
 from .communications import (
     ActivityLogViewSet,
-    AnnouncementViewSet,
     GuidelineViewSet,
     MarkNotificationsReadView,
     ProjectNotificationsView,
@@ -33,7 +32,6 @@ __all__ = [
     "GRANTABLE_ROLES",
     "QC2_NON_BLOCKING_STATUSES",
     "ActivityLogViewSet",
-    "AnnouncementViewSet",
     "BatchViewSet",
     "DatasetViewSet",
     "DeliveryViewSet",

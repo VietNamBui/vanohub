@@ -43,7 +43,6 @@ describe('AlertsBell alertPath routing', () => {
     expect(alertPath(makeAlert('review_needed', { type: 'qc1_job', id: 5 }))).toBe('qc1/queue?job=5')
     expect(alertPath(makeAlert('assigned', { type: 'qc2_audit', id: 8, sample: 2 }))).toBe('qc2/audits/8?sample=2')
     expect(alertPath(makeAlert('assigned', { type: 'qc2_audits' }))).toBe('qc2/audits')
-    expect(alertPath(makeAlert('announcement', { type: 'announcements' }))).toBe('announcements')
     expect(alertPath(makeAlert('deadline', { type: 'dashboard' }))).toBe('dashboard')
   })
 

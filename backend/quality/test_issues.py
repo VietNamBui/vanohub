@@ -1118,9 +1118,10 @@ class JobIssueWorkflowTests(TestCase):
             400,
         )
 
-        # P1-3: Qc1SummaryView pool_pending excludes jobs where user authored valid QC2 JobIssue
+        # P1-3: Qc1JobViewSet pool excludes jobs where user authored valid QC2 JobIssue
         pool_job = self.f.job(status=JobStatus.PENDING_QC1, annotator=self.f.ann2, qc1_reviewer=None, cvat_job_id=8106)
-        before_sum = dual_qc_client.get(self.f.url("qc1-summary/?scope=mine")).data["stats"]["pool_pending"]
+        before_ids = {j["id"] for j in dual_qc_client.get(self.f.url("qc1/jobs/?scope=pool")).data["results"]}
+        self.assertIn(pool_job.id, before_ids)
         JobIssue.objects.create(
             project=self.f.project,
             job=pool_job,
@@ -1134,8 +1135,8 @@ class JobIssueWorkflowTests(TestCase):
             authority_status=JobIssue.AuthorityStatus.VALID,
             status=JobIssue.Status.OPEN,
         )
-        after_sum = dual_qc_client.get(self.f.url("qc1-summary/?scope=mine")).data["stats"]["pool_pending"]
-        self.assertEqual(after_sum, before_sum - 1)
+        after_ids = {j["id"] for j in dual_qc_client.get(self.f.url("qc1/jobs/?scope=pool")).data["results"]}
+        self.assertNotIn(pool_job.id, after_ids)
 
         # P2-1 & P2-3: DeliveryViewSet.candidates reflects blocking_issues & primary_category actually filters issues
         from projects.models import Batch

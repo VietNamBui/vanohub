@@ -215,38 +215,6 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
-  /api/cvat/organizations/:
-    post:
-      operationId: cvat_organizations_create
-      description: POST /api/cvat/organizations/ {"name", "data_type", "description"}
-        — tạo CVAT organization & VanoHub Project.
-      tags:
-      - cvat
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: {}
-          application/x-www-form-urlencoded:
-            schema:
-              type: object
-              additionalProperties: {}
-          multipart/form-data:
-            schema:
-              type: object
-              additionalProperties: {}
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
   /api/cvat/status/:
     get:
       operationId: cvat_status_retrieve
@@ -518,54 +486,6 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
-  /api/projects/{project_id}/annotator/analytics/:
-    get:
-      operationId: analytics_projects_annotator_analytics_retrieve
-      description: GET /api/projects/{id}/annotator/analytics/?range=7d|30d|week —
-        Phân tích cá nhân P2 (PQ01, KPI10).
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
-  /api/projects/{project_id}/annotator/dashboard/:
-    get:
-      operationId: analytics_projects_annotator_dashboard_retrieve
-      description: GET /api/projects/{id}/annotator/dashboard/?period=day|week|month
-        — dashboard cá nhân của Annotator.
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
   /api/projects/{project_id}/annotator/jobs/:
     get:
       operationId: jobs_projects_annotator_jobs_list
@@ -817,89 +737,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/AnnotatorRequest'
           description: ''
-  /api/projects/{project_id}/annotator/search/:
-    get:
-      operationId: jobs_projects_annotator_search_retrieve
-      description: GET /api/projects/{id}/annotator/search/?q=... — Tìm kiếm nhanh
-        (⌘K) trong phạm vi job của Annotator.
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - jobs
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
-  /api/projects/{project_id}/announcements/:
-    get:
-      operationId: projects_announcements_list
-      description: PM gửi thông báo; mọi người trong organization đọc thông báo dành
-        cho vai trò/team của mình.
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/Announcement'
-          description: ''
-    post:
-      operationId: projects_announcements_create
-      description: PM gửi thông báo; mọi người trong organization đọc thông báo dành
-        cho vai trò/team của mình.
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AnnouncementRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/AnnouncementRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/AnnouncementRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '201':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Announcement'
-          description: ''
   /api/projects/{project_id}/audit-samples/:
     get:
       operationId: quality_projects_audit_samples_list
@@ -1149,37 +986,13 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
-  /api/projects/{project_id}/audit-strategy/:
-    get:
-      operationId: quality_projects_audit_strategy_retrieve
-      description: GET /api/projects/{id}/audit-strategy/ — quy tắc QC2 đang áp dụng
-        (chỉ PM).
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - quality
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
   /api/projects/{project_id}/audits/:
     get:
       operationId: quality_projects_audits_list
       description: |-
-        Các đợt QC2 theo task hoặc nhóm job.
+        Các đợt QC2 theo task (chỉ đọc theo L4; tự động tạo khi job vào pending_qc2).
 
-        - PM (`Cap.MANAGE_AUDITS`) tạo đợt mới, mở lại, tăng % lấy mẫu và xem mọi đợt.
+        - PM (`Cap.MANAGE_AUDITS` / `Cap.VIEW_DASHBOARD`) xem mọi đợt.
         - QC2 chuyên trách (`Cap.PERFORM_AUDIT`) chỉ thấy đợt có lượt của mình.
       parameters:
       - name: page
@@ -1206,55 +1019,6 @@ paths:
       - cookieAuth: []
       responses:
         '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaginatedAuditList'
-          description: ''
-    post:
-      operationId: quality_projects_audits_create
-      description: |-
-        Các đợt QC2 theo task hoặc nhóm job.
-
-        - PM (`Cap.MANAGE_AUDITS`) tạo đợt mới, mở lại, tăng % lấy mẫu và xem mọi đợt.
-        - QC2 chuyên trách (`Cap.PERFORM_AUDIT`) chỉ thấy đợt có lượt của mình.
-      parameters:
-      - name: page
-        required: false
-        in: query
-        description: A page number within the paginated result set.
-        schema:
-          type: integer
-      - name: page_size
-        required: false
-        in: query
-        description: Number of results to return per page.
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - quality
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/CreateAuditRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/CreateAuditRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/CreateAuditRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '201':
           content:
             application/json:
               schema:
@@ -1264,9 +1028,9 @@ paths:
     get:
       operationId: quality_projects_audits_retrieve
       description: |-
-        Các đợt QC2 theo task hoặc nhóm job.
+        Các đợt QC2 theo task (chỉ đọc theo L4; tự động tạo khi job vào pending_qc2).
 
-        - PM (`Cap.MANAGE_AUDITS`) tạo đợt mới, mở lại, tăng % lấy mẫu và xem mọi đợt.
+        - PM (`Cap.MANAGE_AUDITS` / `Cap.VIEW_DASHBOARD`) xem mọi đợt.
         - QC2 chuyên trách (`Cap.PERFORM_AUDIT`) chỉ thấy đợt có lượt của mình.
       parameters:
       - name: id
@@ -1290,60 +1054,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuditDetail'
-          description: ''
-  /api/projects/{project_id}/audits/{id}/raise-rate/:
-    post:
-      operationId: quality_projects_audits_raise_rate_create
-      description: Tăng % mẫu (+10, tối đa 100) và mở lại đợt audit.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - quality
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Audit'
-          description: ''
-  /api/projects/{project_id}/audits/{id}/reopen/:
-    post:
-      operationId: quality_projects_audits_reopen_create
-      description: Mở lại đợt audit đã chốt để QC2 kiểm thêm.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - quality
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Audit'
           description: ''
   /api/projects/{project_id}/batches/:
     get:
@@ -1861,33 +1571,6 @@ paths:
           multipart/form-data:
             schema:
               $ref: '#/components/schemas/PatchedDatasetRequest'
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Dataset'
-          description: ''
-  /api/projects/{project_id}/datasets/{id}/labels/:
-    get:
-      operationId: projects_datasets_labels_retrieve
-      description: Bộ nhãn của CVAT project (đặt trên CVAT) — chỉ đọc.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - projects
       security:
       - jwtAuth: []
       - cookieAuth: []
@@ -2984,28 +2667,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/Job'
           description: ''
-  /api/projects/{project_id}/jobs/bulk-deadline/:
-    post:
-      operationId: jobs_projects_jobs_bulk_deadline_create
-      description: Danh sách & chi tiết Job cấp organization (PM).
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - jobs
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Job'
-          description: ''
   /api/projects/{project_id}/jobs/bulk-move-batch/:
     post:
       operationId: jobs_projects_jobs_bulk_move_batch_create
@@ -3074,30 +2735,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Job'
-          description: ''
-  /api/projects/{project_id}/member-performance/:
-    get:
-      operationId: analytics_projects_member_performance_retrieve
-      description: GET /api/projects/{id}/member-performance/ — hiệu suất từng annotator
-        theo đúng actor (SL04).
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
           description: ''
   /api/projects/{project_id}/members/:
     get:
@@ -3709,30 +3346,6 @@ paths:
                 type: object
                 additionalProperties: {}
           description: ''
-  /api/projects/{project_id}/qc1-summary/:
-    get:
-      operationId: analytics_projects_qc1_summary_retrieve
-      description: GET /api/projects/{id}/qc1-summary/?period=day|week|month — dashboard
-        Level 1 QC.
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
-          description: ''
   /api/projects/{project_id}/qc1/dashboard/:
     get:
       operationId: quality_projects_qc1_dashboard_retrieve
@@ -3900,45 +3513,6 @@ paths:
               schema:
                 $ref: '#/components/schemas/JobDetail'
           description: ''
-  /api/projects/{project_id}/qc1/jobs/{id}/return/:
-    post:
-      operationId: quality_projects_qc1_jobs_return_create
-      description: Trả về Rework rút gọn 1 lỗi (tương thích màn hình QC1 mới).
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - quality
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/Qc1ReturnRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/Qc1ReturnRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/Qc1ReturnRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/JobDetail'
-          description: ''
   /api/projects/{project_id}/qc1/jobs/{id}/start/:
     post:
       operationId: quality_projects_qc1_jobs_start_create
@@ -3977,30 +3551,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/JobDetail'
-          description: ''
-  /api/projects/{project_id}/qc2-summary/:
-    get:
-      operationId: analytics_projects_qc2_summary_retrieve
-      description: GET /api/projects/{id}/qc2-summary/ — dashboard QC2 (QC2-01). PM
-        xem toàn dự án, QC2 xem của mình.
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
           description: ''
   /api/projects/{project_id}/qc2/dashboard/:
     get:
@@ -4153,30 +3703,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProjectSettings'
-          description: ''
-  /api/projects/{project_id}/team-ranking/:
-    get:
-      operationId: analytics_projects_team_ranking_retrieve
-      description: GET /api/projects/{id}/team-ranking/ — so sánh team theo sản lượng
-        thực tế (SL05, KPI10, không N+1).
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - analytics
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                type: object
-                additionalProperties: {}
           description: ''
   /api/projects/{project_id}/teams/:
     get:
@@ -4399,196 +3925,6 @@ paths:
       responses:
         '204':
           description: No response body
-  /api/projects/{project_id}/teams/{id}/add-member/:
-    post:
-      operationId: teams_projects_teams_add_member_create
-      description: |-
-        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
-
-        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
-        - self.capabilities: các capability của user trong organization.
-        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - teams
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Team'
-          description: ''
-  /api/projects/{project_id}/teams/{id}/remove-member/:
-    post:
-      operationId: teams_projects_teams_remove_member_create
-      description: |-
-        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
-
-        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
-        - self.capabilities: các capability của user trong organization.
-        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - teams
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Team'
-          description: ''
-  /api/projects/{project_id}/teams/{id}/set-capacity/:
-    post:
-      operationId: teams_projects_teams_set_capacity_create
-      description: |-
-        Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
-
-        - self.project: organization lấy từ URL (404 nếu user không thuộc organization).
-        - self.capabilities: các capability của user trong organization.
-        - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - teams
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Team'
-          description: ''
-  /api/projects/{project_id}/teams/transfer/:
-    post:
-      operationId: teams_projects_teams_transfer_create
-      description: 'Phân roster & luân chuyển: chuyển một người sang team khác trong
-        cùng dự án.'
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - teams
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          application/x-www-form-urlencoded:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-          multipart/form-data:
-            schema:
-              $ref: '#/components/schemas/TeamRequest'
-        required: true
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Team'
-          description: ''
-  /api/projects/{project_id}/teams/workload/:
-    get:
-      operationId: teams_projects_teams_workload_retrieve
-      description: 'Tải công việc từng người (TD10): job đang giữ đúng vai trò, quá
-        hạn, sắp hạn (24h), escalated.'
-      parameters:
-      - name: project_id
-        in: path
-        required: true
-        schema:
-          type: integer
-      tags:
-      - teams
-      security:
-      - jwtAuth: []
-      - cookieAuth: []
-      responses:
-        '200':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/Team'
-          description: ''
   /api/projects/{project_id}/user-search/:
     get:
       operationId: projects_user_search_retrieve
@@ -4787,51 +4123,6 @@ components:
         * `pending_pm` - Đang chờ PM
         * `resolved` - Đã giải quyết
         * `rejected` - Từ chối
-    Announcement:
-      type: object
-      description: Serializer biết organization hiện tại (view truyền vào context["project"]).
-      properties:
-        id:
-          type: integer
-          readOnly: true
-        sender:
-          allOf:
-          - $ref: '#/components/schemas/UserBrief'
-          readOnly: true
-        target_roles:
-          description: Rỗng = mọi vai trò
-        target_team:
-          type: integer
-          nullable: true
-        target_team_name:
-          type: string
-          readOnly: true
-        content:
-          type: string
-        created_at:
-          type: string
-          format: date-time
-          readOnly: true
-      required:
-      - content
-      - created_at
-      - id
-      - sender
-      - target_team_name
-    AnnouncementRequest:
-      type: object
-      description: Serializer biết organization hiện tại (view truyền vào context["project"]).
-      properties:
-        target_roles:
-          description: Rỗng = mọi vai trò
-        target_team:
-          type: integer
-          nullable: true
-        content:
-          type: string
-          minLength: 1
-      required:
-      - content
     AppliesToEnum:
       enum:
       - qc1
@@ -5192,9 +4483,6 @@ components:
           nullable: true
         priority:
           $ref: '#/components/schemas/PriorityEnum'
-        auto_lock_overdue:
-          type: boolean
-          description: Tự khoá job quá hạn để giao lại
         cvat_task_id:
           type: integer
           readOnly: true
@@ -5320,9 +4608,6 @@ components:
           nullable: true
         priority:
           $ref: '#/components/schemas/PriorityEnum'
-        auto_lock_overdue:
-          type: boolean
-          description: Tự khoá job quá hạn để giao lại
     BlankEnum:
       enum:
       - ''
@@ -5342,45 +4627,6 @@ components:
       required:
       - current_password
       - new_password
-    CreateAuditRequest:
-      type: object
-      properties:
-        scope:
-          $ref: '#/components/schemas/ScopeEnum'
-        tasks:
-          type: array
-          items:
-            type: integer
-            maximum: 2147483647
-            minimum: 1
-        jobs:
-          type: array
-          items:
-            type: integer
-            maximum: 2147483647
-            minimum: 1
-        rate:
-          type: integer
-          maximum: 100
-          minimum: 10
-        auditor:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
-        method:
-          default: ''
-          oneOf:
-          - $ref: '#/components/schemas/SamplingMethodEnum'
-          - $ref: '#/components/schemas/BlankEnum'
-        stratify_by:
-          default: ''
-          oneOf:
-          - $ref: '#/components/schemas/StratifyByEnum'
-          - $ref: '#/components/schemas/BlankEnum'
-      required:
-      - auditor
-      - rate
-      - scope
     CreateMemberRequest:
       type: object
       properties:
@@ -5454,7 +4700,6 @@ components:
           type: boolean
         notify_qc_pass:
           type: boolean
-        notify_prefs: {}
         last_seen_at:
           type: string
           format: date-time
@@ -6930,9 +6175,6 @@ components:
           nullable: true
         priority:
           $ref: '#/components/schemas/PriorityEnum'
-        auto_lock_overdue:
-          type: boolean
-          description: Tự khoá job quá hạn để giao lại
     PatchedDatasetRequest:
       type: object
       description: '"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT;
@@ -7034,7 +6276,6 @@ components:
           type: boolean
         notify_qc_pass:
           type: boolean
-        notify_prefs: {}
     PatchedProjectSettingsRequest:
       type: object
       properties:
@@ -7128,10 +6369,6 @@ components:
           type: integer
           maximum: 100
           minimum: 0
-        auto_lock_after_hours:
-          type: integer
-          maximum: 8760
-          minimum: 1
         audit_fail_error_rate:
           type: integer
           maximum: 100
@@ -7568,10 +6805,6 @@ components:
           type: integer
           maximum: 100
           minimum: 0
-        auto_lock_after_hours:
-          type: integer
-          maximum: 8760
-          minimum: 1
         audit_fail_error_rate:
           type: integer
           maximum: 100
@@ -7727,22 +6960,6 @@ components:
             $ref: '#/components/schemas/Qc1ErrorInputRequest'
       required:
       - errors
-    Qc1ReturnRequest:
-      type: object
-      properties:
-        category:
-          type: integer
-        location:
-          type: string
-          default: ''
-          maxLength: 120
-        description:
-          type: string
-          minLength: 1
-          maxLength: 1000
-      required:
-      - category
-      - description
     Qc1StartRequest:
       type: object
       properties:
@@ -8003,14 +7220,6 @@ components:
       description: |-
         * `random` - Random sampling
         * `stratified` - Stratified sampling
-    ScopeEnum:
-      enum:
-      - task
-      - job
-      type: string
-      description: |-
-        * `task` - Task
-        * `job` - Job
     SeverityEnum:
       enum:
       - minor

@@ -12,7 +12,6 @@ export type Capability =
   | 'manage_quality_catalog'
   | 'view_guidelines'
   | 'manage_delivery'
-  | 'send_announcement'
   | 'view_activity'
   | 'annotate_jobs'
   | 'perform_qc1'
@@ -30,7 +29,6 @@ export const CAPABILITY_LABELS: Record<Capability, string> = {
   manage_quality_catalog: 'Quản lý danh mục lỗi, guideline',
   view_guidelines: 'Xem hướng dẫn gán nhãn',
   manage_delivery: 'Bàn giao task',
-  send_announcement: 'Gửi thông báo',
   view_activity: 'Xem nhật ký hoạt động',
   annotate_jobs: 'Thực hiện gán nhãn và nộp bài (Annotator)',
   perform_qc1: 'Thực hiện kiểm tra Level 1 QC (Pass / Reject, ghi lỗi)',

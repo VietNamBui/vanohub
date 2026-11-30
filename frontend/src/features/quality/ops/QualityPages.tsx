@@ -1,8 +1,7 @@
-import { ArrowLeft, ChevronRight, Minus, Plus } from '@untitledui/icons'
+import { ArrowLeft, ChevronRight, Minus } from '@untitledui/icons'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { getErrorMessage } from '../../../shared/api/errors'
-import { useAction } from '../../../shared/hooks/useAction'
 import { useRequest } from '../../../shared/hooks/useRequest'
 import { GroupedBarChart } from '../../../shared/ui/charts'
 import {
@@ -12,8 +11,7 @@ import { cx } from '../../../utils/cx'
 import { getQualityOverview, getQualityPeople, type QualityFilters } from '../../dashboard/api'
 import { getOverview } from '../../projects/api'
 import { useProject } from '../../projects/projectContext'
-import { getAudit, listAudits, raiseAuditRate, reopenAudit, type AuditRow } from './api'
-import CreateAuditDialog from './CreateAuditDialog'
+import { getAudit, listAudits, type AuditRow } from './api'
 import FilterBar from './FilterBar'
 
 const useFilters = () => useState<QualityFilters>({ days: 7 })
@@ -160,22 +158,19 @@ export function AuditListPage() {
   const { projectId: orgId } = useProject()
   const navigate = useNavigate()
   const [filters, setFilters] = useFilters()
-  const [creating, setCreating] = useState(false)
   const { data, error, isLoading, retry } = useRequest(`audits:${orgId}:${JSON.stringify(filters)}`, () => listAudits(orgId, filters))
-  const { run } = useAction()
   return (
     <>
       <PageHeader title="Audit" />
-      <FilterBar value={filters} onChange={setFilters}
-                 actions={<Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setCreating(true)}>Tạo audit</Button>} />
-      <Card title="Audit" extra={data && 'Kết luận theo tỉ lệ lỗi so với ngưỡng (KPI & Ngưỡng) · bấm 1 dòng để mở'}>
+      <FilterBar value={filters} onChange={setFilters} />
+      <Card title="Audit" extra={data && 'Tự tạo khi job qua QC1 · kết luận theo tỉ lệ lỗi so với ngưỡng · bấm 1 dòng để mở'}>
         {isLoading && <Loading />}
         {error != null && <ErrorBox message={getErrorMessage(error)} onRetry={retry} />}
         {data && (
           <Table>
-            <thead><tr><Th>Phạm vi</Th><Th>Mục tiêu</Th><Th>% frame</Th><Th>QC2</Th><Th>Kết luận</Th><Th>Trạng thái</Th><Th>Thao tác</Th><Th /></tr></thead>
+            <thead><tr><Th>Phạm vi</Th><Th>Mục tiêu</Th><Th>% frame</Th><Th>QC2</Th><Th>Kết luận</Th><Th>Trạng thái</Th><Th /></tr></thead>
             <tbody>
-              {data.length === 0 && <EmptyRow colSpan={8}>Chưa có audit. Bấm "Tạo audit" hoặc giao QC2 ở Hàng đợi.</EmptyRow>}
+              {data.length === 0 && <EmptyRow colSpan={7}>Chưa có audit — job của task sẽ tự tạo lượt QC2 khi qua QC1.</EmptyRow>}
               {data.map((a) => {
                 const st = statusBadge(a)
                 return (
@@ -186,14 +181,6 @@ export function AuditListPage() {
                     <Td>{a.auditor ? <Badge tone="blue">{a.auditor.full_name}</Badge> : <span className="text-[#A3A3A3]">—</span>}</Td>
                     <Td>{verdictBadge(a)}</Td>
                     <Td><Badge tone={st.tone}>{st.label}</Badge></Td>
-                    <Td>
-                      {a.status === 'completed' && a.conclusion.verdict === 'fail' ? (
-                        <span className="flex gap-2" onClick={(e) => e.stopPropagation()}>
-                          <Button size="sm" onClick={async () => { await run(() => reopenAudit(orgId, a.id), 'Đã mở lại audit'); retry() }}>Mở lại</Button>
-                          <Button size="sm" onClick={async () => { await run(() => raiseAuditRate(orgId, a.id), 'Đã tăng % mẫu'); retry() }}>Tăng % mẫu</Button>
-                        </span>
-                      ) : <span className="text-[#A3A3A3]">—</span>}
-                    </Td>
                     <Td className="w-8"><ChevronRight className="size-4 text-[#6B6B6B]" /></Td>
                   </tr>
                 )
@@ -202,7 +189,6 @@ export function AuditListPage() {
           </Table>
         )}
       </Card>
-      {creating && <CreateAuditDialog onClose={() => setCreating(false)} onDone={() => { setCreating(false); retry() }} />}
     </>
   )
 }

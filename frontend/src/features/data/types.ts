@@ -43,7 +43,6 @@ export interface DataTask {
   team_name: string | null
   assigned_at: string | null
   priority: Priority
-  auto_lock_overdue: boolean
   last_synced_at: string | null
   created_at: string
   job_count: number

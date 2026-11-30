@@ -5,7 +5,6 @@ import type {
   AnnotatorAnalyticsRange,
   AnnotatorDashboard,
   AnnotatorJobTab,
-  AnnotatorQuickSearchResult,
   AnnotatorRequest,
   AnnotatorRequestType,
   Job,
@@ -165,6 +164,3 @@ export const resolveAnnotatorRequest = async (
   requestId: number,
   payload: { status: 'resolved' | 'rejected'; resolution_note: string },
 ) => (await apiClient.post<AnnotatorRequest>(p(projectId, `annotator/requests/${requestId}/resolve/`), payload)).data
-
-export const quickSearchAnnotator = async (projectId: number, q: string) =>
-  (await apiClient.get<AnnotatorQuickSearchResult>(p(projectId, 'annotator/search/'), { params: cleanParams({ q }) })).data

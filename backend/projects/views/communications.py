@@ -13,17 +13,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.datetime_utils import format_rfc3339_utc, parse_int_param, parse_query_date_range
-from accounts.models import RoleAssignment, expand_roles
 from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from jobs.models import ACTIVE_ANNOTATOR_STATUSES, OPEN_STATUSES, Job, JobStatus
 from quality.models import Audit, AuditSample
-from teams.models import Team, TeamMember
 
 from ..models import (
     ActivityLog,
-    Announcement,
-    AnnouncementRead,
     Guideline,
     Project,
     UserNotification,
@@ -31,7 +27,6 @@ from ..models import (
 from ..notifications import batch_deadline_impact_map
 from ..serializers import (
     ActivityLogSerializer,
-    AnnouncementSerializer,
     GuidelineSerializer,
 )
 
@@ -67,65 +62,6 @@ class ActivityLogViewSet(ProjectScopedViewMixin, viewsets.ReadOnlyModelViewSet):
         if date_to is not None:
             queryset = queryset.filter(created_at__lte=date_to)
         return queryset
-
-
-def _visible_announcements(project, user, *, can_see_all: bool) -> list[Announcement]:
-    """Lọc thông báo organization phù hợp vai trò & team của user trước khi phân trang/cắt giới hạn."""
-    queryset = Announcement.objects.filter(project=project).select_related("sender", "target_team")
-    if can_see_all:
-        return list(queryset)
-    my_roles = {
-        r.value
-        for r in expand_roles(
-            RoleAssignment.objects.filter(user=user, project=project).values_list("role", flat=True)
-        )
-    }
-    my_team_ids = set(
-        TeamMember.objects.filter(user=user, team__project=project).values_list("team_id", flat=True)
-    )
-    return [
-        a
-        for a in queryset
-        if (not a.target_roles or set(a.target_roles) & my_roles)
-        and (a.target_team_id is None or a.target_team_id in my_team_ids)
-    ]
-
-
-class AnnouncementViewSet(
-    ProjectScopedViewMixin,
-    mixins.ListModelMixin,
-    mixins.CreateModelMixin,
-    viewsets.GenericViewSet,
-):
-    """PM gửi thông báo; mọi người trong organization đọc thông báo dành cho vai trò/team của mình."""
-
-    serializer_class = AnnouncementSerializer
-    required_capabilities = {"list": Cap.VIEW_PROJECT, "*": Cap.SEND_ANNOUNCEMENT}
-
-    def get_queryset(self) -> Any:
-        return _visible_announcements(
-            self.project, self.request.user, can_see_all=self.has_cap(Cap.SEND_ANNOUNCEMENT)
-        )
-
-    def perform_create(self, serializer):
-        with transaction.atomic():
-            target_team = serializer.validated_data.get("target_team")
-            if target_team is not None:
-                locked_team = (
-                    Team.objects.select_for_update(of=("self",))
-                    .filter(pk=target_team.pk, project=self.project)
-                    .first()
-                )
-                if locked_team is None:
-                    raise ValidationError({"target_team": "Team không tồn tại trong organization."})
-            announcement = serializer.save(project=self.project, sender=self.request.user)
-            ActivityLog.record(
-                project=self.project,
-                actor=self.request.user,
-                action="announcement.send",
-                target=announcement,
-                after={"roles": announcement.target_roles},
-            )
 
 
 class GuidelineViewSet(
@@ -358,51 +294,13 @@ class ProjectNotificationsView(ProjectScopedViewMixin, APIView):
                 "created_at": due["created_at"],
             })
 
-        # 3. Thông báo organization (Announcement) phù hợp vai trò / team — đếm đủ trên toàn bộ tập hiển thị, cắt 20 mục mới nhất cho feed
-        all_visible_announcements = _visible_announcements(
-            self.project, user, can_see_all=self.has_cap(Cap.SEND_ANNOUNCEMENT)
-        )
-        all_visible_ann_ids = [a.id for a in all_visible_announcements]
-        read_ann_ids = (
-            set(
-                AnnouncementRead.objects.filter(
-                    user=user,
-                    announcement_id__in=all_visible_ann_ids,
-                ).values_list("announcement_id", flat=True)
-            )
-            if all_visible_ann_ids
-            else set()
-        )
-        total_ann_count = len(all_visible_announcements)
-        unread_ann_count = sum(
-            1
-            for a in all_visible_announcements
-            if a.sender_id != user.id and a.id not in read_ann_ids
-        )
-        visible_announcements = all_visible_announcements[:20]
-        for a in visible_announcements:
-            sender_name = a.sender.get_full_name() or a.sender.username if a.sender else "Hệ thống"
-            items.append({
-                "id": f"ann-{a.id}",
-                "notification_id": None,
-                "source": "announcement",
-                "category": UserNotification.Category.ANNOUNCEMENT,
-                "title": f"Thông báo từ {sender_name}",
-                "body": a.content,
-                "job_id": None,
-                "action_url": f"/projects/{self.project.id}/announcements",
-                "is_read": a.sender_id == user.id or a.id in read_ann_ids,
-                "is_pinned_pending": False,
-                "created_at": format_rfc3339_utc(a.created_at),
-            })
-
         items.sort(key=lambda x: x["created_at"] or "", reverse=True)
         pinned = [x for x in items if not x["is_read"] and x["is_pinned_pending"]]
         rest = [x for x in items if not (not x["is_read"] and x["is_pinned_pending"])]
         visible = pinned + rest[: max(0, 50 - len(pinned))]
 
-        all_count = (persisted_counts["total"] or 0) + len(dynamic_deadline_items) + total_ann_count
-        unread_count = (persisted_counts["unread"] or 0) + len(dynamic_deadline_items) + unread_ann_count
+        all_count = (persisted_counts["total"] or 0) + len(dynamic_deadline_items)
+        unread_count = (persisted_counts["unread"] or 0) + len(dynamic_deadline_items)
         return Response({
             "all_count": all_count,
             "unread_count": unread_count,
@@ -425,19 +323,6 @@ class MarkNotificationsReadView(ProjectScopedViewMixin, APIView):
                 raw = notif_id.strip()
                 if raw.startswith("due-"):
                     return Response({"updated": 0})
-                if raw.startswith("ann-"):
-                    ann_pk = parse_int_param(raw[4:], "notification_id")
-                    visible = _visible_announcements(
-                        self.project,
-                        request.user,
-                        can_see_all=self.has_cap(Cap.SEND_ANNOUNCEMENT),
-                    )
-                    if not any(a.pk == ann_pk for a in visible):
-                        return Response({"updated": 0})
-                    _, created = AnnouncementRead.objects.get_or_create(
-                        announcement_id=ann_pk, user=request.user
-                    )
-                    return Response({"updated": 1 if created else 0})
                 sys_pk = parse_int_param(raw[4:] if raw.startswith("sys-") else raw, "notification_id")
             else:
                 sys_pk = parse_int_param(notif_id, "notification_id")
@@ -457,23 +342,4 @@ class MarkNotificationsReadView(ProjectScopedViewMixin, APIView):
             is_read=False,
             is_pinned_pending=False,
         ).update(is_read=True)
-
-        visible_announcements = _visible_announcements(
-            self.project, request.user, can_see_all=self.has_cap(Cap.SEND_ANNOUNCEMENT)
-        )
-        candidate_ann_ids = [a.id for a in visible_announcements if a.sender_id != request.user.id]
-        if candidate_ann_ids:
-            already_read = set(
-                AnnouncementRead.objects.filter(
-                    user=request.user, announcement_id__in=candidate_ann_ids
-                ).values_list("announcement_id", flat=True)
-            )
-            to_create = [
-                AnnouncementRead(announcement_id=aid, user=request.user)
-                for aid in candidate_ann_ids
-                if aid not in already_read
-            ]
-            if to_create:
-                AnnouncementRead.objects.bulk_create(to_create, ignore_conflicts=True)
-                updated += len(to_create)
         return Response({"updated": updated})

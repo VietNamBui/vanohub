@@ -20,8 +20,6 @@ from teams.models import Team
 
 from .models import (
     ActivityLog,
-    Announcement,
-    AnnouncementRead,
     Batch,
     Dataset,
     DataStatus,
@@ -605,7 +603,7 @@ class ProjectCreateAndBatchConfirmQc2Tests(TestCase):
         self.assertEqual(ok_logs.status_code, 200, ok_logs.data)
 
         # Notifications API trả created_at dạng RFC 3339 UTC kết thúc bằng 'Z'
-        self.pm_client.post(self.f.url("announcements/"), {"content": "Kiểm tra UTC"}, format="json")
+        UserNotification.objects.create(recipient=self.f.pm, project=self.f.project, title="Kiểm tra UTC")
         notifs = self.pm_client.get(self.f.url("notifications/"))
         self.assertEqual(notifs.status_code, 200, notifs.data)
         self.assertTrue(notifs.data["items"])
@@ -762,39 +760,14 @@ class DeliveryNotificationsAndHardeningTests(TestCase):
         duplicate = self.pm.post(self.f.url("deliveries/"), payload, format="json")
         self.assertEqual(duplicate.status_code, 400)
 
-    def test_notifications_announcement_read_clears_unread_count_and_preserves_pinned(self):
-        ann_target = Announcement.objects.create(
-            project=self.f.project, sender=self.f.pm, target_roles=[Role.ANNOTATOR], content="Cho annotator"
-        )
-        for idx in range(25):
-            Announcement.objects.create(
-                project=self.f.project, sender=self.f.pm, target_roles=[Role.QC1], content=f"QC1 #{idx}"
-            )
-
-        feed = self.ann1.get(self.f.url("notifications/"))
-        self.assertEqual(feed.status_code, 200, feed.data)
-        ann_items = [item for item in feed.data["items"] if item["source"] == "announcement"]
-        self.assertEqual([item["id"] for item in ann_items], [f"ann-{ann_target.id}"])
-        self.assertEqual(feed.data["unread_count"], 1)
-
-        mark_one = self.ann1.post(
-            self.f.url("notifications/mark-read/"), {"notification_id": f"ann-{ann_target.id}"}, format="json"
-        )
-        self.assertEqual(mark_one.status_code, 200, mark_one.data)
-        self.assertEqual(mark_one.data["updated"], 1)
-        self.assertTrue(AnnouncementRead.objects.filter(announcement=ann_target, user=self.f.ann1).exists())
-        self.assertEqual(self.ann1.get(self.f.url("notifications/")).data["unread_count"], 0)
-
-        ann2 = Announcement.objects.create(
-            project=self.f.project, sender=self.f.pm, target_roles=[], content="Chung"
-        )
+    def test_notifications_mark_read_clears_unread_count_and_preserves_pinned(self):
         normal = UserNotification.objects.create(
             recipient=self.f.ann1, project=self.f.project, title="Thường", is_pinned_pending=False
         )
         pinned = UserNotification.objects.create(
             recipient=self.f.ann1, project=self.f.project, title="Đang treo", is_pinned_pending=True
         )
-        self.assertEqual(self.ann1.get(self.f.url("notifications/")).data["unread_count"], 3)
+        self.assertEqual(self.ann1.get(self.f.url("notifications/")).data["unread_count"], 2)
 
         mark_all = self.ann1.post(self.f.url("notifications/mark-read/"), {}, format="json")
         self.assertEqual(mark_all.status_code, 200, mark_all.data)
@@ -802,7 +775,6 @@ class DeliveryNotificationsAndHardeningTests(TestCase):
         pinned.refresh_from_db()
         self.assertTrue(normal.is_read)
         self.assertFalse(pinned.is_read)
-        self.assertTrue(AnnouncementRead.objects.filter(announcement=ann2, user=self.f.ann1).exists())
         self.assertEqual(self.ann1.get(self.f.url("notifications/")).data["unread_count"], 1)
 
         self.f.job(
@@ -1142,21 +1114,6 @@ class Phase1HardeningAndP2Tests(TestCase):
         self.assertEqual(r_m_batch.status_code, 400)
         self.assertEqual(r_f_batch.data, r_m_batch.data)
 
-        # AnnouncementSerializer.target_team
-        r_f_ann = self.pm.post(
-            self.f.url("announcements/"),
-            {"content": "Thong bao", "target_team": foreign_team_id},
-            format="json",
-        )
-        r_m_ann = self.pm.post(
-            self.f.url("announcements/"),
-            {"content": "Thong bao", "target_team": missing_team_id},
-            format="json",
-        )
-        self.assertEqual(r_f_ann.status_code, 400)
-        self.assertEqual(r_m_ann.status_code, 400)
-        self.assertEqual(r_f_ann.data, r_m_ann.data)
-
         # DeliverySerializer.batch
         r_f_del = self.pm.post(
             self.f.url("deliveries/"),
@@ -1259,18 +1216,6 @@ class Phase1HardeningAndP2Tests(TestCase):
             ).exists()
         )
 
-        # Labels endpoint when unlinked vs linked
-        res_unlinked = self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/labels/"))
-        self.assertEqual(res_unlinked.status_code, 200)
-        self.assertEqual(res_unlinked.data["labels"], [])
-
-        self.f.dataset.cvat_project_id = 321
-        self.f.dataset.save(update_fields=["cvat_project_id"])
-        with patch("projects.views.data.dataset_labels", return_value=[{"id": 1, "name": "Car", "color": "#ff0000"}]):
-            res_labels = self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/labels/"))
-        self.assertEqual(res_labels.status_code, 200)
-        self.assertEqual(res_labels.data["labels"], [{"id": 1, "name": "Car", "color": "#ff0000"}])
-
         # Locked dataset rejects update
         self.f.dataset.status = DataStatus.LOCKED
         self.f.dataset.save(update_fields=["status"])
@@ -1319,24 +1264,8 @@ class Phase1HardeningAndP2Tests(TestCase):
         self.assertNotIn("10.88.1.9", err_res.data["detail"])
         self.assertNotIn("abc123", err_res.data["detail"])
 
-        # MarkNotificationsReadView rejects non-mapping JSON and hides non-visible team announcements
+        # MarkNotificationsReadView rejects non-mapping JSON
         self.assertEqual(ann1_client.post(self.f.url("notifications/mark-read/"), ["bad"], format="json").status_code, 400)
-        team_qc = Team.objects.create(project=self.f.project, name="Team QC")
-        hidden_ann = Announcement.objects.create(
-            project=self.f.project,
-            sender=self.f.pm,
-            target_team=team_qc,
-            content="Noi bo QC",
-        )
-        mark_hidden = ann1_client.post(
-            self.f.url("notifications/mark-read/"),
-            {"notification_id": f"ann-{hidden_ann.id}"},
-            format="json",
-        )
-        self.assertEqual(mark_hidden.status_code, 200)
-        self.assertEqual(mark_hidden.data["updated"], 0)
-        team_qc.delete()
-        self.assertFalse(Announcement.objects.filter(pk=hidden_ann.pk).exists())
 
     def test_delivery_retrieve_reopen_redeliver_and_dh07_single_count(self):
         from datetime import timedelta
@@ -1649,7 +1578,6 @@ class Worker3ProjectRegressionTests(TestCase):
 
         # Custom actions still return lists cleanly
         self.assertIsInstance(self.pm.get(self.f.url("deliveries/candidates/")).data, list)
-        self.assertIsInstance(self.pm.get(self.f.url("teams/workload/")).data, list)
 
     def test_offboard_and_role_remove_lock_order_audit_sample_then_job_then_user(self) -> None:
         from quality.qc2 import ensure_qc2_sample
@@ -1978,7 +1906,9 @@ class NotificationMatrixUpdateTests(TestCase):
         self.assertIn("Sửa một phần", reopen_notif.body)
         self.assertFalse(UserNotification.objects.filter(recipient=self.f.ann2, job=j2).exists())
 
-    def test_audit_create_completion_and_delivery_ready_gate_notifications(self) -> None:
+    def test_audit_completion_and_delivery_ready_gate_notifications(self) -> None:
+        from quality.qc2 import ensure_qc2_sample
+
         qc2_b = make_user("qc2_audit_b", Role.QC2, project=self.f.project)
         b_aud = Batch.objects.create(
             project=self.f.project,
@@ -1989,33 +1919,17 @@ class NotificationMatrixUpdateTests(TestCase):
         j1 = self.f.job(batch=b_aud, status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=10)
         j2 = self.f.job(batch=b_aud, status=JobStatus.PENDING_QC2, annotator=self.f.ann2, frame_count=10)
 
-        # #5 Tạo đợt audit cấp Task -> gửi 1 thông báo tổng hợp cho QC2 kèm danh sách job và hạn
-        created = self.pm.post(
-            self.f.url("audits/"),
-            {"scope": "task", "tasks": [b_aud.id], "rate": 20, "auditor": self.f.qc2.id},
-            format="json",
-        )
-        self.assertEqual(created.status_code, 201, created.data)
-        audit_id = created.data[0]["id"]
-        qc2_notifs = list(
-            UserNotification.objects.filter(
-                recipient=self.f.qc2,
-                batch=b_aud,
-                category=UserNotification.Category.ASSIGNED,
-            )
-        )
-        self.assertEqual(len(qc2_notifs), 1)
-        self.assertIn("2 job", qc2_notifs[0].title)
-        self.assertIn("Hạn", qc2_notifs[0].body)
-        self.assertEqual(qc2_notifs[0].action_url, f"/projects/{self.f.project.id}/qc2/audits/{audit_id}")
+        s1 = ensure_qc2_sample(j1, auditor=self.f.qc2, actor=self.f.pm)
+        s2 = ensure_qc2_sample(j2, auditor=self.f.qc2, actor=self.f.pm)
+        assert s1 is not None and s2 is not None
 
-        # Tạo đợt audit cấp Job đè mẫu đang pending -> thông báo thu hồi cho auditor cũ và giao mới cho auditor mới
-        recreated = self.pm.post(
-            self.f.url("audits/"),
-            {"scope": "job", "jobs": [j1.id], "rate": 30, "auditor": qc2_b.id},
+        # Đổi auditor mẫu j1 -> thông báo thu hồi cho auditor cũ và giao mới cho auditor mới
+        reassigned = self.pm.post(
+            self.f.url(f"audit-samples/{s1.id}/assign/"),
+            {"auditor": qc2_b.id, "note": "Chia lại tải QC2"},
             format="json",
         )
-        self.assertEqual(recreated.status_code, 201, recreated.data)
+        self.assertEqual(reassigned.status_code, 200, reassigned.data)
         self.assertTrue(
             UserNotification.objects.filter(
                 recipient=self.f.qc2,
@@ -2033,8 +1947,6 @@ class NotificationMatrixUpdateTests(TestCase):
         )
 
         # #6 & #8 Pass cả 2 mẫu -> PM nhận thông báo hoàn tất audit + sẵn sàng bàn giao (khi không bị khóa/CL12 fail)
-        s1 = AuditSample.objects.get(job=j1, result=AuditSample.Result.PENDING)
-        s2 = AuditSample.objects.get(job=j2, result=AuditSample.Result.PENDING)
         self.assertEqual(
             self.f.client(qc2_b).post(self.f.url(f"audit-samples/{s1.id}/pass/"), {}, format="json").status_code,
             200,
@@ -2508,8 +2420,7 @@ class NotificationMatrixUpdateTests(TestCase):
         self.assertEqual(log2.after["cl12_override_reason"], "Đã xác nhận ngoại lệ cùng khách hàng")
 
     def test_notifications_all_count_and_unread_count_reflect_full_population_beyond_feed_slices(self):
-        # Create >40 non-pinned persisted notifications (45 total: 5 read, 40 unread)
-        # and >20 visible announcements (25 total: 3 read, 22 unread) -> 70 total, 62 unread.
+        # Create >50 non-pinned persisted notifications (55 total: 5 read, 50 unread) -> 55 total, 50 unread.
         persisted = [
             UserNotification(
                 recipient=self.f.ann1,
@@ -2518,28 +2429,14 @@ class NotificationMatrixUpdateTests(TestCase):
                 is_pinned_pending=False,
                 is_read=idx < 5,
             )
-            for idx in range(45)
+            for idx in range(55)
         ]
         UserNotification.objects.bulk_create(persisted)
 
-        announcements = [
-            Announcement(
-                project=self.f.project,
-                sender=self.f.pm,
-                target_roles=[Role.ANNOTATOR],
-                content=f"Announcement #{idx}",
-            )
-            for idx in range(25)
-        ]
-        created_anns = Announcement.objects.bulk_create(announcements)
-        AnnouncementRead.objects.bulk_create([
-            AnnouncementRead(announcement=ann, user=self.f.ann1) for ann in created_anns[:3]
-        ])
-
         res = self.ann1.get(self.f.url("notifications/"))
         self.assertEqual(res.status_code, 200, res.data)
-        self.assertEqual(res.data["all_count"], 70)
-        self.assertEqual(res.data["unread_count"], 62)
+        self.assertEqual(res.data["all_count"], 55)
+        self.assertEqual(res.data["unread_count"], 50)
         self.assertLessEqual(len(res.data["items"]), 50)
 
 

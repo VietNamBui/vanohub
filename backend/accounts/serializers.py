@@ -84,7 +84,6 @@ class CurrentUserSerializer(serializers.ModelSerializer):
             "notify_deadline",
             "notify_request_updates",
             "notify_qc_pass",
-            "notify_prefs",
             "last_seen_at",
             "is_pm",
             "cvat_linked",
@@ -160,13 +159,7 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
             "notify_deadline",
             "notify_request_updates",
             "notify_qc_pass",
-            "notify_prefs",
         ]
-
-    def validate_notify_prefs(self, value: Any) -> dict[str, bool]:
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("Sai định dạng tuỳ chọn thông báo.")
-        return {k: bool(v) for k, v in value.items() if k in ("progress", "email_digest")}
 
     def validate_avatar_url(self, value: str) -> str:
         value = (value or "").strip()

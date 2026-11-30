@@ -21,7 +21,6 @@ from rest_framework.views import APIView
 from accounts.datetime_utils import app_timezone, parse_int_param
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from analytics.production import daily_output, kpi_line, kpi_targets, output_between, start_of_today
-from cvat_integration.workflow import sync_if_stale
 from quality.models import JobIssue
 
 from ..history import last_return_for_job
@@ -50,7 +49,6 @@ class MyJobsView(ProjectScopedViewMixin, APIView):
 
     @extend_schema(operation_id="jobs_projects_my_jobs_list", responses={200: OpenApiTypes.OBJECT})
     def get(self, request: Any, project_id: Any) -> Response:
-        sync_if_stale(self.project, request.user)
         jobs = list(_my_jobs_qs(self).order_by("deadline", "id"))
         data = list(JobSerializer(jobs, many=True, context=self.get_serializer_context()).data)
         for row, job in zip(data, jobs, strict=False):
@@ -126,7 +124,6 @@ class MyDashboardView(ProjectScopedViewMixin, APIView):
     def get(self, request: Any, project_id: Any) -> Response:
         project = self.project
         user = request.user
-        sync_if_stale(project, user)
         targets = kpi_targets(project)
         today_output = output_between(project, start_of_today()).get(user.id, {})
         raw_days = request.query_params.get("days")

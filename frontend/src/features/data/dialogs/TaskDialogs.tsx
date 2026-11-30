@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { getErrorMessage } from '../../../shared/api/errors'
 import { useRequest } from '../../../shared/hooks/useRequest'
 import { fromDateInput, toDateInput } from '../../../shared/ui/format'
-import { Button, CancelButton, Input, Modal, Notice, Progress, Select, Toggle } from '../../../shared/ui/primitives'
+import { Button, CancelButton, Input, Modal, Notice, Progress, Select } from '../../../shared/ui/primitives'
 import { useProject } from '../../projects/projectContext'
 import { listTeams } from '../../teams/api'
 import { updateDataTask } from '../api'
@@ -11,7 +11,7 @@ import { toast } from '../../../shared/ui/toast'
 
 /**
  * "Sửa task" (nút bút chì ở cuối mỗi hàng): thông tin của task dạng danh sách.
- * Chỉ Team phụ trách, Ngày giao, Hạn (và công tắc Tự khoá job quá hạn) sửa được; còn lại khoá.
+ * Chỉ Team phụ trách, Ngày giao và Hạn sửa được; còn lại khoá.
  * Ngày giao không được sau Hạn; Hạn không được muộn hơn hạn project.
  */
 export function TaskEditDialog({ task, onClose, onSaved }: { task: DataTask; onClose: () => void; onSaved: () => void }) {
@@ -20,7 +20,6 @@ export function TaskEditDialog({ task, onClose, onSaved }: { task: DataTask; onC
   const [team, setTeam] = useState(task.team ? String(task.team) : '')
   const [assigned, setAssigned] = useState(toDateInput(task.assigned_at))
   const [deadline, setDeadline] = useState(toDateInput(task.deadline))
-  const [autoLock, setAutoLock] = useState(task.auto_lock_overdue)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const progress = task.job_count ? Math.round((task.done_count * 100) / task.job_count) : 0
@@ -36,7 +35,6 @@ export function TaskEditDialog({ task, onClose, onSaved }: { task: DataTask; onC
         // Ngày giao lưu lúc 08:00 giờ địa phương (đầu ngày làm việc); bỏ team thì backend tự xoá.
         assigned_at: team && assigned ? new Date(`${assigned}T08:00:00`).toISOString() : null,
         deadline: fromDateInput(deadline),
-        auto_lock_overdue: autoLock,
       })
       toast.success('Đã lưu thay đổi')
       onSaved()
@@ -72,9 +70,6 @@ export function TaskEditDialog({ task, onClose, onSaved }: { task: DataTask; onC
         <Line label="Hạn">
           <Input type="date" className="h-10" value={deadline} min={assigned || undefined}
                  max={toDateInput(task.dataset_deadline) || undefined} onChange={(e) => setDeadline(e.target.value)} />
-        </Line>
-        <Line label="Tự khoá job quá hạn" hint="Job quá hạn bị khoá, gỡ người phụ trách để giao lại.">
-          <Toggle checked={autoLock} onChange={setAutoLock} label="Tự khoá job quá hạn" />
         </Line>
       </dl>
       {error && <div className="mt-3"><Notice tone="pink">{error}</Notice></div>}

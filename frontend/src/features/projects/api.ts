@@ -3,7 +3,6 @@ import { cleanParams, type Paginated, type UserBrief } from '../../shared/api/ty
 import type { Role } from '../../shared/types/roles'
 import type {
   ActivityLog,
-  Announcement,
   Batch,
   CreatedMember,
   CreateMemberInput,
@@ -104,12 +103,6 @@ export const listActivity = async (
   id: number,
   params: { page?: number; page_size?: number; actor?: number; action?: string; date_from?: string; date_to?: string },
 ) => (await apiClient.get<Paginated<ActivityLog>>(p(id, 'activity/'), { params: cleanParams(params) })).data
-export const listAnnouncements = async (id: number) =>
-  (await apiClient.get<Announcement[]>(p(id, 'announcements/'))).data
-export const sendAnnouncement = async (
-  id: number,
-  data: { content: string; target_roles: string[]; target_team?: number | null },
-) => (await apiClient.post<Announcement>(p(id, 'announcements/'), data)).data
 export const listProjectNotifications = async (id: number) =>
   (await apiClient.get<NotificationFeed>(p(id, 'notifications/'))).data
 export const markProjectNotificationsRead = async (id: number, notification_id?: number | string) => {

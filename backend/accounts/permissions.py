@@ -37,7 +37,6 @@ class Cap:
     MANAGE_QUALITY_CATALOG = "manage_quality_catalog"  # danh mục lỗi, guideline
     VIEW_GUIDELINES = "view_guidelines"
     MANAGE_DELIVERY = "manage_delivery"
-    SEND_ANNOUNCEMENT = "send_announcement"
     VIEW_ACTIVITY = "view_activity"
     ANNOTATE_JOBS = "annotate_jobs"  # Annotator: xem job được giao, bắt đầu / nộp bài / làm lại rework
     PERFORM_QC1 = "perform_qc1"  # QC1: xem hàng chờ QC1, bắt đầu / Pass / Reject QC1
@@ -56,7 +55,6 @@ CAPABILITY_ROLES = {
     Cap.MANAGE_QUALITY_CATALOG: {Role.PROJECT_MANAGER},
     Cap.VIEW_GUIDELINES: ALL_PROJECT_ROLES,
     Cap.MANAGE_DELIVERY: {Role.PROJECT_MANAGER},
-    Cap.SEND_ANNOUNCEMENT: {Role.PROJECT_MANAGER},
     Cap.VIEW_ACTIVITY: {Role.PROJECT_MANAGER},
     Cap.ANNOTATE_JOBS: {Role.ANNOTATOR},
     Cap.PERFORM_QC1: {Role.QC1},

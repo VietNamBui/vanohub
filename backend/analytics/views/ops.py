@@ -16,7 +16,6 @@ from rest_framework.views import APIView
 from accounts.datetime_utils import format_rfc3339_utc, parse_int_param
 from accounts.models import Role, RoleAssignment
 from accounts.permissions import Cap, ProjectScopedViewMixin
-from cvat_integration.workflow import sync_if_stale
 from jobs.models import OPEN_STATUSES, Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.submissions import credited_daily_for_project, credited_objects
@@ -82,7 +81,6 @@ class DashboardView(ProjectScopedViewMixin, APIView):
 
     def get(self, request: Any, project_id: Any) -> Response:
         project = self.project
-        sync_if_stale(project, request.user)
         now = timezone.now()
         today = production.start_of_today()
         yesterday = today - timedelta(days=1)

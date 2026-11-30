@@ -16,7 +16,6 @@ from accounts.datetime_utils import PG_INT32_MAX, app_timezone, format_rfc3339_u
 from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.validation import validated_dict
-from cvat_integration.workflow import sync_if_stale
 from jobs.history import last_return_for_job
 from jobs.models import OPEN_STATUSES, Job, JobStatus
 from jobs.serializers import JobDetailSerializer, JobSerializer
@@ -36,7 +35,6 @@ from ..qc1 import (
 from ..serializers import (
     PassSerializer,
     Qc1RejectSerializer,
-    Qc1ReturnSerializer,
     Qc1StartSerializer,
 )
 
@@ -175,7 +173,6 @@ class Qc1JobViewSet(
         return queryset
 
     def list(self, request: Any, *args: Any, **kwargs: Any) -> Response:
-        sync_if_stale(self.project, request.user)
         queryset = self.filter_queryset(self.get_queryset())
         processed_ids = set(
             int(jid) for jid in _qc1_decision_logs(self.project, request.user).values_list("job_id", flat=True) if jid
@@ -299,27 +296,6 @@ class Qc1JobViewSet(
             errors=data["errors"],
             comment=data["comment"],
             rework_scope=data["rework_scope"],
-        )
-        return self._detail(updated)
-
-    @extend_schema(request=Qc1ReturnSerializer, responses={200: JobDetailSerializer})
-    @action(detail=True, methods=["post"], url_path="return")
-    def return_job(self, request: Any, project_id: Any, pk: Any = None) -> Response:
-        """Trả về Rework rút gọn 1 lỗi (tương thích màn hình QC1 mới)."""
-        job_id = self._parse_job_pk(pk)
-        data = validated_dict(Qc1ReturnSerializer(data=request.data, context=self.get_serializer_context()))
-        updated = qc1_reject(
-            job_id,
-            project=self.project,
-            actor=request.user,
-            errors=[
-                {
-                    "category": data["category"],
-                    "location": data["location"],
-                    "description": data["description"],
-                }
-            ],
-            comment=data["description"],
         )
         return self._detail(updated)
 

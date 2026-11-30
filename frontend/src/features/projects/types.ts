@@ -59,7 +59,6 @@ export type StratifyBy = 'annotator' | 'qc1_reviewer' | 'dataset'
 export interface NotificationPref {
   label: string
   app: boolean
-  email: boolean
 }
 
 export interface ProjectSettings {
@@ -90,7 +89,6 @@ export interface ProjectSettings {
   kpi_qc1_return_max?: number
   kpi_qc2_pass_min?: number
   kpi_qc1_miss_max?: number
-  auto_lock_after_hours?: number
   audit_fail_error_rate?: number
   rework_warn_per_week?: number
   overload_job_threshold?: number
@@ -192,7 +190,6 @@ export interface Batch {
   team_name: string | null
   assigned_at?: string | null
   priority?: 'low' | 'normal' | 'high'
-  auto_lock_overdue?: boolean
   source_missing: boolean
   last_synced_at: string | null
   last_sync_status: SyncStatus

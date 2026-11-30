@@ -35,8 +35,6 @@ const p = (orgId: number, path: string) => `/projects/${orgId}/qc1/${path}`
 export const listQc1Jobs = async (orgId: number) => (await apiClient.get<Qc1Jobs>(p(orgId, 'jobs/'))).data
 export const getQc1Job = async (orgId: number, id: number) => (await apiClient.get<Qc1JobDetail>(p(orgId, `jobs/${id}/`))).data
 export const passQc1Job = async (orgId: number, id: number) => (await apiClient.post<Qc1JobDetail>(p(orgId, `jobs/${id}/pass/`))).data
-export const returnQc1Job = async (orgId: number, id: number, data: { category: number; description: string; location: string }) =>
-  (await apiClient.post<Qc1JobDetail>(p(orgId, `jobs/${id}/return/`), data)).data
 export const startQc1Job = async (orgId: number, id: number) =>
   (await apiClient.post<{ cvat_state: string; status: string }>(p(orgId, `jobs/${id}/start/`))).data
 export const getQc1Dashboard = async (orgId: number) => (await apiClient.get<Qc1Dashboard>(p(orgId, 'dashboard/'))).data
