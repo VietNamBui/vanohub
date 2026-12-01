@@ -8,7 +8,12 @@ __pycache__/
 *.sqlite3
 media/
 staticfiles/
+backups/
 .venv/
+.coverage
+.coverage.*
+htmlcov/
+.pytest_cache/
 
 # Node (frontend có .gitignore riêng, đây là dự phòng)
 node_modules/
@@ -20,3 +25,10 @@ dist/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local docs archives & starter package
+VanoHub-Docs-and-Plan-*.zip
+vanohub-docs-starter/
+
+# External CVAT extensions stay strictly decoupled from VanoHub
+issue-logging-management/cvat-di-ext/
