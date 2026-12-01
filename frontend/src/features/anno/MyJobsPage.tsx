@@ -5,7 +5,7 @@ import { useRequest } from '../../shared/hooks/useRequest'
 import { dayMonth } from '../../shared/ui/format'
 import { Card, EmptyRow, ErrorBox, Loading, PageHeader, Segmented, Table, Td, Th } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
-import { StageBadge, StateBadge } from '../data/components'
+import { StageBadge, StateBadge, SyncCvatJobsButton } from '../data/components'
 import { useProject } from '../projects/projectContext'
 import type { Job } from '../jobs/types'
 import { ANNO_REFRESH_MS, listMyJobs, type JobBucket, type MyJob } from './api'
@@ -49,7 +49,7 @@ export default function MyJobsPage() {
   const rows = (data?.results ?? []).filter((j) => tab === 'all' || (tab === 'autoqc' ? inAutoQc(j) : j.bucket === tab))
   return (
     <>
-      <PageHeader title="Job của tôi" />
+      <PageHeader title="Job của tôi" actions={<SyncCvatJobsButton onSynced={retry} />} />
       <div className="mb-4">
         <Segmented<Tab> value={tab} onChange={(t) => set('tab', t === 'all' ? null : t)}
                         options={TABS.map((t) => ({

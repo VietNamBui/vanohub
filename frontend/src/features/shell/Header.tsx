@@ -171,11 +171,11 @@ const ALERT_STYLE: Record<AlertKind, { icon: ReactNode; tone: string }> = {
   assigned: { icon: <File04 className="size-5" />, tone: 'bg-[#EAF2FD] text-[#1570EF]' },
 }
 
-const readKey = (orgId: number) => `vanohub.alerts.read.${orgId}`
+const readKey = (userId: number, orgId: number) => `vanohub.alerts.read.${userId}.${orgId}`
 
-function loadRead(orgId: number): Set<string> {
+function loadRead(userId: number, orgId: number): Set<string> {
   try {
-    return new Set(JSON.parse(localStorage.getItem(readKey(orgId)) ?? '[]') as string[])
+    return new Set(JSON.parse(localStorage.getItem(readKey(userId, orgId)) ?? '[]') as string[])
   } catch {
     return new Set()
   }
@@ -197,10 +197,18 @@ function alertPath(alert: Alert) {
 }
 
 export function AlertsBell({ orgId }: { orgId: number }) {
+  const { user } = useAuth()
+  const userId = user?.id ?? 0
   const navigate = useNavigate()
   const [tick, setTick] = useState(0)
-  const { data } = useRequest(`alerts:${orgId}:${tick}`, () => listAlerts(orgId))
-  const [read, setRead] = useState<Set<string>>(() => loadRead(orgId))
+  const { data } = useRequest(`alerts:${userId}:${orgId}:${tick}`, () => listAlerts(orgId))
+  const scopeKey = `${userId}:${orgId}`
+  const [readScope, setReadScope] = useState(scopeKey)
+  const [read, setRead] = useState<Set<string>>(() => loadRead(userId, orgId))
+  if (readScope !== scopeKey) {
+    setReadScope(scopeKey)
+    setRead(loadRead(userId, orgId))
+  }
   const [tab, setTab] = useState<'all' | 'unread'>('all')
   useEffect(() => {
     const timer = setInterval(() => setTick((t) => t + 1), 60_000) // cập nhật mỗi phút
@@ -212,7 +220,7 @@ export function AlertsBell({ orgId }: { orgId: number }) {
   const save = (next: Set<string>) => {
     setRead(next)
     try {
-      localStorage.setItem(readKey(orgId), JSON.stringify([...next].slice(-500)))
+      localStorage.setItem(readKey(userId, orgId), JSON.stringify([...next].slice(-500)))
     } catch { /* trình duyệt chặn lưu → chỉ nhớ trong phiên */ }
   }
   const shown = tab === 'all' ? alerts : unread

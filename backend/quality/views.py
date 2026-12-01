@@ -11,10 +11,10 @@ from rest_framework.views import APIView
 
 from accounts.models import Role, User
 from accounts.permissions import Cap, ProjectScopedViewMixin
-from jobs.models import JobStatus
 from accounts.serializers import UserBriefSerializer
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.workflow import push_stage_quietly
+from jobs.models import JobStatus
 from projects.models import ActivityLog
 
 from .models import Audit, AuditSample, ErrorCategory, ReviewError, ReviewStage
@@ -350,7 +350,7 @@ class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.R
         sample.save(update_fields=["auditor"])
         schedule_assignee_push([sample.job_id])
         ActivityLog.record(project=self.project, actor=request.user, action="qc2.assign_auditor", target=sample.job,
-                           job=sample.job, after={"auditor": auditor.username})
+                           job=sample.job, after={"auditor": auditor.username, "auditor_id": auditor.pk})
         return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
 
 

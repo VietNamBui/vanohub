@@ -10,12 +10,28 @@ Cấu hình qua biến môi trường (backend/.env):
 - CVAT_ACCESS_TOKEN (Personal Access Token) hoặc CVAT_USERNAME + CVAT_PASSWORD
 """
 
+import re
+
 import requests
 from django.conf import settings
 
 
 class CvatError(Exception):
     """Lỗi khi gọi CVAT — view sẽ chuyển thành thông báo dễ hiểu cho người dùng."""
+
+
+class CvatNotFoundError(CvatError):
+    """Tài nguyên không còn tồn tại trên CVAT (HTTP 404)."""
+
+
+_URL_RE = re.compile(r"https?://[^\s,;:]+")
+_SECRET_RE = re.compile(r"(?i)\b(token|password|secret|authorization)\s*([=:])\s*([^\s,;'\"&]+)")
+
+
+def sanitize_cvat_gateway_error(exc: CvatError) -> str:
+    """Ẩn URL nội bộ và chuỗi bí mật trước khi trả thông báo lỗi 502 cho client."""
+    cleaned = _SECRET_RE.sub(r"\1\2[REDACTED]", str(exc))
+    return _URL_RE.sub("[CVAT]", cleaned)
 
 
 class CvatClient:
@@ -38,6 +54,15 @@ class CvatClient:
         else:
             raise CvatError("Chưa cấu hình tài khoản CVAT (CVAT_ACCESS_TOKEN hoặc CVAT_USERNAME/CVAT_PASSWORD).")
 
+    def close(self):
+        self.session.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        self.close()
+
     def _request(self, method, path, params=None, json=None, data=None, files=None, timeout=None):
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         try:
@@ -50,7 +75,7 @@ class CvatClient:
         if response.status_code == 403:
             raise CvatError(f"Tài khoản CVAT không có quyền thực hiện: {path}")
         if response.status_code == 404:
-            raise CvatError(f"Không tìm thấy trên CVAT: {path}")
+            raise CvatNotFoundError(f"Không tìm thấy trên CVAT: {path}")
         if not response.ok:
             detail = response.text[:300] if response.status_code == 400 else ""
             raise CvatError(f"CVAT trả lỗi {response.status_code} cho {path}. {detail}".strip())
@@ -119,9 +144,25 @@ class CvatClient:
         """Đặt người được giao (assignee) của một CVAT job. None = bỏ giao."""
         return self._request("PATCH", f"jobs/{job_id}", json={"assignee": cvat_user_id})
 
+    def get_job_annotations(self, job_id):
+        """Payload annotation thô (`shapes`, `tracks`) của một CVAT job."""
+        return self._get(f"jobs/{job_id}/annotations")
+
+    def get_job_meta(self, job_id):
+        """Metadata frame (`start_frame`, `stop_frame`, `frame_filter`, `deleted_frames`, `included_frames`)."""
+        return self._get(f"jobs/{job_id}/data/meta")
+
+    def list_job_issues(self, job_id):
+        """Danh sách issue CVAT thuộc riêng một job."""
+        return self._get_all("issues", {"job_id": job_id})
+
+    def list_issue_comments(self, issue_id):
+        """Danh sách comment của một issue CVAT."""
+        return self._get_all("comments", {"issue_id": issue_id})
+
     def count_job_objects(self, job_id):
         """Số object = số shape + số track trong annotation của job."""
-        data = self._get(f"jobs/{job_id}/annotations")
+        data = self.get_job_annotations(job_id)
         return len(data.get("shapes", [])) + len(data.get("tracks", []))
 
     # ---------------------------------------------------------------- ghi

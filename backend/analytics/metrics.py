@@ -19,7 +19,11 @@ from jobs.models import Job, JobStatus
 from projects.models import ActivityLog
 from quality.models import AuditSample, ReviewError
 
+from .fpy import aggregate_fpy
+
 QC1_STATES = {JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING}
+ANNO_STATES = {JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING, JobStatus.REWORK}
+STATUS_EVENT_ACTIONS = ("job.status", "qc2.pass", "qc2.reject")
 
 
 def period_start(days):
@@ -39,8 +43,10 @@ def filtered_jobs(project, dataset=None, batch=None, team=None):
 
 
 def status_events(project, job_ids, start, end=None):
-    """Các lần đổi trạng thái job: [(job_id, before, after, created_at)] theo thời gian."""
-    logs = ActivityLog.objects.filter(project=project, action="job.status", job_id__in=job_ids, created_at__gte=start)
+    """Các lần đổi trạng thái job (cả đồng bộ CVAT lẫn QC2 trên VanoHub): [(job_id, before, after, created_at)]."""
+    logs = ActivityLog.objects.filter(
+        project=project, action__in=STATUS_EVENT_ACTIONS, job_id__in=job_ids, created_at__gte=start
+    )
     if end:
         logs = logs.filter(created_at__lt=end)
     return [((log.job_id), (log.before or {}).get("status"), (log.after or {}).get("status"), log.created_at)
@@ -62,25 +68,30 @@ def pct(part, whole):
     return round(part * 100 / whole, 1) if whole else None
 
 
-def quality_summary(project, jobs, start, end=None):
-    job_ids = list(jobs.values_list("pk", flat=True))
+def quality_summary(project, jobs, start, end=None, *, include_fpy_breakdowns=False):
+    job_list = list(jobs.select_related("batch", "dataset"))
+    job_ids = [j.pk for j in job_list]
     events = status_events(project, job_ids, start, end)
     passed, returned = qc1_decisions(events)
-    reworked = {job_id for job_id, _, after, _ in status_events(project, job_ids, project.created_at)
-                if after == JobStatus.REWORK}
-    first_pass = [j for j, at in passed if j not in reworked]
+    fpy_agg = aggregate_fpy(project, job_list, start=start, end=end, include_breakdowns=include_fpy_breakdowns)
     samples = AuditSample.objects.filter(job_id__in=job_ids, reviewed_at__gte=start)
     if end:
         samples = samples.filter(reviewed_at__lt=end)
     s = samples.aggregate(ok=Count("id", filter=Q(result="pass")), bad=Count("id", filter=Q(result="reject")))
     judged = s["ok"] + s["bad"]
-    return {
+    out = {
         "qc1_return_rate": pct(len(returned), len(passed) + len(returned)),
         "audit_pass_rate": pct(s["ok"], judged),
         "qc1_miss_rate": pct(s["bad"], judged),
-        "fpy": pct(len(first_pass), len(passed)),
+        "fpy": fpy_agg["job_fpy"]["value"],
+        "job_fpy": fpy_agg["job_fpy"],
+        "track_fpy": fpy_agg["track_fpy"],
         "counts": {"qc1_passed": len(passed), "qc1_returned": len(returned), "qc2_judged": judged, "qc2_rejected": s["bad"]},
     }
+    if include_fpy_breakdowns:
+        out["by_batch"] = fpy_agg["by_batch"]
+        out["by_dataset"] = fpy_agg["by_dataset"]
+    return out
 
 
 def daily_quality(project, jobs, days):
@@ -124,7 +135,7 @@ def people_quality(project, jobs, start, prev_start):
 
     def rate_anno(user_id, since, until):
         sub = [e for e in events if since <= e[3] < until and job_map[e[0]].annotator_id == user_id]
-        submitted = sum(1 for _, b, a, _ in sub if a == JobStatus.PENDING_QC1)
+        submitted = sum(1 for _, b, a, _ in sub if b in ANNO_STATES and a == JobStatus.PENDING_QC1)
         returned = sum(1 for _, b, a, _ in sub if a == JobStatus.REWORK)
         return pct(returned, submitted)
 

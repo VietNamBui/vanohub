@@ -33,8 +33,268 @@ class AnnoSpeedTests(TestCase):
         self.assertEqual(post.call_args.kwargs["params"]["readonly"], "1")
 
     def test_no_clickhouse_returns_none(self):
-        from accounts.testing import ProjectFixture
-        from analytics.working_time import anno_speed
         from django.utils import timezone
 
+        from accounts.testing import ProjectFixture
+        from analytics.working_time import anno_speed
+
         self.assertIsNone(anno_speed(ProjectFixture().project, timezone.now(), timezone.now()))
+
+
+def _pos_3d(*, track_id=None, shape_id=None):
+    pos = [0.0] * 16
+    if track_id is not None:
+        pos[10] = float(track_id + 1)
+    if shape_id is not None:
+        pos[11] = float(shape_id + 1)
+    return pos
+
+
+class ThreeLevelFpyTests(TestCase):
+    """Kiểm thử đủ 3 cấp FPY + Edge Deviance: per track_id, per job (CL14 micro-avg), per batch/job (CL01)."""
+
+    def test_extract_active_frame_spans_respects_outside_deleted_and_step(self):
+        from cvat_integration.fpy_snapshot import extract_active_frame_spans
+
+        annotations = {
+            "tracks": [
+                {
+                    "id": 10,
+                    "shapes": [
+                        {"frame": 0, "outside": False},
+                        {"frame": 10, "outside": True},
+                        {"frame": 20, "outside": False},
+                    ],
+                },
+                {
+                    "id": 11,
+                    "shapes": [{"frame": 0, "outside": True}],  # 0 active frames → excluded from T_r0
+                },
+            ],
+            "shapes": [
+                {"id": 10, "frame": 5, "outside": False},  # same numeric id as track 10
+                {"id": 12, "frame": 4, "outside": False},  # deleted frame → excluded
+            ],
+        }
+        meta = {
+            "start_frame": 0,
+            "stop_frame": 29,
+            "frame_filter": "step=1",
+            "deleted_frames": [4],
+        }
+        res = extract_active_frame_spans(annotations, meta, start_frame=0, stop_frame=29)
+        self.assertEqual(res["tracks"], {"10": [[0, 3], [5, 9], [20, 29]]})
+        self.assertEqual(res["shapes"], {"10": [5]})
+
+    def test_per_track_id_and_job_level_fpy_with_frames_span_missing_and_unmapped(self):
+        from accounts.testing import ProjectFixture
+        from analytics.fpy import evaluate_job_fpy
+        from jobs.models import FirstQc1Result
+
+        f = ProjectFixture()
+        job = f.job(
+            first_qc1_result=FirstQc1Result.REJECT,
+            first_qc1_fpy_snapshot={
+                "version": 1,
+                "result": "reject",
+                "tracks": {
+                    "1": [[0, 29]],   # 30f: edge [5..12] (8f) + fail [10..15] (6f) → 6f fail, 5f edge, 19f pass → Fail track
+                    "2": [[0, 29]],   # 30f: edge [0..2] (3f) → 3f edge, 27f pass → Edge track
+                    "3": [[0, 29]],   # 30f: clean → Pass track
+                },
+                "shapes": {
+                    "1": [10],        # shape id=1 (distinct from track id=1) → clean Pass
+                },
+                "issues": [
+                    {"cvat_issue_id": 1, "track_id": 1, "shape_id": None, "frame": 5, "frame_start": 5, "frame_end": 12, "verdict": "edge", "is_missing_object": False, "unmapped": False},
+                    {"cvat_issue_id": 2, "track_id": 1, "shape_id": None, "frame": 10, "frame_start": 10, "frame_end": 15, "verdict": "fail", "is_missing_object": False, "unmapped": False},
+                    {"cvat_issue_id": 3, "track_id": 2, "shape_id": None, "frame": 0, "frame_start": 0, "frame_end": 2, "verdict": "edge", "is_missing_object": False, "unmapped": False},
+                    {"cvat_issue_id": 4, "track_id": None, "shape_id": None, "frame": 7, "frame_start": None, "frame_end": None, "verdict": "fail", "is_missing_object": True, "unmapped": False},
+                    {"cvat_issue_id": 5, "track_id": None, "shape_id": None, "frame": 8, "frame_start": None, "frame_end": None, "verdict": "fail", "is_missing_object": False, "unmapped": True},
+                ],
+                "counts": {"unlinked_owner": 1},
+            },
+        )
+        ev = evaluate_job_fpy(job)
+        self.assertTrue(ev["measured"])
+        # T_r0 = 4 (3 tracks + 1 shape), T_missing = 1 → denom = 5
+        # Pass = 2 (track 3 + shape 1), Edge = 1 (track 2), Fail = 1 (track 1) + 1 missing = 2
+        self.assertEqual(ev["total_tracks"], 4)
+        self.assertEqual(ev["missing_tracks"], 1)
+        self.assertEqual(ev["denominator"], 5)
+        self.assertEqual(ev["passed_tracks"], 2)
+        self.assertEqual(ev["edge_tracks"], 1)
+        self.assertEqual(ev["fail_tracks"], 1)
+        self.assertEqual(ev["fpy"], 40.0)
+        self.assertEqual(ev["edge_deviance"], 20.0)
+        self.assertEqual(ev["fail_rate"], 40.0)
+        self.assertEqual(ev["pass_plus_edge"], 60.0)
+        self.assertEqual(ev["unmapped_issues"], 1)
+        self.assertEqual(ev["unlinked_owner_issues"], 1)
+
+        by_key = {(r["kind"], r["object_id"]): r for r in ev["tracks"]}
+        t1 = by_key[("track", 1)]
+        self.assertEqual((t1["status"], t1["active_frames"], t1["pass_frames"], t1["edge_frames"], t1["fail_frames"]), ("fail", 30, 19, 5, 6))
+        self.assertEqual((t1["fpy"], t1["edge_deviance"], t1["fail_rate"]), (63.3, 16.7, 20.0))
+
+        t2 = by_key[("track", 2)]
+        self.assertEqual((t2["status"], t2["pass_frames"], t2["edge_frames"], t2["fail_frames"]), ("edge", 27, 3, 0))
+        self.assertEqual((t2["fpy"], t2["edge_deviance"]), (90.0, 10.0))
+
+        s1 = by_key[("shape", 1)]
+        self.assertEqual((s1["status"], s1["fpy"]), ("pass", 100.0))
+
+    def test_aggregate_micro_average_and_cl01_edge_deviance_and_qc2_isolation(self):
+        from django.utils import timezone
+
+        from accounts.testing import ProjectFixture
+        from analytics.fpy import aggregate_fpy
+        from jobs.models import FirstQc1Result, JobStatus
+
+        f = ProjectFixture()
+        now = timezone.now()
+        # Job 1: Pass QC1 first try (2 tracks clean), later QC2 rejected → MUST still be CL01 Pass!
+        j1 = f.job(
+            status=JobStatus.REWORK,
+            rework_round=1,
+            first_qc1_result=FirstQc1Result.PASS,
+            first_qc1_decided_at=now,
+            first_qc1_fpy_snapshot={
+                "version": 1, "result": "pass",
+                "tracks": {"1": [[0, 29]], "2": [[0, 29]]},
+                "shapes": {}, "issues": [], "counts": {},
+            },
+        )
+        # Job 2: Edge-only reject (4 tracks: 2 pass, 2 edge)
+        j2 = f.job(
+            status=JobStatus.REWORK,
+            rework_round=1,
+            first_qc1_result=FirstQc1Result.REJECT,
+            first_qc1_decided_at=now,
+            first_qc1_fpy_snapshot={
+                "version": 1, "result": "reject",
+                "tracks": {str(i): [[0, 29]] for i in range(1, 5)},
+                "shapes": {},
+                "issues": [
+                    {"cvat_issue_id": 10, "track_id": 1, "shape_id": None, "frame": 0, "frame_start": None, "frame_end": None, "verdict": "edge", "is_missing_object": False, "unmapped": False},
+                    {"cvat_issue_id": 11, "track_id": 2, "shape_id": None, "frame": 1, "frame_start": None, "frame_end": None, "verdict": "edge", "is_missing_object": False, "unmapped": False},
+                ],
+                "counts": {},
+            },
+        )
+        # Job 3: Large job rejected with Fail (14 tracks: 12 pass, 1 edge, 1 fail)
+        j3 = f.job(
+            status=JobStatus.REWORK,
+            rework_round=1,
+            first_qc1_result=FirstQc1Result.REJECT,
+            first_qc1_decided_at=now,
+            first_qc1_fpy_snapshot={
+                "version": 1, "result": "reject",
+                "tracks": {str(i): [[0, 29]] for i in range(1, 15)},
+                "shapes": {},
+                "issues": [
+                    {"cvat_issue_id": 20, "track_id": 1, "shape_id": None, "frame": 2, "frame_start": None, "frame_end": None, "verdict": "fail", "is_missing_object": False, "unmapped": False},
+                    {"cvat_issue_id": 21, "track_id": 2, "shape_id": None, "frame": 3, "frame_start": None, "frame_end": None, "verdict": "edge", "is_missing_object": False, "unmapped": False},
+                ],
+                "counts": {},
+            },
+        )
+
+        agg = aggregate_fpy(f.project, [j1, j2, j3], include_breakdowns=True)
+        # CL01: 1 pass (j1), 1 edge-only (j2), 1 fail (j3) / 3 jobs
+        jf = agg["job_fpy"]
+        self.assertEqual((jf["passed"], jf["edge_only"], jf["failed"], jf["total"]), (1, 1, 1, 3))
+        self.assertEqual((jf["value"], jf["edge_deviance"], jf["fail_rate"]), (33.3, 33.3, 33.3))
+
+        # CL14 micro-avg: pass = 2 + 2 + 12 = 16; edge = 0 + 2 + 1 = 3; fail = 0 + 0 + 1 = 1; denom = 20
+        tf = agg["track_fpy"]
+        self.assertEqual((tf["passed_tracks"], tf["edge_tracks"], tf["fail_tracks"], tf["denominator"]), (16, 3, 1, 20))
+        self.assertEqual((tf["value"], tf["edge_deviance"], tf["fail_rate"], tf["pass_plus_edge"]), (80.0, 15.0, 5.0, 95.0))
+        self.assertEqual(len(agg["by_batch"]), 1)
+        self.assertEqual(len(agg["by_dataset"]), 1)
+
+    def test_apply_cvat_job_captures_immutable_round0_snapshot_and_filters_auto_qc(self):
+        from unittest import mock
+
+        from accounts.testing import ProjectFixture
+        from cvat_integration.models import CvatAccount
+        from cvat_integration.workflow import apply_cvat_job
+        from jobs.models import FirstQc1Result, JobStatus
+        from projects.models import ActivityLog
+
+        f = ProjectFixture()
+        CvatAccount.objects.create(user=f.ann1, cvat_user_id=101, cvat_username="ann1")
+        CvatAccount.objects.create(user=f.qc1, cvat_user_id=102, cvat_username="qc1")
+        job = f.job(
+            cvat_job_id=501,
+            frame_count=30,
+            cvat_start_frame=0,
+            annotator=f.ann1,
+            status=JobStatus.QC1_REVIEWING,
+        )
+
+        client = mock.Mock()
+        client.get_job_annotations.return_value = {
+            "tracks": [
+                {"id": 7, "shapes": [{"frame": 0, "outside": False}]},
+                {"id": 8, "shapes": [{"frame": 0, "outside": False}]},
+            ],
+            "shapes": [],
+        }
+        client.get_job_meta.return_value = {"start_frame": 0, "stop_frame": 29, "deleted_frames": []}
+        client.list_job_issues.return_value = [
+            {"id": 1, "frame": 2, "position": _pos_3d(track_id=7), "owner": {"id": 102, "username": "qc1"}},
+            {"id": 2, "frame": 3, "position": _pos_3d(track_id=8), "owner": {"id": 999, "username": "auto_qc_bot"}},
+            {"id": 3, "frame": 4, "position": _pos_3d(track_id=8), "owner": {"id": 101, "username": "ann1"}},
+        ]
+        client.list_issue_comments.side_effect = lambda iid: {
+            1: [{"id": 10, "created_date": "2026-12-01T00:00:00Z", "message": "[E3][minor][PARAMS:verdict=edge][FRAMES:2-4] Rìa FOV"}],
+            2: [{"id": 11, "created_date": "2026-12-01T00:00:00Z", "message": "[AUTO-QC] Cảnh báo bot"}],
+            3: [{"id": 12, "created_date": "2026-12-01T00:00:00Z", "message": "Anno tự ghi chú"}],
+        }[iid]
+
+        apply_cvat_job(
+            job,
+            {"stage": "validation", "state": "rejected", "start_frame": 0, "frame_count": 30, "assignee": {"id": 102}},
+            actor=f.qc1,
+            client=client,
+        )
+        job.save()
+
+        self.assertEqual(job.first_qc1_result, FirstQc1Result.REJECT)
+        self.assertEqual(job.rework_round, 1)
+        snap = job.first_qc1_fpy_snapshot
+        self.assertIsNotNone(snap)
+        self.assertEqual(len(snap["issues"]), 1)
+        self.assertEqual(snap["issues"][0]["track_id"], 7)
+        self.assertEqual(snap["issues"][0]["verdict"], "edge")
+        self.assertEqual((snap["issues"][0]["frame_start"], snap["issues"][0]["frame_end"]), (2, 4))
+        self.assertEqual(snap["counts"]["skipped_auto_qc"], 1)
+        self.assertEqual(snap["counts"]["skipped_annotator"], 1)
+        self.assertTrue(
+            ActivityLog.objects.filter(project=f.project, job=job, action="job.first_qc1_snapshot").exists()
+        )
+
+        # Kiểm tra API trả đủ 3 cấp + cô lập 404
+        pm_client = f.client(f.pm)
+        ov = pm_client.get(f"/api/projects/{f.project.id}/quality/overview/?days=7")
+        self.assertEqual(ov.status_code, 200)
+        self.assertEqual(ov.data["summary"]["job_fpy"]["edge_deviance"], 100.0)
+        self.assertEqual(ov.data["summary"]["track_fpy"]["value"], 50.0)
+        self.assertEqual(ov.data["summary"]["track_fpy"]["edge_deviance"], 50.0)
+        self.assertEqual(len(ov.data["fpy_by_batch"]), 1)
+
+        detail = pm_client.get(f"/api/projects/{f.project.id}/jobs/{job.id}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data["fpy"]["fpy"], 50.0)
+        self.assertEqual(detail.data["fpy"]["edge_deviance"], 50.0)
+        t7 = next(t for t in detail.data["fpy"]["tracks"] if t["track_id"] == 7)
+        self.assertEqual((t7["pass_frames"], t7["edge_frames"], t7["fpy"], t7["edge_deviance"]), (27, 3, 90.0, 10.0))
+
+        # Outsider bị cô lập 404
+        from accounts.models import User
+
+        outsider_user = User.objects.create_user(username="fpy_outsider", password="pw")
+        outsider = f.client(outsider_user)
+        self.assertEqual(outsider.get(f"/api/projects/{f.project.id}/quality/overview/").status_code, 404)
+

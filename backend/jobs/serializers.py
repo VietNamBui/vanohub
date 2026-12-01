@@ -29,7 +29,7 @@ class JobSerializer(serializers.ModelSerializer):
             "is_escalated", "is_locked", "frame_count", "object_count", "cvat_start_frame",
             "cvat_job_id", "cvat_task_id", "cvat_stage", "cvat_state", "cvat_url", "updated_at",
             "assigned_at", "status_changed_at", "annotation_completed_at", "qc1_completed_at", "delivered_at",
-            "participants",
+            "first_qc1_result", "first_qc1_decided_at", "participants",
         ]
         read_only_fields = fields
 
@@ -51,10 +51,10 @@ class JobSerializer(serializers.ModelSerializer):
         seen = dict.fromkeys(current)
         events = getattr(job, "assign_events", None)
         if events is None:
-            events = job.events.filter(action__in=["job.assign", "job.assign_qc2"]).order_by("created_at", "id")
+            events = job.events.filter(action__in=["job.assign", "job.assign_qc2", "qc2.assign_auditor"]).order_by("created_at", "id")
         for event in events:
             for data in (event.before or {}, event.after or {}):
-                for field, role in (("annotator", "Anno"), ("qc1_reviewer", "QC1"), ("auditor", "QC2")):
+                for field, role in (("annotator", "Anno"), ("qc1_reviewer", "QC1"), ("auditor", "QC2"), ("auditor_id", "QC2")):
                     if isinstance(data.get(field), int):
                         seen.setdefault((data[field], role), None)
         samples = getattr(job, "all_samples", None)
@@ -117,9 +117,10 @@ class JobDetailSerializer(JobSerializer):
     history = serializers.SerializerMethodField()
     steps = serializers.SerializerMethodField()
     errors = serializers.SerializerMethodField()
+    fpy = serializers.SerializerMethodField()
 
     class Meta(JobSerializer.Meta):
-        fields = JobSerializer.Meta.fields + ["timeline", "history", "steps", "errors"]
+        fields = JobSerializer.Meta.fields + ["timeline", "history", "steps", "errors", "fpy"]
         read_only_fields = fields
 
     def get_timeline(self, job):
@@ -138,6 +139,12 @@ class JobDetailSerializer(JobSerializer):
     def get_errors(self, job):
         errors = job.review_errors.select_related("category", "reported_by")
         return ReviewErrorBriefSerializer(errors, many=True).data
+
+    def get_fpy(self, job):
+        """FPY vòng 0 cấp Job (CL14) và chi tiết từng `track_id` (30-frame)."""
+        from analytics.fpy import evaluate_job_fpy
+
+        return evaluate_job_fpy(job)
 
 
 def _member_with_role(project, user_id, role, label):

@@ -8,6 +8,7 @@ Nhóm "Job của tôi" (ĐỀ XUẤT, chưa chốt):
 - Đã nộp    = job đã qua bước Anno (đang QC1, chờ QC2, đã duyệt, đã bàn giao).
 """
 
+import contextlib
 from datetime import datetime, time, timedelta
 
 from django.db import transaction
@@ -99,7 +100,7 @@ class MyJobsView(ProjectScopedViewMixin, APIView):
         sync_if_stale(self.project, request.user)
         jobs = list(_my_jobs(self).order_by("deadline", "id"))
         data = JobSerializer(jobs, many=True, context={"request": request}).data
-        for row, job in zip(data, jobs):
+        for row, job in zip(data, jobs, strict=True):
             row["bucket"] = bucket(job)
             row["auto_qc"] = auto_qc.payload(job)
         counts = {key: sum(1 for j in jobs if bucket(j) == key) for key in ("doing", "submitted", "fix")}
@@ -174,10 +175,8 @@ class MyJobSubmitView(ProjectScopedViewMixin, APIView):
             move_job(job, "validation", "new", request.user,
                      f"Anno {'nộp lại' if resubmit else 'nộp'} trên VanoHub → chuyển sang QC1", client)
             if client is not None:
-                try:  # sản lượng Anno = số object của job lúc nộp
+                with contextlib.suppress(CvatError):  # sản lượng Anno = số object của job lúc nộp
                     job.object_count = client.count_job_objects(job.cvat_job_id)
-                except CvatError:
-                    pass
             job.annotation_completed_at = timezone.now()
             job.save()
             record_submission(job, job.annotation_completed_at, job.object_count, AnnotationSubmission.Source.VANOHUB)
@@ -271,28 +270,42 @@ def _unit(project):
 
 
 def _fpy(project, jobs, weeks=6):
-    """FPY cá nhân theo tuần: trong số job của mình QC1 cho đạt trong tuần, bao nhiêu % chưa từng bị trả về."""
-    from analytics.metrics import qc1_decisions, status_events
+    """FPY cá nhân theo tuần (CL01 + Edge Deviance + CL14 track FPY theo quyết định QC1 đầu tiên)."""
+    from analytics.fpy import aggregate_fpy
 
     today = timezone.localtime().date()
     monday = today - timedelta(days=today.weekday())
     first = monday - timedelta(weeks=weeks - 1)
-    start = timezone.make_aware(datetime.combine(first, time.min))
-    job_ids = list(jobs.values_list("pk", flat=True))
-    passed, _ = qc1_decisions(status_events(project, job_ids, start))
-    reworked = {j for j, _, after, _ in status_events(project, job_ids, project.created_at) if after == JobStatus.REWORK}
+    job_list = list(jobs)
     rows = []
     for i in range(weeks):
         week_start = first + timedelta(weeks=i)
-        in_week = {j for j, at in passed if week_start <= timezone.localtime(at).date() < week_start + timedelta(weeks=1)}
-        ok = len(in_week - reworked)
-        rows.append({"week": _week_label(week_start), "passed": len(in_week), "first_pass": ok,
-                     "value": round(ok * 100 / len(in_week), 1) if in_week else None})
+        w_start_dt = timezone.make_aware(datetime.combine(week_start, time.min))
+        w_end_dt = timezone.make_aware(datetime.combine(week_start + timedelta(weeks=1), time.min))
+        agg = aggregate_fpy(project, job_list, start=w_start_dt, end=w_end_dt)
+        jf = agg["job_fpy"]
+        rows.append({
+            "week": _week_label(week_start),
+            "passed": jf["total"],
+            "first_pass": jf["passed"],
+            "edge_only": jf["edge_only"],
+            "edge_deviance": jf["edge_deviance"],
+            "value": jf["value"],
+            "track_fpy": agg["track_fpy"],
+        })
     current = rows[-1]
     previous = next((r["value"] for r in reversed(rows[:-1]) if r["value"] is not None), None)
-    return {"weeks": rows, "value": current["value"], "passed": current["passed"], "first_pass": current["first_pass"],
-            "week": current["week"],
-            "delta": round(current["value"] - previous, 1) if current["value"] is not None and previous is not None else None}
+    return {
+        "weeks": rows,
+        "value": current["value"],
+        "edge_deviance": current["edge_deviance"],
+        "passed": current["passed"],
+        "first_pass": current["first_pass"],
+        "edge_only": current["edge_only"],
+        "track_fpy": current["track_fpy"],
+        "week": current["week"],
+        "delta": round(current["value"] - previous, 1) if current["value"] is not None and previous is not None else None,
+    }
 
 
 def _on_time(jobs, weeks=5):

@@ -158,9 +158,14 @@ class QualityOverviewView(ProjectScopedViewMixin, APIView):
         days = _days(request)
         start = metrics.period_start(days)
         jobs = metrics.filtered_jobs(project, **_filters(request))
+        summary = metrics.quality_summary(project, jobs, start, include_fpy_breakdowns=True)
+        fpy_by_batch = summary.pop("by_batch", [])
+        fpy_by_dataset = summary.pop("by_dataset", [])
         return Response({
             "days": days,
-            "summary": metrics.quality_summary(project, jobs, start),
+            "summary": summary,
+            "fpy_by_batch": fpy_by_batch,
+            "fpy_by_dataset": fpy_by_dataset,
             "daily": metrics.daily_quality(project, jobs, days),
             "severity": metrics.severity_counts(project, jobs, start),
             "targets": {"fpy": project.kpi_fpy_target, "qc1_return_max": project.kpi_qc1_return_max,
@@ -195,7 +200,7 @@ class MemberDetailView(ProjectScopedViewMixin, APIView):
         if key == "anno":
             mine = list(jobs.filter(annotator_id=user_id).values_list("pk", flat=True))
             events = metrics.status_events(project, mine, start)
-            submitted = sum(1 for e in events if e[2] == JobStatus.PENDING_QC1)
+            submitted = sum(1 for e in events if e[1] in metrics.ANNO_STATES and e[2] == JobStatus.PENDING_QC1)
             returned_n = sum(1 for e in events if e[2] == JobStatus.REWORK)
             stat = {"label": "Tỉ lệ trả về", "value": metrics.pct(returned_n, submitted), "unit": "%"}
         elif key == "qc2":

@@ -13,6 +13,7 @@ import type {
   Member,
   MemberCredential,
   MemberPerformance,
+  MyCvatSyncResult,
   PermissionMatrix,
   ProjectDetail,
   ProjectOverview,
@@ -58,6 +59,9 @@ export const setBatchLock = async (id: number, batchId: number, lock: boolean) =
 /** Kéo project / task / job của organization từ CVAT về. */
 export const syncProjectWithCvat = async (id: number, countObjects = false) =>
   (await apiClient.post<ProjectSyncResult>(p(id, 'cvat-sync/'), { count_objects: countObjects }, { timeout: 120_000 })).data
+/** Làm mới các batch có job của người gọi (Annotator / QC1 / QC2) từ CVAT. */
+export const syncMyJobsWithCvat = async (id: number, countObjects = false) =>
+  (await apiClient.post<MyCvatSyncResult>(p(id, 'my/cvat-sync/'), { count_objects: countObjects }, { timeout: 120_000 })).data
 /** Kéo CVAT organization (và vai trò thành viên) về VanoHub. */
 export const syncOrganizationsFromCvat = async () =>
   (await apiClient.post<ProjectsSyncResult>('/cvat/sync-organizations/', {}, { timeout: 120_000 })).data

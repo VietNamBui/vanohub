@@ -95,7 +95,8 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                      queryset=AuditSample.objects.filter(audit__status=Audit.Status.IN_PROGRESS).select_related("auditor"),
                      to_attr="open_samples"),
             # Cho cột "Nhân sự tham gia": người đã từng được giao (kể cả đã gỡ) và các lượt QC2 trước.
-            Prefetch("events", queryset=ActivityLog.objects.filter(action__in=["job.assign", "job.assign_qc2"])
+            Prefetch("events", queryset=ActivityLog.objects.filter(
+                action__in=["job.assign", "job.assign_qc2", "qc2.assign_auditor"])
                      .order_by("created_at", "id"), to_attr="assign_events"),
             Prefetch("audit_samples", queryset=AuditSample.objects.all(), to_attr="all_samples"),
         )

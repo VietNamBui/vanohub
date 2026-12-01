@@ -226,6 +226,18 @@
     - `Edge` **không** tính vào tử số `Fail` của `Defect Error Rate (CL02)` nhưng vẫn được lưu để theo dõi riêng qua cột phụ `Edge %` và bổ sung guideline.
     - `CL03` gộp vào `CL11` (Pass thuần không gồm Edge: $(N_{\text{checked}} + N_{\text{missing}} - \text{Fail} - \text{Edge}) \div (N_{\text{checked}} + N_{\text{missing}})$, tương đương $(N_{\text{checked}} - \text{Fail}_{\text{existing}} - \text{Edge}) \div (N_{\text{checked}} + N_{\text{missing}})$).
 
+### 4. FPY 3 cấp tại QC1 (`CL01` / `CL14` / per `track_id`) & Edge Deviance
+- **Cấp 1 — Từng `track_id` trong 1 job (frame-level của riêng track đó):**
+  $$\text{FPY}(\text{track\_id}) = \frac{F_{\text{track},r0} - F_{\text{fail},r0} - F_{\text{edge},r0}}{F_{\text{track},r0}} \times 100\%, \quad \text{Edge Deviance}(\text{track\_id}) = \frac{F_{\text{edge},r0}}{F_{\text{track},r0}} \times 100\%$$
+  - $F_{\text{track},r0}$: số frame hoạt động thực của `track_id` đó ở vòng 0 (đã loại `outside=True`, `deleted_frames`, áp `frame_step` và `included_frames`).
+  - Lỗi bung theo `[FRAMES:a-b]` (hoặc `{frame}`) giao với tập frame hoạt động; `fail` ghi đè `edge` trên cùng frame.
+- **Cấp 2 — Toàn bộ 1 job & gom Batch / Dataset / Project bằng micro-average (`CL14`):**
+  $$\text{FPY}_{\text{track}} = \frac{T_{r0} - T_{\text{fail},r0} - T_{\text{edge},r0}}{T_{r0} + T_{\text{missing},r0}} \times 100\%, \quad \text{Edge Deviance}_{\text{track}} = \frac{T_{\text{edge},r0}}{T_{r0} + T_{\text{missing},r0}} \times 100\%$$
+  - Tách cặp định danh `("track", track_id)` và `("shape", shape_id)`; `[EXI-MISS]` không neo object cộng vào $T_{\text{missing},r0}$; issue lơ lửng không neo object tách sang `unmapped_issues`.
+- **Cấp 3 — Theo job trong Batch / Dataset / Project (`CL01`):**
+  $$\text{FPY}_{\text{job}} = \frac{\text{Job pass QC1 đầu}}{\text{Job có kết quả QC1 đầu}} \times 100\%, \quad \text{Edge Deviance}_{\text{job}} = \frac{\text{Job reject vòng 0 chỉ do Edge}}{\text{Job có kết quả QC1 đầu}} \times 100\%$$
+- **Triển khai (`Đã có` trên `main`):** `Job.first_qc1_result`, `Job.first_qc1_decided_at`, `Job.first_qc1_fpy_snapshot` chụp 1 lần bất biến ngay lúc QC1 quyết định lần đầu (`cvat_integration/fpy_snapshot.py` + `ActivityLog("job.first_qc1_snapshot")`), loại trừ issue Auto-QC và issue của chính Annotator, tách `[PARAMS:verdict=edge]` (mặc định `fail`). Tổng hợp tại `analytics/fpy.py` → `QualityOverviewView` (`fpy_by_batch`, `fpy_by_dataset`), `ProjectOverviewView`, `JobDetailSerializer` (`fpy.tracks`), và `MyDashboardView`.
+
 ---
 
 ## TỔNG HỢP CÔNG THỨC TÍNH TOÁN TRONG PLATFORM
@@ -274,6 +286,7 @@
 | **CL11** | Quality CL *(đã gộp CL03)* | `(Cuboid Pass + Cuboid Edge) ÷ (N_checked + N_missing) × 100% = 100% − CL02` (`verdict=edge` độc lập + cột phụ `Edge %`); *giả định phân mức 3 cấp chờ chốt:* Xanh `≥ 95%`, Vàng `90%–<95%`, Đỏ `< 90%` | ✓ | ✓ | ✓ | ✓ | Thẻ % kèm cỡ mẫu, cột `Edge %` & nhãn màu 3 mức | P1 | Đã có cho job gắn CVAT · `pending_definition` khi thiếu mẫu đo *(Edge tính là đạt; có `edge_rate`)* |
 | **CL12** | Điều kiện đạt/chặn chất lượng | Áp ngưỡng dự án (`quality_cl_threshold`, `defect_rate_threshold`) & chặn cứng (`status="fail"`) khi không đạt ngưỡng hoặc còn lỗi nghiêm trọng mở; với batch có job CVAT nhưng chưa đo đủ `checked_object_count` trên toàn bộ mẫu QC2 (`cvat_measured_samples < cvat_decided_samples` hoặc `0`), đặt `status="pending"` (`incomplete_sample_coverage`) và yêu cầu PM nhập `cl12_override_reason` (ghi nhận kiểm toán) khi bàn giao; batch không gắn CVAT không bị ảnh hưởng | ✓ | ✓ | ✓ | ✓ | Nhãn Đạt/Chờ đo/Chưa đạt + độ phủ mẫu QC2 & lý do chặn/ghi đè | P1 | Đã có *(API + Delivery UI có ghi đè kiểm toán)* |
 | **CL13** | FPY toàn luồng | Job được PM chấp nhận không qua rework ÷ job đã được PM chấp nhận × 100% | ✓ | — | — | — | Thẻ phụ có số job còn mở; không thay CL01 | P2 | Đã có API *(chưa hiển thị UI)* |
+| **CL14** | FPY theo cuboid/track & từng `track_id` tại QC1 | Cấp job/Batch/Dataset micro-average `(T_r0 - T_fail_r0 - T_edge_r0) ÷ (T_r0 + T_missing_r0) × 100%` + `Edge Deviance`; cấp `track_id` theo frame hoạt động `(F_track - F_fail - F_edge) ÷ F_track × 100%` (từ `Job.first_qc1_fpy_snapshot` bất biến vòng 0) | ✓ | — | ✓ | ✓ | Thẻ % + thanh xếp chồng Pass/Edge/Fail + bảng Batch & chi tiết từng `track_id` trong `JobDrawer` | P2 | Đã có |
 | **RW01** | Số vòng rework | Đếm quyết định trả về `rework` (`Job.rework_round` hiện tại & `Job.total_rework_rounds` bất biến) | ✓ | ✓ | ✓ | ✓ | Nhãn số vòng trên job + timeline | P1 | Đã có |
 | **RW02** | Tỷ lệ job bị rework | Job duy nhất có `total_rework_rounds > 0` ÷ tổng job trong nhóm đánh giá × 100% | ✓ | ✓ | ✓ | ✓ | Thẻ % + xu hướng; lọc ra danh sách job | P1 | Đã có |
 | **RW03** | Lượt trả trung bình/job | Tổng lượt trả sửa ÷ số job trong nhóm đánh giá | ✓ | ✓ | ✓ | ✓ | Chỉ số phụ, đơn vị lượt/job | P1 | Đã có API *(chưa hiển thị UI)* |

@@ -94,7 +94,8 @@ export default function OverviewPage() {
           <Row gutter={[16, 16]}>
             <Col xs={12} lg={6}><MetricCard title="Job nộp trong kỳ" metric={data.metrics.submitted_in_period} /></Col>
             <Col xs={12} lg={6}><MetricCard title="Thành viên đang hoạt động" metric={data.metrics.active_members} /></Col>
-            <Col xs={12} lg={6}><MetricCard title="First pass yield" metric={data.metrics.first_pass_yield} suffix="%" /></Col>
+            <Col xs={12} lg={6}><MetricCard title="First pass yield (Job)" metric={data.metrics.first_pass_yield} suffix="%" /></Col>
+            <Col xs={12} lg={6}><MetricCard title="First pass yield (Track)" metric={data.metrics.track_first_pass_yield} suffix="%" /></Col>
             <Col xs={12} lg={6}><MetricCard title="QC2 pass rate" metric={data.metrics.qc2_pass_rate} suffix="%" /></Col>
             <Col xs={12} lg={6}><MetricCard title="Defect error rate" metric={data.metrics.defect_error_rate} suffix="%" /></Col>
             <Col xs={12} lg={6}><MetricCard title="Ước tính hoàn thành" metric={data.metrics.estimated_completion} /></Col>

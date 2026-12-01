@@ -55,7 +55,7 @@ def describe(log, names):
     if log.action == "job.assign_qc2":
         return f"Giao QC2 cho {name(after.get('auditor'))} ({after.get('frames', '?')} frame mẫu)"
     if log.action == "qc2.assign_auditor":
-        return f"Đổi QC2 phụ trách: {after.get('auditor')}"
+        return f"Đổi QC2 phụ trách: {name(after.get('auditor_id')) or after.get('auditor')}"
     if log.action == "qc2.pass":
         return "QC2 đạt"
     if log.action == "qc2.reject":
@@ -77,7 +77,7 @@ def job_history(job):
     ids = set()
     for log in logs:
         for data in (log.before or {}, log.after or {}):
-            for key in ("annotator", "qc1_reviewer", "auditor"):
+            for key in ("annotator", "qc1_reviewer", "auditor", "auditor_id"):
                 if isinstance(data.get(key), int):
                     ids.add(data[key])
     names = {u.pk: u.get_full_name() or u.username for u in User.objects.filter(pk__in=ids)}
@@ -114,7 +114,7 @@ def job_steps(job):
     ids = set()
     for log in logs:
         for data in (log.before or {}, log.after or {}):
-            for key in ("annotator", "qc1_reviewer", "auditor", "by"):
+            for key in ("annotator", "qc1_reviewer", "auditor", "auditor_id", "by"):
                 if isinstance(data.get(key), int):
                     ids.add(data[key])
     users = {u.pk: u for u in User.objects.filter(pk__in=ids)}
@@ -148,6 +148,12 @@ def job_steps(job):
         elif log.action == "job.assign_qc2":
             steps.append({"label": "Giao QC2", "sub": f"{after.get('frames', '?')} frame mẫu", "at": log.created_at,
                           "who": who(after.get("auditor")), "state": "done"})
+        elif log.action == "qc2.assign_auditor":
+            auditor_id = after.get("auditor_id")
+            auditor_who = who(auditor_id) if isinstance(auditor_id, int) else None
+            if auditor_who is None and after.get("auditor"):
+                auditor_who = {"id": None, "username": after["auditor"], "full_name": after["auditor"]}
+            steps.append({"label": "Đổi QC2", "sub": None, "at": log.created_at, "who": auditor_who, "state": "done"})
         elif log.action == "job.status":
             old, new, by = before.get("status"), after.get("status"), after.get("by")
             if new == JobStatus.PENDING_QC1 and old in ANNO_STATES:

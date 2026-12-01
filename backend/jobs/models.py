@@ -20,6 +20,11 @@ class JobStatus(models.TextChoices):
     DELIVERED = "delivered", "Đã bàn giao"
 
 
+class FirstQc1Result(models.TextChoices):
+    PASS = "pass", "Đạt lần đầu"
+    REJECT = "reject", "Trả về lần đầu"
+
+
 # Nhóm trạng thái theo stage, dùng cho tab lọc và Data Queue.
 STAGE_STATUSES = {
     "annotation": [JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING, JobStatus.REWORK],
@@ -83,6 +88,23 @@ class Job(models.Model):
     auto_qc_finished_at = models.DateTimeField(null=True, blank=True)
     auto_qc_message = models.CharField(max_length=255, blank=True)
     qc1_completed_at = models.DateTimeField(null=True, blank=True)
+    first_qc1_result = models.CharField(
+        max_length=10,
+        choices=FirstQc1Result.choices,
+        blank=True,
+        default="",
+        help_text="Kết quả quyết định QC1 đầu tiên (ghi 1 lần bất biến cho FPY CL01)",
+    )
+    first_qc1_decided_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Thời điểm chốt quyết định QC1 đầu tiên",
+    )
+    first_qc1_fpy_snapshot = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="Bản chụp bất biến vòng 0 (tracks/shapes active frames & issues QC1) cho CL14 và FPY từng track_id",
+    )
     delivered_at = models.DateTimeField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -90,7 +112,10 @@ class Job(models.Model):
 
     class Meta:
         ordering = ["deadline", "id"]
-        indexes = [models.Index(fields=["project", "status"])]
+        indexes = [
+            models.Index(fields=["project", "status"]),
+            models.Index(fields=["project", "first_qc1_result"]),
+        ]
 
     def __str__(self):
         return self.name

@@ -26,6 +26,7 @@ urlpatterns = [
          name="project-member-remind-cvat"),
     path("projects/<int:project_id>/user-search/", views.UserSearchView.as_view(), name="project-user-search"),
     path("projects/<int:project_id>/cvat-sync/", views.ProjectCvatSyncView.as_view(), name="project-cvat-sync"),
+    path("projects/<int:project_id>/my/cvat-sync/", views.ProjectMyCvatSyncView.as_view(), name="project-my-cvat-sync"),
     path("projects/<int:project_id>/members/<int:user_id>/credential/", views.MemberCredentialView.as_view(),
          name="project-member-credential"),
     path("projects/<int:project_id>/members/<int:user_id>/reset-password/", views.MemberResetPasswordView.as_view(),

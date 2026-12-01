@@ -9,6 +9,7 @@ import {
 } from '../../../shared/ui/primitives'
 import { useProject } from '../../projects/projectContext'
 import { listDataProjects, listDataTasks } from '../api'
+import { SyncCvatJobsButton } from '../components'
 import { TaskEditDialog } from '../dialogs/TaskDialogs'
 import type { DataTask } from '../types'
 
@@ -44,6 +45,7 @@ export default function TasksPage() {
       <PageHeader
         title="Task"
         crumbs={[{ label: 'Dữ liệu', to: `/projects/${orgId}/data/projects` }, { label: 'Task' }]}
+        actions={<SyncCvatJobsButton onSynced={() => { tasks.retry(); projects.retry() }} />}
       />
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <span className="mr-1 text-sm font-semibold">Project</span>

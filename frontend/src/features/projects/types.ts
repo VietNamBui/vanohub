@@ -153,6 +153,13 @@ export interface ProjectSyncResult {
   assignee_error?: string
 }
 
+export interface MyCvatSyncResult {
+  batches: number
+  updated: number
+  total: number
+  missing?: number
+}
+
 export interface ProjectsSyncResult {
   created: string[]
   updated: string[]
@@ -203,6 +210,7 @@ export interface Metric {
   value: number | null
   status: 'ok' | 'provisional' | 'pending_definition'
   formula: string
+  edge_deviance?: number | null
 }
 
 export interface ProjectOverview {
@@ -216,6 +224,7 @@ export interface ProjectOverview {
     | 'delivery_readiness'
     | 'rework_rate'
     | 'first_pass_yield'
+    | 'track_first_pass_yield'
     | 'qc2_pass_rate'
     | 'quality_cl'
     | 'defect_error_rate'

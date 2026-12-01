@@ -14,6 +14,7 @@ Trạng thái job đi theo stage/state của CVAT và VanoHub tự chuyển stag
 (xem workflow.py). QC2 không còn tự tạo: job vào "Chờ QC2" chờ PM bấm Giao QC2.
 """
 
+import contextlib
 import threading
 
 from django.db import transaction
@@ -93,10 +94,8 @@ def sync_organizations(actor=None, client=None):
                     members_added.append({"organization": name, "user": user.username})
         if project.cvat_synced_at is None:
             # Organization mới → kéo luôn project / task / job, PM không phải bấm thêm.
-            try:
+            with contextlib.suppress(CvatError):  # PM bấm "Đồng bộ CVAT" để thử lại
                 sync_organization(project, actor, client=client)
-            except CvatError:
-                pass  # PM bấm "Đồng bộ CVAT" để thử lại
     return {"created": created, "updated": updated, "pm_added": pm_added,
             "members_added": members_added, "waiting": waiting}
 
@@ -230,6 +229,40 @@ def sync_organization(project, actor, client=None, count_objects=False):
         summary["issue_error"] = str(exc)
     summary["auto_qc_finished"] = auto_qc.poll(project, client, actor)
     return summary
+
+
+def sync_batch(batch, actor, client=None, count_objects=False):
+    """Đồng bộ toàn bộ annotation job của một Task (Batch) từ CVAT."""
+    if not batch.cvat_task_id:
+        return {"updated": 0, "total": 0}
+    owned_client = None
+    if client is None:
+        owned_client = CvatClient()
+        client = owned_client
+    try:
+        fetched_at = timezone.now()
+        cvat_jobs = client.list_task_jobs(batch.cvat_task_id)
+        annotation_jobs = [j for j in cvat_jobs if j.get("type", "annotation") == "annotation"]
+        linked = _linked_users()
+        summary = {"jobs_created": 0, "jobs_updated": 0}
+        _sync_task_jobs(batch, annotation_jobs, actor, client, linked, summary, count_objects=count_objects,
+                        fetched_at=fetched_at)
+        batch.last_synced_at = timezone.now()
+        batch.save(update_fields=["last_synced_at"])
+        updated = summary["jobs_updated"] + summary["jobs_created"]
+        if updated:
+            _push(
+                batch.jobs.filter(cvat_job_id__isnull=False).select_related(
+                    "project", "annotator__cvat_account", "qc1_reviewer__cvat_account"
+                ),
+                client,
+                summary,
+            )
+        auto_qc.poll(batch.project, client, actor)
+        return {"updated": updated, "total": len(annotation_jobs)}
+    finally:
+        if owned_client is not None:
+            owned_client.close()
 
 
 def dataset_labels(dataset, client=None):

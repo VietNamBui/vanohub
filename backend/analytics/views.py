@@ -20,13 +20,15 @@ from projects.models import ActivityLog
 from quality.models import Audit, AuditSample, ReviewError, ReviewStage
 from teams.models import Team
 
+from .fpy import aggregate_fpy
+
 PERIODS = {"day": 1, "week": 7, "month": 30}
 DONE = STAGE_STATUSES["done"]
 REACHED_QC2 = [JobStatus.PENDING_QC2, *DONE]
 
 
-def _metric(value, *, status="ok", formula=""):
-    return {"value": value, "status": status, "formula": formula}
+def _metric(value, *, status="ok", formula="", **extra):
+    return {"value": value, "status": status, "formula": formula, **extra}
 
 
 def _pct(part, whole):
@@ -70,6 +72,9 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
         active_members = (
             jobs.filter(status__in=OPEN_STATUSES, annotator__isnull=False).values("annotator").distinct().count()
         )
+        fpy_agg = aggregate_fpy(project, jobs)
+        job_fpy = fpy_agg["job_fpy"]
+        track_fpy = fpy_agg["track_fpy"]
 
         alerts = []
         for job in jobs.filter(is_escalated=True).select_related("batch")[:10]:
@@ -102,8 +107,30 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
                                               status="provisional", formula="Job Đã duyệt + Đã bàn giao ÷ tổng job"),
                 "rework_rate": _metric(_pct(totals["reworked"], totals["total"]), status="provisional",
                                        formula="Job từng bị rework ÷ tổng job"),
-                "first_pass_yield": _metric(_pct(totals["first_pass"], totals["reached_qc2"]), status="provisional",
-                                            formula="Job tới QC2 mà chưa rework lần nào ÷ job đã tới QC2"),
+                "first_pass_yield": _metric(
+                    job_fpy["value"],
+                    status="ok",
+                    formula="Job pass QC1 đầu ÷ Job có kết quả QC1 đầu × 100% (CL01) kèm Edge Deviance",
+                    edge_deviance=job_fpy["edge_deviance"],
+                    passed=job_fpy["passed"],
+                    edge_only=job_fpy["edge_only"],
+                    failed=job_fpy["failed"],
+                    total=job_fpy["total"],
+                ),
+                "track_first_pass_yield": _metric(
+                    track_fpy["value"],
+                    status="ok" if track_fpy["measured_jobs"] else "pending_definition",
+                    formula="(T_r0 - T_fail_r0 - T_edge_r0) ÷ (T_r0 + T_missing_r0) × 100% (CL14 micro-average)",
+                    edge_deviance=track_fpy["edge_deviance"],
+                    passed_tracks=track_fpy["passed_tracks"],
+                    edge_tracks=track_fpy["edge_tracks"],
+                    fail_tracks=track_fpy["fail_tracks"],
+                    missing_tracks=track_fpy["missing_tracks"],
+                    denominator=track_fpy["denominator"],
+                    unmapped_issues=track_fpy["unmapped_issues"],
+                    measured_jobs=track_fpy["measured_jobs"],
+                    total_decided_jobs=track_fpy["total_decided_jobs"],
+                ),
                 "qc2_pass_rate": _metric(_pct(qc2["passed"], qc2["decided"]), status="provisional",
                                          formula="Mẫu QC2 Pass ÷ mẫu đã audit"),
                 "quality_cl": _metric(None, status="pending_definition",

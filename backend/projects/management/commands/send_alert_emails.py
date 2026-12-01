@@ -9,6 +9,7 @@ Mỗi thông báo chỉ gửi một lần (nhớ khoá trong Project.emailed_ale
 from django.conf import settings
 from django.core.mail import send_mail
 from django.core.management.base import BaseCommand
+from django.db import transaction
 
 from accounts.models import Role, RoleAssignment
 from projects.models import Project
@@ -23,24 +24,57 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         total = 0
-        for project in Project.objects.all():
-            prefs = notification_prefs(project)
-            sent = set(project.emailed_alert_keys or [])
-            fresh = [a for a in compute_alerts(project)
-                     if prefs.get(a["kind"], {}).get("email") and a["key"] not in sent]
-            if not fresh:
-                continue
-            pms = [a.user for a in RoleAssignment.objects.filter(project=project, role=Role.PROJECT_MANAGER)
-                   .select_related("user") if a.user.email]
-            if pms:
-                lines = "\n".join(f"• {a['title']} — {a['subtitle']}" for a in fresh)
-                link = f"{settings.FRONTEND_URL.rstrip('/')}/projects/{project.id}/dashboard"
+        for project_id in Project.objects.order_by("pk").values_list("pk", flat=True):
+            # Giai đoạn 1: khoá dòng Project ngắn hạn để giữ chỗ khoá alert trước khi gọi SMTP
+            # (không giữ khoá DB trong lúc gửi mạng, đồng thời chặn cron chạy chồng gửi trùng).
+            with transaction.atomic():
+                project = Project.objects.select_for_update().filter(pk=project_id).first()
+                if project is None:
+                    continue
+                prefs = notification_prefs(project)
+                allowed = {key for key, pref in prefs.items() if pref.get("email")}
+                if not allowed:
+                    continue
+                pms = [
+                    a.user
+                    for a in RoleAssignment.objects.filter(project=project, role=Role.PROJECT_MANAGER)
+                    .select_related("user")
+                    if a.user.email
+                ]
+                if not pms:
+                    continue
+                existing_keys = list(project.emailed_alert_keys or [])
+                sent = set(existing_keys)
+                fresh = [
+                    a for a in compute_alerts(project, allowed_kinds=allowed, limit=None) if a["key"] not in sent
+                ]
+                if not fresh:
+                    continue
+                claimed = [a["key"] for a in fresh]
+                project.emailed_alert_keys = (existing_keys + claimed)[-KEEP_KEYS:]
+                project.save(update_fields=["emailed_alert_keys"])
+                project_name = project.name
+                recipients = [u.email for u in pms]
+
+            lines = "\n".join(f"• {a['title']} — {a['subtitle']}" for a in fresh)
+            link = f"{settings.FRONTEND_URL.rstrip('/')}/projects/{project_id}/dashboard"
+            try:
                 send_mail(
-                    subject=f"[VanoHub] {len(fresh)} thông báo mới — {project.name}",
+                    subject=f"[VanoHub] {len(fresh)} thông báo mới — {project_name}",
                     message=f"{lines}\n\nXem chi tiết: {link}\n",
-                    from_email=None, recipient_list=[u.email for u in pms],
+                    from_email=None,
+                    recipient_list=recipients,
                 )
-                total += 1
-            project.emailed_alert_keys = (list(sent) + [a["key"] for a in fresh])[-KEEP_KEYS:]
-            project.save(update_fields=["emailed_alert_keys"])
+            except Exception:
+                # SMTP lỗi → trả lại các khoá vừa giữ chỗ để lượt chạy sau thử gửi lại.
+                claimed_set = set(claimed)
+                with transaction.atomic():
+                    locked = Project.objects.select_for_update().filter(pk=project_id).first()
+                    if locked is not None:
+                        locked.emailed_alert_keys = [
+                            k for k in (locked.emailed_alert_keys or []) if k not in claimed_set
+                        ]
+                        locked.save(update_fields=["emailed_alert_keys"])
+                raise
+            total += 1
         self.stdout.write(self.style.SUCCESS(f"Đã gửi {total} email."))

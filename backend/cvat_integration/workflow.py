@@ -17,16 +17,18 @@ VanoHub tự chuyển job sang bước kế tiếp trên CVAT và đổi assigne
     QC tự chuyển stage sang acceptance (bất kỳ state nào trừ rejected) = như validation + completed của bước đó.
 """
 
+import contextlib
 from datetime import timedelta
 
 from django.utils import timezone
 
-from jobs.models import STAGE_STATUSES, Job, JobStatus, ObjectCountLog
+from jobs.models import STAGE_STATUSES, FirstQc1Result, Job, JobStatus, ObjectCountLog
 from jobs.submissions import cvat_submitted_at, log_object_count, record_submission
 from projects.models import ActivityLog
 
 from . import auto_qc
 from .client import CvatError
+from .fpy_snapshot import capture_first_qc1_snapshot
 
 ADVANCE = {
     ("annotation", "completed"): ("validation", "new"),
@@ -111,7 +113,7 @@ def _close_qc2_sample(job, result, now):
         maybe_close(sample.audit)
 
 
-def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
+def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note=None):
     """Cập nhật Job từ dữ liệu CVAT (và tự chuyển stage nếu một bước vừa xong).
 
     client = None → chỉ đọc, không chuyển stage (dùng trong test hoặc khi CVAT lỗi).
@@ -130,7 +132,7 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
         return before != (job.status, job.cvat_stage, job.cvat_state, job.cvat_assignee_id, job.frame_count)
 
     event = (stage, state)
-    note = "Đồng bộ từ CVAT"
+    note = note or "Đồng bộ từ CVAT"
     # Auto QC (chỉ hỗ trợ Anno): job bật Auto QC → completed chưa giao QC1, gửi qua tool trước.
     if job.auto_qc_state == auto_qc.RUNNING and stage == "annotation" and state != "completed" and state != "rejected":
         job.auto_qc_state = ""  # Anno mở lại job khi tool chưa xong → huỷ lượt này, lần nộp sau chạy lại
@@ -138,10 +140,8 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
             and auto_qc.holds_annotation(job)):
         if job.auto_qc_state != auto_qc.RUNNING:
             job.annotation_completed_at = cvat_submitted_at(cvat_job, now)
-            try:
+            with contextlib.suppress(CvatError):
                 job.object_count = client.count_job_objects(job.cvat_job_id)
-            except CvatError:
-                pass
             if not auto_qc.trigger(job, now):
                 job.auto_qc_state = auto_qc.FAILED
                 job.auto_qc_message = "Không gọi được tool Auto QC"
@@ -173,25 +173,40 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
         if event == ("annotation", "completed"):
             # Giờ nộp lấy từ CVAT (không phải lúc VanoHub phát hiện) + một bản ghi cho lần nộp này.
             job.annotation_completed_at = cvat_submitted_at(cvat_job, now)
-            try:  # sản lượng Anno = số object của job lúc nộp
+            with contextlib.suppress(CvatError):  # sản lượng Anno = số object của job lúc nộp
                 job.object_count = client.count_job_objects(job.cvat_job_id)
-            except CvatError:
-                pass
             record_submission(job, job.annotation_completed_at, job.object_count)
         elif event == ("validation", "completed"):
             job.qc1_completed_at = now
+            if in_qc1:
+                capture_first_qc1_snapshot(job, FirstQc1Result.PASS, client=client, actor=actor, now=now)
             in_qc2 = True  # QC1 xong → job ở lại validation, giờ là bước QC2
         elif event == ("acceptance", "rejected"):
             _close_qc2_sample(job, "reject", now)
         if event in (("validation", "rejected"), ("acceptance", "rejected")):
             # Mốc khi QC trả về: object QC thêm / xoá trong lúc kiểm không tính cho Anno; Anno sửa tiếp
             # thì chỉ phần chênh so với mốc này được tính.
+            ann_payload = None
             try:
-                job.object_count = client.count_job_objects(job.cvat_job_id)
+                if (
+                    event == ("validation", "rejected")
+                    and in_qc1
+                    and not job.first_qc1_result
+                    and job.rework_round == 0
+                    and hasattr(client, "get_job_annotations")
+                ):
+                    ann_payload = client.get_job_annotations(job.cvat_job_id)
+                    job.object_count = len(ann_payload.get("shapes", [])) + len(ann_payload.get("tracks", []))
+                else:
+                    job.object_count = client.count_job_objects(job.cvat_job_id)
                 log_object_count(job, job.object_count, cvat_submitted_at(cvat_job, now),
                                  ObjectCountLog.Kind.BASELINE, annotator_id=None)
             except CvatError:
                 pass
+            if event == ("validation", "rejected") and in_qc1:
+                capture_first_qc1_snapshot(
+                    job, FirstQc1Result.REJECT, client=client, actor=actor, now=now, annotations=ann_payload
+                )
         try:
             stage, state = ADVANCE[event]
             client.update_job(job.cvat_job_id, stage=stage, state=state)
@@ -217,6 +232,11 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False):
         }.get((stage, state), job.status)
     if new_status == JobStatus.APPROVED and job.status != JobStatus.APPROVED:
         _close_qc2_sample(job, "pass", now)  # QC2 bấm hoàn thành trên CVAT = đạt
+    if in_qc1 and not job.first_qc1_result and job.rework_round == 0:
+        if new_status == JobStatus.PENDING_QC2:
+            capture_first_qc1_snapshot(job, FirstQc1Result.PASS, client=None, actor=actor, now=now)
+        elif new_status == JobStatus.REWORK:
+            capture_first_qc1_snapshot(job, FirstQc1Result.REJECT, client=None, actor=actor, now=now)
     entering_qc2 = new_status == JobStatus.PENDING_QC2 and job.status != JobStatus.PENDING_QC2
     _set_status(job, new_status, actor, note, now)
     job.cvat_stage, job.cvat_state = stage, state

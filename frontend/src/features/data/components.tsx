@@ -1,8 +1,52 @@
-import { Check, Loading02, Stars02 } from '@untitledui/icons'
-import { Avatar, Badge, type Tone } from '../../shared/ui/primitives'
+import { Check, Loading02, RefreshCw01, Stars02 } from '@untitledui/icons'
+import { useAction } from '../../shared/hooks/useAction'
+import { Avatar, Badge, Button, type Tone } from '../../shared/ui/primitives'
+import { toast } from '../../shared/ui/toast'
+import { cx } from '../../utils/cx'
 import type { Job } from '../jobs/types'
 import PersonHoverCard from '../people/PersonHoverCard'
+import { syncMyJobsWithCvat, syncProjectWithCvat } from '../projects/api'
+import { useProject } from '../projects/projectContext'
+import { formatCvatSyncSummary, formatMyCvatSyncSummary } from '../projects/projectHelpers'
 import { jobPeopleWithRoles } from './utils'
+
+/**
+ * Nút đồng bộ project / task / job từ CVAT cho cả PM (toàn org) và Anno / QC1 / QC2 (các batch mình giữ).
+ * Chỉ hiện khi organization đã gắn với CVAT (`project.cvat_org_id != null`).
+ */
+export function SyncCvatJobsButton({ onSynced }: { onSynced?: () => void }) {
+  const { projectId: orgId, project, can, reload } = useProject()
+  const { run, pending } = useAction()
+
+  const canOrgSync = can('manage_data')
+  const canSelfSync = can('annotate') || can('review_qc1') || can('perform_audit')
+  if (!project.cvat_org_id || (!canOrgSync && !canSelfSync)) return null
+
+  async function handleSync() {
+    if (canOrgSync) {
+      const result = await run(() => syncProjectWithCvat(orgId))
+      if (!result) return
+      toast.success(formatCvatSyncSummary(result), result.assignee_error || undefined)
+    } else {
+      const result = await run(() => syncMyJobsWithCvat(orgId, true))
+      if (!result) return
+      toast.success(formatMyCvatSyncSummary(result))
+    }
+    onSynced?.()
+    reload()
+  }
+
+  return (
+    <Button
+      variant="secondary"
+      icon={<RefreshCw01 className={cx('size-4', pending && 'animate-spin')} />}
+      onClick={handleSync}
+      disabled={pending}
+    >
+      {pending ? 'Đang đồng bộ…' : 'Đồng bộ từ CVAT'}
+    </Button>
+  )
+}
 
 /** State của CVAT job (new / in progress / rejected / completed). */
 export function StateBadge({ state }: { state: string }) {

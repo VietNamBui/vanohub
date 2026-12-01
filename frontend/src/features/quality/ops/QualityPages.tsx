@@ -16,18 +16,38 @@ import CreateAuditDialog from './CreateAuditDialog'
 import FilterBar from './FilterBar'
 
 const useFilters = () => useState<QualityFilters>({ days: 7 })
-const fmt = (v: number | null) => (v === null ? '—' : String(v).replace('.', ','))
+const fmt = (v: number | null | undefined) => (v == null ? '—' : String(v).replace('.', ','))
+
+function FpyPartitionBar({ passPct, edgePct, failPct }: { passPct: number | null; edgePct: number | null; failPct: number | null }) {
+  const p = passPct ?? 0
+  const e = edgePct ?? 0
+  const f = failPct ?? 0
+  return (
+    <div className="flex h-2 w-full overflow-hidden rounded-full bg-[#F1F0F1]" role="img"
+         aria-label={`Pass ${fmt(passPct)}%, Edge ${fmt(edgePct)}%, Fail ${fmt(failPct)}%`}>
+      <div className="h-full bg-[#17B26A]" style={{ width: `${p}%` }} />
+      <div className="h-full bg-[#F79009]" style={{ width: `${e}%` }} />
+      <div className="h-full bg-[#C11574]" style={{ width: `${f}%` }} />
+    </div>
+  )
+}
 
 /** Chất lượng › Tổng quan. */
 export function QualityOverviewPage() {
   const { projectId: orgId } = useProject()
   const [filters, setFilters] = useFilters()
+  const [groupBy, setGroupBy] = useState<'batch' | 'dataset'>('batch')
   const { data, error, isLoading, retry } = useRequest(`q-overview:${orgId}:${JSON.stringify(filters)}`, () => getQualityOverview(orgId, filters))
   const s = data?.summary
   const t = data?.targets
   const missBad = s?.qc1_miss_rate != null && t && s.qc1_miss_rate > t.qc1_miss_max
   const sev = data?.severity
   const sevMax = Math.max(1, sev?.critical ?? 0, sev?.major ?? 0, sev?.minor ?? 0)
+  const jobFpy = s?.job_fpy
+  const trackFpy = s?.track_fpy
+  const byBatch = data?.fpy_by_batch ?? []
+  const byDataset = data?.fpy_by_dataset ?? []
+  const groupRows = groupBy === 'batch' ? byBatch : byDataset
   return (
     <>
       <PageHeader title="Tổng quan" />
@@ -36,13 +56,57 @@ export function QualityOverviewPage() {
       {error != null && <ErrorBox message={getErrorMessage(error)} onRetry={retry} />}
       {data && s && t && sev && (
         <>
-          <div className="mb-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="mb-3 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
             <StatTile label="Tỉ lệ trả về QC1" value={fmt(s.qc1_return_rate)} unit="%" hint={`${filters.days} ngày gần nhất · tối đa ${t.qc1_return_max}%`} />
             <StatTile label="Tỉ lệ đạt audit" value={fmt(s.audit_pass_rate)} unit="%" hint={`Trong ${filters.days} ngày gần nhất · tối thiểu ${t.qc2_pass_min}%`} />
             <StatTile label="QC1 bỏ sót" value={fmt(s.qc1_miss_rate)} unit="%" badge={missBad && <Badge tone="pink">Cần chú ý</Badge>}
                       hint="Lỗi QC2 bắt được, QC1 cho qua" />
-            <StatTile label="FPY qua QC1 lần đầu" value={fmt(s.fpy)} unit="%" hint={`Mục tiêu ${t.fpy}%`} />
+            <StatTile
+              label="FPY theo Job (CL01)"
+              value={fmt(s.fpy)}
+              unit="%"
+              badge={jobFpy?.edge_deviance ? <Badge tone="orange">+{fmt(jobFpy.edge_deviance)}% Edge</Badge> : undefined}
+              hint={jobFpy?.total ? `${jobFpy.passed}/${jobFpy.total} job đạt · Mục tiêu ${t.fpy}%` : `Mục tiêu ${t.fpy}%`}
+            />
+            <StatTile
+              label="FPY theo Cuboid (CL14)"
+              value={fmt(trackFpy?.value)}
+              unit="%"
+              badge={trackFpy?.edge_deviance ? <Badge tone="orange">+{fmt(trackFpy.edge_deviance)}% Edge</Badge> : undefined}
+              hint={trackFpy?.denominator
+                ? `${trackFpy.passed_tracks}/${trackFpy.denominator} track (${trackFpy.measured_jobs} job)`
+                : 'Chưa có snapshot vòng 0'}
+            />
           </div>
+          {(jobFpy || trackFpy) && (
+            <div className="mb-3 grid gap-3 md:grid-cols-2">
+              {jobFpy && (
+                <Card title="Phân bổ FPY theo Job (CL01)" extra={jobFpy.total ? `${jobFpy.total} job đã chốt QC1 đầu` : 'Chưa có dữ liệu'}>
+                  <FpyPartitionBar passPct={jobFpy.value} edgePct={jobFpy.edge_deviance} failPct={jobFpy.fail_rate} />
+                  <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#525252]">
+                    <span>Pass: <b className="text-[#067647]">{fmt(jobFpy.value)}%</b> ({jobFpy.passed})</span>
+                    <span>Edge Deviance: <b className="text-[#B54708]">+{fmt(jobFpy.edge_deviance)}%</b> ({jobFpy.edge_only})</span>
+                    <span>Fail: <b className="text-[#C11574]">{fmt(jobFpy.fail_rate)}%</b> ({jobFpy.failed})</span>
+                    {jobFpy.pass_plus_edge != null && <span>Pass + Edge: <b>{fmt(jobFpy.pass_plus_edge)}%</b></span>}
+                  </div>
+                </Card>
+              )}
+              {trackFpy && (
+                <Card title="Phân bổ FPY theo Cuboid / Track (CL14 · Micro-Avg)"
+                      extra={trackFpy.denominator ? `${trackFpy.total_tracks} track + ${trackFpy.missing_tracks} thiếu` : 'Chưa đo'}>
+                  <FpyPartitionBar passPct={trackFpy.value} edgePct={trackFpy.edge_deviance} failPct={trackFpy.fail_rate} />
+                  <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#525252]">
+                    <span>Pass: <b className="text-[#067647]">{fmt(trackFpy.value)}%</b> ({trackFpy.passed_tracks})</span>
+                    <span>Edge Deviance: <b className="text-[#B54708]">+{fmt(trackFpy.edge_deviance)}%</b> ({trackFpy.edge_tracks})</span>
+                    <span>Fail+Miss: <b className="text-[#C11574]">{fmt(trackFpy.fail_rate)}%</b> ({trackFpy.fail_tracks + trackFpy.missing_tracks})</span>
+                    {trackFpy.unmapped_issues > 0 && (
+                      <span className="text-[#B54708]">Issue chưa neo track: <b>{trackFpy.unmapped_issues}</b></span>
+                    )}
+                  </div>
+                </Card>
+              )}
+            </div>
+          )}
           <div className="grid gap-3 xl:grid-cols-[minmax(0,1fr)_320px]">
             <Card title="Xu hướng tỉ lệ đạt QC1 & QC2" extra={`${filters.days} ngày gần nhất`}>
               <GroupedBarChart rows={data.daily.map((d) => ({ date: d.date, values: [d.qc1, d.qc2] }))}
@@ -65,6 +129,84 @@ export function QualityOverviewPage() {
               </p>
             </Card>
           </div>
+          {(byBatch.length > 0 || byDataset.length > 0) && (
+            <div className="mt-3">
+              <Card
+                title={groupBy === 'batch' ? 'FPY theo Task (Batch)' : 'FPY theo Project (Dataset)'}
+                extra={
+                  <div className="inline-flex rounded-lg border border-[#E3E2E3] bg-[#FAFAFA] p-0.5 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setGroupBy('batch')}
+                      className={cx('rounded-md px-2.5 py-1 font-medium', groupBy === 'batch' ? 'bg-white text-[#141414] shadow-xs' : 'text-[#6B6B6B]')}
+                    >
+                      Task ({byBatch.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGroupBy('dataset')}
+                      className={cx('rounded-md px-2.5 py-1 font-medium', groupBy === 'dataset' ? 'bg-white text-[#141414] shadow-xs' : 'text-[#6B6B6B]')}
+                    >
+                      Project ({byDataset.length})
+                    </button>
+                  </div>
+                }
+              >
+                <Table>
+                  <thead>
+                    <tr>
+                      <Th>{groupBy === 'batch' ? 'Task / Project' : 'Project (Dataset)'}</Th>
+                      <Th>FPY theo Job (CL01)</Th>
+                      <Th>FPY theo Cuboid (CL14)</Th>
+                      <Th>Phân bổ Track</Th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groupRows.map((row) => (
+                      <tr key={row.id}>
+                        <Td>
+                          <div className="font-medium text-[#141414]">{row.name}</div>
+                          {groupBy === 'batch' && row.dataset_name && <div className="text-xs text-[#6B6B6B]">{row.dataset_name}</div>}
+                        </Td>
+                        <Td>
+                          <span className="font-semibold">{fmt(row.job_fpy.value)}%</span>
+                          {row.job_fpy.edge_deviance != null && row.job_fpy.edge_deviance > 0 && (
+                            <span className="ml-1.5 text-xs font-medium text-[#B54708]">+{fmt(row.job_fpy.edge_deviance)}% Edge</span>
+                          )}
+                          <div className="text-xs text-[#6B6B6B]">{row.job_fpy.passed}/{row.job_fpy.total} job</div>
+                        </Td>
+                        <Td>
+                          {row.track_fpy.denominator > 0 ? (
+                            <>
+                              <span className="font-semibold">{fmt(row.track_fpy.value)}%</span>
+                              {row.track_fpy.edge_deviance != null && row.track_fpy.edge_deviance > 0 && (
+                                <span className="ml-1.5 text-xs font-medium text-[#B54708]">+{fmt(row.track_fpy.edge_deviance)}% Edge</span>
+                              )}
+                              <div className="text-xs text-[#6B6B6B]">
+                                {row.track_fpy.passed_tracks}/{row.track_fpy.denominator} track
+                                {row.track_fpy.missing_tracks > 0 ? ` (${row.track_fpy.missing_tracks} thiếu)` : ''}
+                              </div>
+                            </>
+                          ) : (
+                            <span className="text-xs text-[#A3A3A3]">Chưa đo</span>
+                          )}
+                        </Td>
+                        <Td className="min-w-[160px]">
+                          {row.track_fpy.denominator > 0 ? (
+                            <FpyPartitionBar
+                              passPct={row.track_fpy.value}
+                              edgePct={row.track_fpy.edge_deviance}
+                              failPct={row.track_fpy.fail_rate}
+                            />
+                          ) : '—'}
+                        </Td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </Card>
+            </div>
+          )}
         </>
       )}
     </>

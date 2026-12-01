@@ -954,3 +954,110 @@ class AutoQcTests(_LinkedOrgFixture, TestCase):
         self.job.refresh_from_db()
         self.assertFalse(self.job.auto_qc_enabled)
         self.assertEqual(self.f.client(self.f.ann2).post(url, {"enabled": True}, format="json").status_code, 404)
+
+
+class MyCvatSyncTests(TestCase):
+    """POST /api/projects/{id}/my/cvat-sync/ và sync_batch()."""
+
+    def setUp(self):
+        self.f = ProjectFixture("MYSYNC")
+
+    def test_my_cvat_sync_scoped_by_role_and_isolates_outsiders(self):
+        from contextlib import nullcontext
+        from unittest.mock import patch
+
+        from accounts.testing import make_user
+        from cvat_integration.client import CvatError, CvatNotFoundError
+        from quality.qc2 import ensure_qc2_sample
+
+        from .models import Batch
+
+        ann1_client = self.f.client(self.f.ann1)
+        qc1_client = self.f.client(self.f.qc1)
+        qc2_client = self.f.client(self.f.qc2)
+        outsider = self.f.client(make_user("my_sync_outsider"))
+
+        # Non-member isolation (404), unlinked org (400), and /cvat-sync/ remains 403 for non-PM roles
+        self.assertEqual(outsider.post(self.f.url("my/cvat-sync/"), {}, format="json").status_code, 404)
+        self.assertEqual(ann1_client.post(self.f.url("my/cvat-sync/"), {}, format="json").status_code, 400)
+        self.assertEqual(qc1_client.post(self.f.url("cvat-sync/"), {}, format="json").status_code, 403)
+        self.assertEqual(qc2_client.post(self.f.url("cvat-sync/"), {}, format="json").status_code, 403)
+
+        self.f.project.cvat_org_id = 1
+        self.f.project.cvat_org_slug = "org-1"
+        self.f.project.save(update_fields=["cvat_org_id", "cvat_org_slug"])
+
+        # Empty held jobs -> 200 with 0 batches without opening CVAT client
+        with patch("projects.views.CvatClient") as mock_client_cls:
+            empty_res = ann1_client.post(self.f.url("my/cvat-sync/"), {}, format="json")
+        self.assertEqual(empty_res.status_code, 200)
+        self.assertEqual(empty_res.data, {"batches": 0, "updated": 0, "total": 0, "missing": 0})
+        mock_client_cls.assert_not_called()
+
+        # Setup 3 batches: ann1 holds b_ann, qc1 holds b_qc1, qc2 holds b_qc2 (ann2's batch ignored for ann1)
+        b_ann = self.f.batch
+        b_ann.cvat_task_id = 101
+        b_ann.save(update_fields=["cvat_task_id"])
+        b_qc1 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-QC1", cvat_task_id=102)
+        b_qc2 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-QC2", cvat_task_id=103)
+
+        Job.objects.create(
+            project=self.f.project, dataset=self.f.dataset, batch=b_ann, name="J-ANN",
+            annotator=self.f.ann1, status=JobStatus.ANNOTATING,
+        )
+        self.f.job(batch=b_qc1, annotator=self.f.ann2, status=JobStatus.PENDING_QC1)
+        j_qc2 = Job.objects.create(
+            project=self.f.project, dataset=self.f.dataset, batch=b_qc2, name="J-QC2",
+            annotator=self.f.ann2, status=JobStatus.PENDING_QC2,
+        )
+        ensure_qc2_sample(j_qc2, auditor=self.f.qc2)
+
+        seen_batches = []
+
+        def fake_sync_batch(batch, actor, client=None, count_objects=False):
+            seen_batches.append(batch.id)
+            if batch.id == b_qc2.id:
+                raise CvatNotFoundError("Task vanished")
+            return {"updated": 1, "total": 2}
+
+        with (
+            patch("projects.views.CvatClient", return_value=nullcontext(object())),
+            patch("projects.views.sync_batch", side_effect=fake_sync_batch),
+        ):
+            r_ann = ann1_client.post(self.f.url("my/cvat-sync/"), {"count_objects": True}, format="json")
+            r_qc1 = qc1_client.post(self.f.url("my/cvat-sync/"), {}, format="json")
+            r_qc2 = qc2_client.post(self.f.url("my/cvat-sync/"), {}, format="json")
+
+        self.assertEqual(r_ann.status_code, 200)
+        self.assertEqual(r_ann.data, {"batches": 1, "updated": 1, "total": 2, "missing": 0})
+        self.assertEqual(r_qc1.status_code, 200)
+        self.assertEqual(r_qc1.data, {"batches": 1, "updated": 1, "total": 2, "missing": 0})
+        self.assertEqual(r_qc2.status_code, 200)
+        self.assertEqual(r_qc2.data, {"batches": 1, "updated": 0, "total": 0, "missing": 1})
+        self.assertEqual(seen_batches, [b_ann.id, b_qc1.id, b_qc2.id])
+
+        # CVAT error sanitized to 502 (strips internal URL and secret tokens)
+        with (
+            patch("projects.views.CvatClient", return_value=nullcontext(object())),
+            patch(
+                "projects.views.sync_batch",
+                side_effect=CvatError("Loi tai http://10.88.1.9:8080/api token=secret123"),
+            ),
+        ):
+            r_err = ann1_client.post(self.f.url("my/cvat-sync/"), {}, format="json")
+        self.assertEqual(r_err.status_code, 502)
+        self.assertNotIn("10.88.1.9", r_err.data["detail"])
+        self.assertNotIn("secret123", r_err.data["detail"])
+
+    def test_sync_batch_updates_existing_jobs_and_handles_unlinked_batch(self):
+        self.assertEqual(sync.sync_batch(self.f.batch, self.f.pm), {"updated": 0, "total": 0})
+
+        self.f.batch.cvat_task_id = 55
+        self.f.batch.save(update_fields=["cvat_task_id"])
+        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=801, frame_count=10)
+        cvat = FakeCvat([{"id": 801, "stage": "annotation", "state": "completed"}], objects=12)
+        res = sync.sync_batch(self.f.batch, self.f.ann1, client=cvat, count_objects=True)
+        self.assertEqual(res, {"updated": 1, "total": 1})
+        job.refresh_from_db()
+        self.assertEqual(job.status, JobStatus.PENDING_QC1)
+        self.assertEqual(job.object_count, 12)

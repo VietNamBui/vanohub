@@ -5,6 +5,7 @@ import { useRequest } from '../../../shared/hooks/useRequest'
 import { Badge, Card, EmptyRow, ErrorBox, Loading, PageHeader, Progress, Table, Td, Th } from '../../../shared/ui/primitives'
 import { useProject } from '../../projects/projectContext'
 import { listDataProjects } from '../api'
+import { SyncCvatJobsButton } from '../components'
 
 /** Dữ liệu › Project — các CVAT project của organization, tiến độ = job đã duyệt / tổng job. */
 export default function ProjectsPage() {
@@ -17,6 +18,7 @@ export default function ProjectsPage() {
       <PageHeader
         title="Project"
         crumbs={[{ label: 'Dữ liệu', to: `/projects/${orgId}/data/projects` }, { label: 'Project' }]}
+        actions={<SyncCvatJobsButton onSynced={retry} />}
       />
       <Card title="Danh sách Project" extra={data && `${data.length} project · bấm 1 dòng để mở`}>
         {isLoading && <Loading />}

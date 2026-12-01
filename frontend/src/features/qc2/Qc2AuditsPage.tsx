@@ -5,6 +5,7 @@ import { useRequest } from '../../shared/hooks/useRequest'
 import { dayMonth } from '../../shared/ui/format'
 import { Badge, Card, EmptyRow, ErrorBox, Loading, PageHeader, Segmented, Table, Td, Th } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
+import { SyncCvatJobsButton } from '../data/components'
 import { useProject } from '../projects/projectContext'
 import { auditBucket, listMyAudits, type Qc2Audit } from './api'
 
@@ -39,7 +40,7 @@ export default function Qc2AuditsPage() {
 
   return (
     <>
-      <PageHeader title="Audit" />
+      <PageHeader title="Audit" actions={<SyncCvatJobsButton onSynced={retry} />} />
       <div className="mb-4">
         <Segmented<Tab> value={tab} onChange={(t) => setParams(t === 'all' ? {} : { tab: t }, { replace: true })}
                         options={TABS.map((t) => ({

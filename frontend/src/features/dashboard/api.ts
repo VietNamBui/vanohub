@@ -45,6 +45,43 @@ export interface QualityFilters {
   days: number
 }
 
+export interface JobFpySummary {
+  value: number | null
+  edge_deviance: number | null
+  fail_rate: number | null
+  pass_plus_edge: number | null
+  passed: number
+  edge_only: number
+  failed: number
+  total: number
+}
+
+export interface TrackFpySummary {
+  value: number | null
+  edge_deviance: number | null
+  fail_rate: number | null
+  pass_plus_edge: number | null
+  passed_tracks: number
+  edge_tracks: number
+  fail_tracks: number
+  missing_tracks: number
+  total_tracks: number
+  denominator: number
+  unmapped_issues: number
+  unlinked_owner_issues: number
+  measured_jobs: number
+  total_decided_jobs: number
+}
+
+export interface FpyGroupRow {
+  id: number
+  name: string
+  dataset_id?: number
+  dataset_name?: string
+  job_fpy: JobFpySummary
+  track_fpy: TrackFpySummary
+}
+
 export interface QualityOverview {
   days: number
   summary: {
@@ -52,8 +89,12 @@ export interface QualityOverview {
     audit_pass_rate: number | null
     qc1_miss_rate: number | null
     fpy: number | null
+    job_fpy?: JobFpySummary
+    track_fpy?: TrackFpySummary
     counts: { qc1_passed: number; qc1_returned: number; qc2_judged: number; qc2_rejected: number }
   }
+  fpy_by_batch?: FpyGroupRow[]
+  fpy_by_dataset?: FpyGroupRow[]
   daily: { date: string; qc1: number | null; qc2: number | null }[]
   severity: { critical: number; major: number; minor: number }
   targets: { fpy: number; qc1_return_max: number; qc2_pass_min: number; qc1_miss_max: number }

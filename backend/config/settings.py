@@ -10,10 +10,13 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import logging
 import os
+import re
 import sys
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 from dotenv import load_dotenv
 
@@ -164,6 +167,7 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    'EXCEPTION_HANDLER': 'config.exceptions.vanohub_exception_handler',
 }
 
 SIMPLE_JWT = {
@@ -232,3 +236,128 @@ CORS_ALLOWED_ORIGINS = [
     ).split(',')
     if origin.strip()
 ]
+
+# Logging: che giấu token / mật khẩu và gom log ngoại lệ API có cấu trúc (config.exceptions).
+_AUTH_HEADER_RE = re.compile(r'(?i)(authorization\s*[:=]\s*)(?:bearer|token|basic)\s+[^\s,;\]"\']+')
+_BEARER_RE = re.compile(r'(?i)(\b(?:bearer|token)\s+)[A-Za-z0-9._~+/=-]{8,}')
+_JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b')
+_KV_SECRET_RE = re.compile(
+    r'(?i)(\b(?:password|passwd|secret|api_key|apikey|access_token|refresh_token|cvat_access_token|webhook_secret)\b\s*[:=]\s*[\'"]?)([^\s,&;\'"\]]+)'
+)
+_SECRET_ATTRS = (
+    'SECRET_KEY',
+    'CVAT_ACCESS_TOKEN',
+    'CVAT_PASSWORD',
+    'AUTO_QC_SECRET',
+    'CLICKHOUSE_PASSWORD',
+)
+
+
+def _iter_secret_literals() -> list[str]:
+    candidates = [
+        globals().get(attr, '')
+        for attr in _SECRET_ATTRS
+    ] + [
+        os.getenv('POSTGRES_PASSWORD', ''),
+        os.getenv('EMAIL_HOST_PASSWORD', ''),
+    ]
+    return sorted({c for c in candidates if isinstance(c, str) and len(c) >= 6}, key=len, reverse=True)
+
+
+def redact_secrets(text: str) -> str:
+    if not text:
+        return text
+    redacted = _AUTH_HEADER_RE.sub(r'\g<1>[REDACTED]', text)
+    redacted = _BEARER_RE.sub(r'\g<1>[REDACTED]', redacted)
+    redacted = _JWT_RE.sub('[REDACTED_JWT]', redacted)
+    redacted = _KV_SECRET_RE.sub(r'\g<1>[REDACTED]', redacted)
+    for secret in _iter_secret_literals():
+        if secret in redacted:
+            redacted = redacted.replace(secret, '[REDACTED]')
+    return redacted
+
+
+def _redact_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_secrets(value)
+    if isinstance(value, tuple):
+        return tuple(_redact_value(v) for v in value)
+    if isinstance(value, list):
+        return [_redact_value(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _redact_value(v) for k, v in value.items()}
+    return value
+
+
+class SecretRedactionFilter(logging.Filter):
+    """Che giấu token Bearer, header Authorization, JWT và mật khẩu trước khi ghi log."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.args:
+            try:
+                formatted = record.getMessage()
+            except Exception:
+                record.msg = _redact_value(record.msg)
+                record.args = _redact_value(record.args)
+            else:
+                record.msg = redact_secrets(formatted)
+                record.args = None
+        else:
+            record.msg = _redact_value(record.msg)
+        if record.exc_text:
+            record.exc_text = redact_secrets(record.exc_text)
+        return True
+
+
+class RedactingFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        return redact_secrets(super().format(record))
+
+
+_LOG_LEVEL = os.getenv('DJANGO_LOG_LEVEL', 'INFO')
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'filters': {
+        'redact_secrets': {
+            '()': SecretRedactionFilter,
+        },
+        'skip_logged_api': {
+            '()': 'config.exceptions.SkipAlreadyLoggedApiResponseFilter',
+        },
+    },
+    'formatters': {
+        'standard': {
+            '()': RedactingFormatter,
+            'format': '[%(asctime)s] %(levelname)s %(name)s: %(message)s',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'standard',
+            'filters': ['redact_secrets'],
+        },
+    },
+    'root': {
+        'handlers': ['console'],
+        'level': _LOG_LEVEL,
+    },
+    'loggers': {
+        'django': {'level': os.getenv('DJANGO_FRAMEWORK_LOG_LEVEL', 'WARNING'), 'propagate': True},
+        'django.request': {
+            'level': 'WARNING',
+            'filters': ['skip_logged_api', 'redact_secrets'],
+            'propagate': True,
+        },
+        'config': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+        'accounts': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+        'projects': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+        'teams': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+        'jobs': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+        'quality': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+        'analytics': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+        'cvat_integration': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+    },
+}

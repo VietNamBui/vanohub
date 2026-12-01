@@ -12,7 +12,7 @@ import type { Job } from '../../jobs/types'
 import { useProject } from '../../projects/projectContext'
 import { listTeams } from '../../teams/api'
 import { listDataTasks, listTaskJobs } from '../api'
-import { JobPeople, StateBadge } from '../components'
+import { JobPeople, StateBadge, SyncCvatJobsButton } from '../components'
 import AssignJobsDialog from '../dialogs/AssignJobsDialog'
 import JobDrawer from '../dialogs/JobDrawer'
 import { AssignQc2Dialog, DeliverDialog } from '../dialogs/QueueDialogs'
@@ -170,6 +170,7 @@ export default function JobsPage() {
               {taskOptions.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </Select>
           )}
+          <SyncCvatJobsButton onSynced={() => { jobs.retry(); tasks.retry() }} />
         </>}
       />
       <Card bodyClassName="p-5">

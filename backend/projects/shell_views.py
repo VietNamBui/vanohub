@@ -10,14 +10,14 @@ from rest_framework.views import APIView
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from jobs.models import OPEN_STATUSES, STAGE_STATUSES, Job, JobStatus
 from quality.models import Audit
-
 from quality.qc2 import conclusion
 
-from .models import Batch, DataStatus, Dataset
+from .models import Batch, Dataset, DataStatus
 from .serializers import notification_prefs
 from .views import member_rows
 
 POSITION_LABEL = {"anno": "Anno", "qc1": "QC1", "qc2": "QC2"}
+PM_PROGRESS_ALERT_KINDS = frozenset({"overdue", "due_soon", "audit", "audit_fail"})
 
 
 def _hours(delta):
@@ -36,18 +36,26 @@ class ProjectAlertsView(ProjectScopedViewMixin, APIView):
     required_capabilities = {"*": Cap.VIEW_PROJECT}
 
     def get(self, request, project_id):
+        items = []
         if self.has_cap(Cap.VIEW_DASHBOARD):
             prefs = notification_prefs(self.project)
-            return Response([a for a in compute_alerts(self.project) if prefs.get(a["kind"], {}).get("app", True)])
-        items = []
+            allowed = {key for key, pref in prefs.items() if pref.get("app", True)}
+            if not (request.user.notify_prefs or {}).get("progress", True):
+                allowed -= PM_PROGRESS_ALERT_KINDS
+            items += compute_alerts(self.project, allowed_kinds=allowed, limit=40)
         if self.has_cap(Cap.ANNOTATE):
             items += annotator_alerts(self.project, request.user)
         if self.has_cap(Cap.REVIEW_QC1):
             items += qc1_alerts(self.project, request.user)
         if self.has_cap(Cap.PERFORM_AUDIT):
             items += qc2_alerts(self.project, request.user)
-        items.sort(key=lambda item: item["at"], reverse=True)
-        return Response(items[:40])
+        deduped = []
+        seen = set()
+        for item in sorted(items, key=lambda entry: entry["at"], reverse=True):
+            if item["key"] not in seen:
+                seen.add(item["key"])
+                deduped.append(item)
+        return Response(deduped[:40])
 
 
 def _due_alerts(job, link, now, what):
@@ -152,84 +160,96 @@ def annotator_alerts(project, user):
     return items[:40]
 
 
-def compute_alerts(project):
+def compute_alerts(project, *, allowed_kinds=None, limit=40):
     """Danh sách thông báo hiện tại của organization (mới nhất trước). Dùng cho chuông và email."""
     now = timezone.now()
     items = []
+    wants = (lambda kind: True) if allowed_kinds is None else (lambda kind: kind in allowed_kinds)
     jobs = Job.objects.filter(project=project).select_related("batch")
 
-    for job in jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("-deadline")[:20]:
-        code = f"J-{job.cvat_job_id or job.pk}"
-        items.append({
-            "key": f"overdue:{job.pk}:{job.deadline.date()}", "kind": "overdue",
-            "title": f"{code} quá hạn {_hours(now - job.deadline)}",
-            "subtitle": f"{job.batch.name} · {'Chờ giao lại' if job.is_locked else job.get_status_display()}",
-            "at": job.deadline, "link": {"type": "job", "id": job.pk, "task": job.batch_id},
-        })
-    for job in jobs.filter(deadline__gte=now, deadline__lt=now + timedelta(hours=24),
-                           status__in=OPEN_STATUSES).order_by("deadline")[:20]:
-        code = f"J-{job.cvat_job_id or job.pk}"
-        items.append({
-            "key": f"due_soon:{job.pk}:{job.deadline.date()}", "kind": "due_soon",
-            "title": f"{code} sắp quá hạn", "subtitle": f"{job.batch.name} · hạn {timezone.localtime(job.deadline):%d/%m %H:%M}",
-            "at": now, "link": {"type": "job", "id": job.pk, "task": job.batch_id},
-        })
-    limit = project.max_rework_rounds
-    for job in jobs.filter(rework_round__gte=limit, status__in=OPEN_STATUSES).order_by("-status_changed_at")[:10]:
-        code = f"J-{job.cvat_job_id or job.pk}"
-        items.append({
-            "key": f"rework:{job.pk}:{job.rework_round}", "kind": "rework",
-            "title": f"{code} bị trả về lần {job.rework_round}",
-            "subtitle": f"{job.batch.name} · Chờ Anno sửa",
-            "at": job.status_changed_at or job.updated_at, "link": {"type": "job", "id": job.pk, "task": job.batch_id},
-        })
-    ready = (Batch.objects.filter(project=project).exclude(status=DataStatus.DELIVERED)
-             .annotate(total=Count("jobs"), approved=Count("jobs", filter=Q(jobs__status=JobStatus.APPROVED)),
-                       delivered=Count("jobs", filter=Q(jobs__status=JobStatus.DELIVERED)),
-                       last=Max("jobs__status_changed_at")))
-    for batch in ready:
-        if batch.total and batch.approved and batch.approved + batch.delivered == batch.total:
+    if wants("overdue"):
+        for job in jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("-deadline")[:20]:
+            code = f"J-{job.cvat_job_id or job.pk}"
             items.append({
-                "key": f"ready:{batch.pk}:{batch.approved}", "kind": "ready", "title": batch.name,
-                "subtitle": "Sẵn sàng Deliver", "at": batch.last or now,
-                "link": {"type": "queue", "tab": "done"},
+                "key": f"overdue:{job.pk}:{job.deadline.date()}", "kind": "overdue",
+                "title": f"{code} quá hạn {_hours(now - job.deadline)}",
+                "subtitle": f"{job.batch.name} · {'Chờ giao lại' if job.is_locked else job.get_status_display()}",
+                "at": job.deadline, "link": {"type": "job", "id": job.pk, "task": job.batch_id},
             })
-    for audit in (Audit.objects.filter(project=project, status=Audit.Status.COMPLETED,
-                                       completed_at__gte=now - timedelta(days=7)).select_related("batch")):
-        failed = conclusion(audit, project.audit_fail_error_rate)["verdict"] == "fail"
-        items.append({
-            "key": f"audit:{audit.pk}", "kind": "audit_fail" if failed else "audit",
-            "title": f"Audit QC2 {audit.batch.name}",
-            "subtitle": "Không đạt — cân nhắc tăng % mẫu" if failed else "Đã đóng audit",
-            "at": audit.completed_at, "link": {"type": "audit", "id": audit.pk},
-        })
-    rows = member_rows(project)
-    unlinked = [r for r in rows if not r["cvat_linked"]]
-    if unlinked:
-        items.append({
-            "key": f"cvat_unlinked:{len(unlinked)}:{now.date()}", "kind": "cvat_unlinked",
-            "title": f"{len(unlinked)} thành viên chưa liên kết CVAT",
-            "subtitle": ", ".join(r["user"]["full_name"] for r in unlinked[:3]) + ("…" if len(unlinked) > 3 else ""),
-            "at": now, "link": {"type": "cvat"},
-        })
-    for row in rows:
-        if row["status"] == "overloaded":
-            name = row["user"]["full_name"]
+    if wants("due_soon"):
+        for job in jobs.filter(deadline__gte=now, deadline__lt=now + timedelta(hours=24),
+                               status__in=OPEN_STATUSES).order_by("deadline")[:20]:
+            code = f"J-{job.cvat_job_id or job.pk}"
             items.append({
-                "key": f"overload:{row['user']['id']}:{now.date()}", "kind": "overload",
-                "title": f"{name} đang quá tải",
-                "subtitle": f"{POSITION_LABEL[row['kpi']['key']]} · Đang giữ {row['held']['total']} job",
-                "at": now, "link": {"type": "member", "id": row["user"]["id"]},
+                "key": f"due_soon:{job.pk}:{job.deadline.date()}", "kind": "due_soon",
+                "title": f"{code} sắp quá hạn", "subtitle": f"{job.batch.name} · hạn {timezone.localtime(job.deadline):%d/%m %H:%M}",
+                "at": now, "link": {"type": "job", "id": job.pk, "task": job.batch_id},
             })
-    for batch in (Batch.objects.filter(project=project, created_at__gte=now - timedelta(days=3))
-                  .annotate(assigned=Count("jobs", filter=Q(jobs__annotator__isnull=False)))):
-        if batch.assigned == 0:
+    if wants("rework"):
+        limit_rework = project.max_rework_rounds
+        for job in jobs.filter(rework_round__gte=limit_rework, status__in=OPEN_STATUSES).order_by("-status_changed_at")[:10]:
+            code = f"J-{job.cvat_job_id or job.pk}"
             items.append({
-                "key": f"new_task:{batch.pk}", "kind": "new_task", "title": f"{batch.name} vừa tạo",
-                "subtitle": "Chờ phân công Job", "at": batch.created_at, "link": {"type": "task", "id": batch.pk},
+                "key": f"rework:{job.pk}:{job.rework_round}", "kind": "rework",
+                "title": f"{code} bị trả về lần {job.rework_round}",
+                "subtitle": f"{job.batch.name} · Chờ Anno sửa",
+                "at": job.status_changed_at or job.updated_at, "link": {"type": "job", "id": job.pk, "task": job.batch_id},
             })
+    if wants("ready"):
+        ready = (Batch.objects.filter(project=project).exclude(status=DataStatus.DELIVERED)
+                 .annotate(total=Count("jobs"), approved=Count("jobs", filter=Q(jobs__status=JobStatus.APPROVED)),
+                           delivered=Count("jobs", filter=Q(jobs__status=JobStatus.DELIVERED)),
+                           last=Max("jobs__status_changed_at")))
+        for batch in ready:
+            if batch.total and batch.approved and batch.approved + batch.delivered == batch.total:
+                items.append({
+                    "key": f"ready:{batch.pk}:{batch.approved}", "kind": "ready", "title": batch.name,
+                    "subtitle": "Sẵn sàng Deliver", "at": batch.last or now,
+                    "link": {"type": "queue", "tab": "done"},
+                })
+    if wants("audit") or wants("audit_fail"):
+        for audit in (Audit.objects.filter(project=project, status=Audit.Status.COMPLETED,
+                                           completed_at__gte=now - timedelta(days=7)).select_related("batch")):
+            failed = conclusion(audit, project.audit_fail_error_rate)["verdict"] == "fail"
+            kind = "audit_fail" if failed else "audit"
+            if wants(kind):
+                items.append({
+                    "key": f"audit:{audit.pk}", "kind": kind,
+                    "title": f"Audit QC2 {audit.batch.name}",
+                    "subtitle": "Không đạt — cân nhắc tăng % mẫu" if failed else "Đã đóng audit",
+                    "at": audit.completed_at, "link": {"type": "audit", "id": audit.pk},
+                })
+    if wants("cvat_unlinked") or wants("overload"):
+        rows = member_rows(project)
+        if wants("cvat_unlinked"):
+            unlinked = [r for r in rows if not r["cvat_linked"]]
+            if unlinked:
+                items.append({
+                    "key": f"cvat_unlinked:{len(unlinked)}:{now.date()}", "kind": "cvat_unlinked",
+                    "title": f"{len(unlinked)} thành viên chưa liên kết CVAT",
+                    "subtitle": ", ".join(r["user"]["full_name"] for r in unlinked[:3]) + ("…" if len(unlinked) > 3 else ""),
+                    "at": now, "link": {"type": "cvat"},
+                })
+        if wants("overload"):
+            for row in rows:
+                if row["status"] == "overloaded":
+                    name = row["user"]["full_name"]
+                    items.append({
+                        "key": f"overload:{row['user']['id']}:{now.date()}", "kind": "overload",
+                        "title": f"{name} đang quá tải",
+                        "subtitle": f"{POSITION_LABEL[row['kpi']['key']]} · Đang giữ {row['held']['total']} job",
+                        "at": now, "link": {"type": "member", "id": row["user"]["id"]},
+                    })
+    if wants("new_task"):
+        for batch in (Batch.objects.filter(project=project, created_at__gte=now - timedelta(days=3))
+                      .annotate(assigned=Count("jobs", filter=Q(jobs__annotator__isnull=False)))):
+            if batch.assigned == 0:
+                items.append({
+                    "key": f"new_task:{batch.pk}", "kind": "new_task", "title": f"{batch.name} vừa tạo",
+                    "subtitle": "Chờ phân công Job", "at": batch.created_at, "link": {"type": "task", "id": batch.pk},
+                })
     items.sort(key=lambda item: item["at"], reverse=True)
-    return items[:40]
+    return items if limit is None else items[:limit]
 
 
 class ProjectSearchView(ProjectScopedViewMixin, APIView):

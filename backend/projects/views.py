@@ -15,16 +15,17 @@ from accounts import credentials
 from accounts.models import Role, RoleAssignment, User, expand_roles
 from accounts.permissions import CAPABILITY_ROLES, Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
+from accounts.validation import validated_dict
 from analytics import production
 from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.client import CvatError
+from cvat_integration.client import CvatClient, CvatError, CvatNotFoundError, sanitize_cvat_gateway_error
 from cvat_integration.membership import ensure_org_members
-from cvat_integration.sync import dataset_labels, sync_if_stale, sync_organization
+from cvat_integration.sync import dataset_labels, sync_batch, sync_if_stale, sync_organization
 from jobs.models import OPEN_STATUSES, STAGE_STATUSES, Job, JobStatus
 from quality.models import AuditSample
 from teams.models import Team, TeamMember
 
-from .models import ActivityLog, Announcement, Batch, DataStatus, Dataset, Delivery, Guideline, Project
+from .models import ActivityLog, Announcement, Batch, Dataset, DataStatus, Delivery, Guideline, Project
 from .serializers import (
     ActivityLogSerializer,
     AnnouncementSerializer,
@@ -596,6 +597,10 @@ class DatasetViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retri
         return Response(self.get_serializer(self.get_object()).data)
 
 
+class SyncCvatSerializer(serializers.Serializer):
+    count_objects = serializers.BooleanField(required=False, default=False)
+
+
 class ProjectCvatSyncView(ProjectScopedViewMixin, APIView):
     """POST /api/projects/{id}/cvat-sync/ {"count_objects": bool} — kéo project / task / job của organization từ CVAT."""
 
@@ -608,6 +613,52 @@ class ProjectCvatSyncView(ProjectScopedViewMixin, APIView):
         except CvatError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(result)
+
+
+class ProjectMyCvatSyncView(ProjectScopedViewMixin, APIView):
+    """POST /api/projects/{id}/my/cvat-sync/ {"count_objects": bool} — làm mới các batch có job của người gọi từ CVAT."""
+
+    required_capabilities = {"*": Cap.VIEW_PROJECT}
+
+    def post(self, request, project_id):
+        count_objects = validated_dict(SyncCvatSerializer(data=request.data))["count_objects"]
+        if not self.project.cvat_org_id:
+            raise ValidationError("Organization này chưa gắn với CVAT organization.")
+        batches = list(
+            Batch.objects.select_related("dataset__project")
+            .filter(
+                project=self.project,
+                status=DataStatus.ACTIVE,
+                dataset__status=DataStatus.ACTIVE,
+                cvat_task_id__isnull=False,
+            )
+            .filter(
+                Q(jobs__annotator=request.user)
+                | Q(jobs__qc1_reviewer=request.user)
+                | Q(jobs__audit_samples__auditor=request.user)
+                | Q(audits__auditor=request.user)
+            )
+            .distinct()
+            .order_by("id")
+        )
+        if not batches:
+            return Response({"batches": 0, "updated": 0, "total": 0, "missing": 0})
+
+        updated = 0
+        total = 0
+        missing = 0
+        try:
+            with CvatClient() as client:
+                for batch in batches:
+                    try:
+                        res = sync_batch(batch, request.user, client=client, count_objects=count_objects)
+                        updated += int(res.get("updated", 0))
+                        total += int(res.get("total", 0))
+                    except CvatNotFoundError:
+                        missing += 1
+        except CvatError as exc:
+            return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        return Response({"batches": len(batches), "updated": updated, "total": total, "missing": missing})
 
 
 class BatchViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,

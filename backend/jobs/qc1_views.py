@@ -19,11 +19,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import Cap, ProjectScopedViewMixin
+from cvat_integration.fpy_snapshot import capture_first_qc1_snapshot
 from cvat_integration.sync import sync_if_stale
 from projects.models import ActivityLog
 from quality.models import AuditSample, ErrorCategory, ReviewError, ReviewStage
 
-from .models import STAGE_STATUSES, Job, JobStatus
+from .models import STAGE_STATUSES, FirstQc1Result, Job, JobStatus
 from .serializers import JobDetailSerializer, JobSerializer
 from .transitions import cvat_client_for, move_job, start_job
 
@@ -67,7 +68,7 @@ class Qc1JobsView(ProjectScopedViewMixin, APIView):
         jobs, processed = _queryset(self)
         jobs = list(jobs.order_by("deadline", "id"))
         data = JobSerializer(jobs, many=True, context={"request": request}).data
-        for row, job in zip(data, jobs):
+        for row, job in zip(data, jobs, strict=True):
             row["bucket"] = bucket(job, processed)
         order = {"recheck": 0, "doing": 1, "waiting": 2, "done": 3}
         data = sorted(data, key=lambda r: order[r["bucket"]])
@@ -134,11 +135,14 @@ class Qc1DecisionView(ProjectScopedViewMixin, APIView):
             if job.is_locked:
                 raise ValidationError("Job đang bị khoá (quá hạn). Liên hệ PM.")
             client = cvat_client_for(job)
+            now = timezone.now()
             if self.decision == "pass":
+                capture_first_qc1_snapshot(job, FirstQc1Result.PASS, client=client, actor=request.user, now=now)
                 move_job(job, "validation", "new", request.user, "QC1 đạt trên VanoHub → chuyển sang Chờ QC2", client,
                          qc2_phase=True)
-                job.qc1_completed_at = timezone.now()
+                job.qc1_completed_at = now
             else:
+                capture_first_qc1_snapshot(job, FirstQc1Result.REJECT, client=client, actor=request.user, now=now)
                 category = errors["category"]
                 ReviewError.objects.create(
                     job=job, stage=ReviewStage.QC1, rework_round=job.rework_round, category=category,

@@ -51,6 +51,8 @@ export interface Job {
   status_changed_at: string | null
   annotation_completed_at: string | null
   qc1_completed_at: string | null
+  first_qc1_result?: '' | 'pass' | 'reject'
+  first_qc1_decided_at?: string | null
   delivered_at: string | null
   /** Mọi người đã / đang tham gia job (Anno → QC1 → QC2); current = false là người đã bị gỡ / đổi. */
   participants?: { user: UserBrief; role: 'Anno' | 'QC1' | 'QC2'; current: boolean }[]
@@ -88,11 +90,47 @@ export interface JobStep {
   state: 'done' | 'returned' | 'removed' | 'current' | 'todo'
 }
 
+export interface TrackFpyRow {
+  kind: 'track' | 'shape'
+  track_id: number | null
+  shape_id: number | null
+  object_id: number
+  status: 'pass' | 'edge' | 'fail'
+  active_frames: number
+  pass_frames: number
+  edge_frames: number
+  fail_frames: number
+  fpy: number | null
+  edge_deviance: number | null
+  fail_rate: number | null
+  pass_plus_edge: number | null
+}
+
+export interface JobFpyDetail {
+  measured: boolean
+  first_qc1_result: 'pass' | 'reject' | null
+  first_qc1_decided_at: string | null
+  fpy: number | null
+  edge_deviance: number | null
+  fail_rate: number | null
+  pass_plus_edge: number | null
+  total_tracks: number
+  missing_tracks: number
+  denominator: number
+  passed_tracks: number
+  edge_tracks: number
+  fail_tracks: number
+  unmapped_issues: number
+  unlinked_owner_issues: number
+  tracks: TrackFpyRow[]
+}
+
 export interface JobDetail extends Job {
   timeline: ActivityLog[]
   history: JobHistoryItem[]
   steps: JobStep[]
   errors: JobErrorBrief[]
+  fpy?: JobFpyDetail
 }
 
 export interface JobFilters {

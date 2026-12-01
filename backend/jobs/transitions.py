@@ -5,13 +5,11 @@ Tương đương thao tác trên CVAT: đổi stage/state của CVAT job trướ
 """
 
 from django.conf import settings
-from django.utils import timezone
 from rest_framework.exceptions import APIException
 
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError
 from cvat_integration.workflow import apply_cvat_job
-from projects.models import ActivityLog
 
 
 class CvatUnavailable(APIException):
@@ -44,12 +42,8 @@ def move_job(job, stage, state, actor, note, client=None, qc2_phase=False):
             client.update_job(job.cvat_job_id, stage=stage, state=state)
         except CvatError as exc:
             raise CvatUnavailable() from exc
-    started = timezone.now()
     apply_cvat_job(job, {"stage": stage, "state": state,
                          "assignee": {"id": job.cvat_assignee_id} if job.cvat_assignee_id else None,
                          "start_frame": job.cvat_start_frame, "frame_count": job.frame_count},
-                   actor=actor, client=None, qc2_phase=qc2_phase)
-    log = job.events.filter(action="job.status", actor=actor, created_at__gte=started).order_by("-id").first()
-    if log:
-        ActivityLog.objects.filter(pk=log.pk).update(note=note)
+                   actor=actor, client=None, qc2_phase=qc2_phase, note=note)
     schedule_assignee_push([job.pk])

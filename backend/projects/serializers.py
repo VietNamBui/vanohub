@@ -71,7 +71,7 @@ class ProjectDetailSerializer(ProjectListSerializer):
 NOTIFICATION_EVENTS = [
     ("overdue", "Job quá hạn"),
     ("due_soon", "Job sắp quá hạn (24h)"),
-    ("rework", "QC1 trả về lần 3"),
+    ("rework", "Job bị trả về vượt ngưỡng"),
     ("audit", "Audit xong"),
     ("audit_fail", "Audit Không đạt"),
     ("overload", "Nhân sự quá tải"),
@@ -119,12 +119,37 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         raw = self.initial_data.get("notifications") if hasattr(self, "initial_data") else None
-        if isinstance(raw, dict):
+        if raw is not None:
+            if not isinstance(raw, dict):
+                raise serializers.ValidationError({"notifications": "Dữ liệu thông báo phải là object."})
             valid = {key for key, _ in NOTIFICATION_EVENTS}
-            attrs["notification_prefs"] = {
-                key: {"app": bool(v.get("app", True)), "email": bool(v.get("email", False))}
-                for key, v in raw.items() if key in valid and isinstance(v, dict)
+            existing = (self.instance.notification_prefs or {}) if self.instance is not None else {}
+            merged = {
+                key: dict(val)
+                for key, val in existing.items()
+                if key in valid and isinstance(val, dict)
             }
+            for key, v in raw.items():
+                if key not in valid:
+                    continue
+                if not isinstance(v, dict):
+                    raise serializers.ValidationError(
+                        {"notifications": f"Cấu hình thông báo '{key}' phải là object."}
+                    )
+                current = merged.get(key, {})
+                if "app" in v and not isinstance(v["app"], bool):
+                    raise serializers.ValidationError(
+                        {"notifications": f"Giá trị app của '{key}' phải là boolean."}
+                    )
+                if "email" in v and not isinstance(v["email"], bool):
+                    raise serializers.ValidationError(
+                        {"notifications": f"Giá trị email của '{key}' phải là boolean."}
+                    )
+                merged[key] = {
+                    "app": v["app"] if "app" in v else bool(current.get("app", True)),
+                    "email": v["email"] if "email" in v else bool(current.get("email", key in DEFAULT_EMAIL)),
+                }
+            attrs["notification_prefs"] = merged
         return attrs
 
     def validate_max_rework_rounds(self, value):

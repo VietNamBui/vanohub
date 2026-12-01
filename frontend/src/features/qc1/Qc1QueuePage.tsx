@@ -4,6 +4,7 @@ import { useRequest } from '../../shared/hooks/useRequest'
 import { Card, ErrorBox, Loading, PageHeader, Segmented } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
 import { MyJobsTable } from '../anno/MyJobsPage'
+import { SyncCvatJobsButton } from '../data/components'
 import { useProject } from '../projects/projectContext'
 import { listQc1Jobs, type Qc1Bucket } from './api'
 import Qc1JobDrawer from './Qc1JobDrawer'
@@ -35,7 +36,7 @@ export default function Qc1QueuePage() {
 
   return (
     <>
-      <PageHeader title="Hàng đợi QC1" />
+      <PageHeader title="Hàng đợi QC1" actions={<SyncCvatJobsButton onSynced={retry} />} />
       <div className="mb-4">
         <Segmented<Tab> value={tab} onChange={(t) => set('tab', t === 'all' ? null : t)}
                         options={TABS.map((t) => ({
