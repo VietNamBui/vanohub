@@ -7,7 +7,19 @@ import { getErrorMessage } from '../../../shared/api/errors'
 import { useRequest } from '../../../shared/hooks/useRequest'
 import { formatNumber } from '../../../shared/ui/format'
 import {
-  Button, Card, EmptyRow, ErrorBox, Input, Loading, PageHeader, Person, Progress, Segmented, Table, Td, Th,
+  Button,
+  Card,
+  EmptyRow,
+  ErrorBox,
+  Input,
+  Loading,
+  PageHeader,
+  Person,
+  Progress,
+  Segmented,
+  Table,
+  Td,
+  Th,
 } from '../../../shared/ui/primitives'
 import { useProject } from '../../projects/projectContext'
 import { listOrgMembers } from '../api'
@@ -26,7 +38,9 @@ export default function MembersPage() {
   const focusUser = params.get('user') ? Number(params.get('user')) : null
   const [searching, setSearching] = useState(false)
   const [term, setTerm] = useState('')
-  const [dialog, setDialog] = useState<{ kind: 'add' } | { kind: 'position' | 'remove'; member: OrgMember } | null>(null)
+  const [dialog, setDialog] = useState<{ kind: 'add' } | { kind: 'position' | 'remove'; member: OrgMember } | null>(
+    null,
+  )
   const canManage = can('manage_team')
 
   const members = (data ?? [])
@@ -35,26 +49,55 @@ export default function MembersPage() {
       const q = term.trim().toLowerCase()
       return !q || m.user.full_name.toLowerCase().includes(q) || m.user.username.toLowerCase().includes(q)
     })
-  const done = () => { setDialog(null); retry(); if (dialog?.kind === 'remove') setParams({}, { replace: true }) }
+  const done = () => {
+    setDialog(null)
+    retry()
+    if (dialog?.kind === 'remove') setParams({}, { replace: true })
+  }
 
   return (
     <>
       <PageHeader
         title="Nhân sự tổ chức"
-        actions={<>
-          {searching
-            ? <Input autoFocus className="h-10 w-56 rounded-full" placeholder="Tìm tên, tài khoản…" value={term}
-                     onChange={(e) => setTerm(e.target.value)} onBlur={() => !term && setSearching(false)} />
-            : <button type="button" aria-label="Tìm nhân sự" onClick={() => setSearching(true)}
-                      className="flex size-10 items-center justify-center rounded-full border border-[#ECEBEC] bg-white hover:bg-[#F7F7F7]">
+        actions={
+          <>
+            {searching ? (
+              <Input
+                autoFocus
+                className="h-10 w-56 rounded-full"
+                placeholder="Tìm tên, tài khoản…"
+                value={term}
+                onChange={(e) => setTerm(e.target.value)}
+                onBlur={() => !term && setSearching(false)}
+              />
+            ) : (
+              <button
+                type="button"
+                aria-label="Tìm nhân sự"
+                onClick={() => setSearching(true)}
+                className="flex size-10 items-center justify-center rounded-full border border-[#ECEBEC] bg-white hover:bg-[#F7F7F7]">
                 <SearchLg className="size-4" />
-              </button>}
-          {canManage && <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ kind: 'add' })}>Thêm nhân sự</Button>}
-        </>}
+              </button>
+            )}
+            {canManage && (
+              <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => setDialog({ kind: 'add' })}>
+                Thêm nhân sự
+              </Button>
+            )}
+          </>
+        }
       />
       <div className="mb-4">
-        <Segmented<Filter> value={filter} onChange={setFilter}
-                           options={[{ value: 'all', label: 'Tất cả' }, { value: 'annotator', label: 'Anno' }, { value: 'qc1', label: 'QC1' }, { value: 'qc2', label: 'QC2' }]} />
+        <Segmented<Filter>
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: 'all', label: 'Tất cả' },
+            { value: 'annotator', label: 'Anno' },
+            { value: 'qc1', label: 'QC1' },
+            { value: 'qc2', label: 'QC2' },
+          ]}
+        />
       </div>
       <Card bodyClassName="p-5">
         {isLoading && <Loading />}
@@ -62,30 +105,70 @@ export default function MembersPage() {
         {data && (
           <Table>
             <thead>
-              <tr><Th>Nhân sự</Th><Th>Tài khoản</Th><Th>Mật khẩu</Th><Th>Team</Th><Th>Vị trí</Th><Th>Trạng thái</Th><Th>Job đang giữ</Th><Th className="w-[22%]">Sản lượng hôm nay</Th><Th /></tr>
+              <tr>
+                <Th>Nhân sự</Th>
+                <Th>Tài khoản</Th>
+                <Th>Mật khẩu</Th>
+                <Th>Team</Th>
+                <Th>Vị trí</Th>
+                <Th>Trạng thái</Th>
+                <Th>Job đang giữ</Th>
+                <Th className="w-[22%]">Sản lượng hôm nay</Th>
+                <Th />
+              </tr>
             </thead>
             <tbody>
               {members.length === 0 && <EmptyRow colSpan={9}>Không có nhân sự.</EmptyRow>}
               {members.map((m) => (
-                <tr key={m.user.id} className="cursor-pointer hover:bg-[#FAFAFA]" onClick={() => setParams({ user: String(m.user.id) }, { replace: true })}>
-                  <Td><Person name={m.user.full_name} sub={m.email || undefined} /></Td>
+                <tr
+                  key={m.user.id}
+                  className="cursor-pointer hover:bg-[#FAFAFA]"
+                  onClick={() => setParams({ user: String(m.user.id) }, { replace: true })}>
+                  <Td>
+                    <Person name={m.user.full_name} sub={m.email || undefined} />
+                  </Td>
                   <Td className="font-mono text-sm">{m.user.username}</Td>
-                  <Td>{canManage
-                    ? <MemberPasswordCell projectId={orgId} member={m} canReset={!m.direct_roles.includes('project_manager')} />
-                    : <span className="text-[#A3A3A3]">—</span>}</Td>
+                  <Td>
+                    {canManage ? (
+                      <MemberPasswordCell
+                        projectId={orgId}
+                        member={m}
+                        canReset={!m.direct_roles.includes('project_manager')}
+                      />
+                    ) : (
+                      <span className="text-[#A3A3A3]">—</span>
+                    )}
+                  </Td>
                   <Td>{m.team?.name ?? <span className="text-[#A3A3A3]">—</span>}</Td>
-                  <Td><PositionBadges roles={m.direct_roles} /></Td>
-                  <Td><MemberStatusDot status={m.status} /></Td>
+                  <Td>
+                    <PositionBadges roles={m.direct_roles} />
+                  </Td>
+                  <Td>
+                    <MemberStatusDot status={m.status} />
+                  </Td>
                   <Td>{m.held.total}</Td>
                   <Td>
-                    <div className="text-sm">{formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)} {m.kpi.unit === 'object' ? 'object' : 'job'}</div>
-                    <Progress className="mt-1.5 max-w-[150px]" value={m.kpi.percent} tone={m.kpi.percent >= 100 ? 'green' : 'blue'} />
+                    <div className="text-sm">
+                      {formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)}{' '}
+                      {m.kpi.unit === 'object' ? 'object' : 'job'}
+                    </div>
+                    <Progress
+                      className="mt-1.5 max-w-[150px]"
+                      value={m.kpi.percent}
+                      tone={m.kpi.percent >= 100 ? 'green' : 'blue'}
+                    />
                   </Td>
                   <Td className="w-10">
                     {canManage && (
-                      <button type="button" aria-label={`Sửa ${m.user.full_name}`} title="Sửa nhân sự"
-                              onClick={(e) => { e.stopPropagation(); setDialog({ kind: 'position', member: m }) }}
-                              className="inline-flex size-9 items-center justify-center rounded-full border border-[#E3E2E3] text-[#3D3D3D] hover:border-[#1570EF] hover:bg-[#EAF2FD] hover:text-[#1570EF]">
+                      <button
+                        type="button"
+                        aria-label={`Sửa ${m.user.full_name}`}
+                        title="Sửa nhân sự"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setDialog({ kind: 'position', member: m })
+                        }}
+                        className="inline-flex size-9 items-center justify-center rounded-full border border-[#E3E2E3] text-[#3D3D3D] hover:border-[#1570EF] hover:bg-[#EAF2FD] hover:text-[#1570EF]">
                         <Edit05 className="size-4" />
                       </button>
                     )}
@@ -97,16 +180,25 @@ export default function MembersPage() {
         )}
       </Card>
       {focusUser && !dialog && (
-        <MemberDrawer userId={focusUser} onClose={() => setParams({}, { replace: true })}
-                      onChangePosition={(member) => setDialog({ kind: 'position', member })}
-                      onRemove={(member) => setDialog({ kind: 'remove', member })} />
+        <MemberDrawer
+          userId={focusUser}
+          onClose={() => setParams({}, { replace: true })}
+          onChangePosition={(member) => setDialog({ kind: 'position', member })}
+          onRemove={(member) => setDialog({ kind: 'remove', member })}
+        />
       )}
       {dialog?.kind === 'add' && <AddMemberDialog onClose={() => setDialog(null)} onDone={done} />}
       {dialog?.kind === 'position' && (
-        <ChangePositionDialog member={dialog.member} onClose={() => setDialog(null)} onDone={done}
-                              onRemove={() => setDialog({ kind: 'remove', member: dialog.member })} />
+        <ChangePositionDialog
+          member={dialog.member}
+          onClose={() => setDialog(null)}
+          onDone={done}
+          onRemove={() => setDialog({ kind: 'remove', member: dialog.member })}
+        />
       )}
-      {dialog?.kind === 'remove' && <RemoveMemberDialog members={[dialog.member]} onClose={() => setDialog(null)} onDone={done} />}
-          </>
+      {dialog?.kind === 'remove' && (
+        <RemoveMemberDialog members={[dialog.member]} onClose={() => setDialog(null)} onDone={done} />
+      )}
+    </>
   )
 }

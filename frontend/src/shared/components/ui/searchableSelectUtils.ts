@@ -47,4 +47,3 @@ export function buildSearchableRows<T extends SearchableOption>(
   const disabledKeys = rows.filter((r) => r.isDisabled).map((r) => r.id)
   return { rows, disabledKeys }
 }
-

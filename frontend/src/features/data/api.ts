@@ -24,14 +24,20 @@ export const updateDataTask = async (
 
 // ---- Job
 /** pipeline: một ô của Data Queue (vd. "anno_waiting") — lọc job trên mọi task. */
-export const listTaskJobs = async (orgId: number, params: { batch?: number; cvat_state?: string; pipeline?: string; page?: number; page_size?: number }) =>
+export const listTaskJobs = async (
+  orgId: number,
+  params: { batch?: number; cvat_state?: string; pipeline?: string; page?: number; page_size?: number },
+) =>
   (await apiClient.get<Paginated<Job>>(p(orgId, 'jobs/'), { params: cleanParams({ page_size: 500, ...params }) })).data
 
 export const getJob = async (orgId: number, jobId: number) =>
   (await apiClient.get<JobDetail>(p(orgId, `jobs/${jobId}/`))).data
 
-export const bulkAssign = async (orgId: number, ids: number[], data: { annotator?: number | null; qc1_reviewer?: number | null }) =>
-  (await apiClient.post<{ updated: number }>(p(orgId, 'jobs/bulk-assign/'), { ids, ...data })).data
+export const bulkAssign = async (
+  orgId: number,
+  ids: number[],
+  data: { annotator?: number | null; qc1_reviewer?: number | null },
+) => (await apiClient.post<{ updated: number }>(p(orgId, 'jobs/bulk-assign/'), { ids, ...data })).data
 
 export const setJobDeadline = async (orgId: number, jobId: number, deadline: string | null) =>
   (await apiClient.post<JobDetail>(p(orgId, `jobs/${jobId}/deadline/`), { deadline })).data
@@ -43,7 +49,11 @@ export const getCandidates = async (orgId: number) =>
 export const listQc2Queue = async (orgId: number) => (await apiClient.get<Job[]>(p(orgId, 'jobs/qc2-queue/'))).data
 
 export const listReadyJobs = async (orgId: number) =>
-  (await apiClient.get<Paginated<Job>>(p(orgId, 'jobs/'), { params: { status: 'approved', page_size: 500, ordering: 'deadline' } })).data
+  (
+    await apiClient.get<Paginated<Job>>(p(orgId, 'jobs/'), {
+      params: { status: 'approved', page_size: 500, ordering: 'deadline' },
+    })
+  ).data
 
 export const assignQc2 = async (orgId: number, jobId: number, auditor: number) =>
   (await apiClient.post<JobDetail>(p(orgId, `jobs/${jobId}/assign-qc2/`), { auditor })).data

@@ -21,7 +21,11 @@ export default function ProjectLayout() {
   const projectId = Number(useParams().projectId)
   const { data: project, error, isLoading, retry } = useRequest(`project:${projectId}`, () => getProject(projectId))
   const [collapsed, setCollapsed] = useState(() => {
-    try { return localStorage.getItem(COLLAPSE_KEY) === '1' } catch { return false }
+    try {
+      return localStorage.getItem(COLLAPSE_KEY) === '1'
+    } catch {
+      return false
+    }
   })
   const [changingPassword, setChangingPassword] = useState(false)
   const { pathname } = useLocation()
@@ -45,17 +49,30 @@ export default function ProjectLayout() {
 
   const toggle = () => {
     setCollapsed((value) => {
-      try { localStorage.setItem(COLLAPSE_KEY, value ? '0' : '1') } catch { /* bỏ qua */ }
+      try {
+        localStorage.setItem(COLLAPSE_KEY, value ? '0' : '1')
+      } catch {
+        /* bỏ qua */
+      }
       return !value
     })
   }
 
-  if (isLoading) return <div className="min-h-screen bg-[#F4F3F4]"><Loading /></div>
+  if (isLoading)
+    return (
+      <div className="min-h-screen bg-[#F4F3F4]">
+        <Loading />
+      </div>
+    )
   if (error != null || !context || !project) {
     return (
       <div className="min-h-screen bg-[#F4F3F4] p-6">
         <ErrorBox
-          message={getErrorKind(error) === 'not_found' ? 'Không tìm thấy organization hoặc bạn không có quyền truy cập.' : getErrorMessage(error)}
+          message={
+            getErrorKind(error) === 'not_found'
+              ? 'Không tìm thấy organization hoặc bạn không có quyền truy cập.'
+              : getErrorMessage(error)
+          }
           onRetry={retry}
         />
       </div>
@@ -78,14 +95,18 @@ export default function ProjectLayout() {
             <OrgSwitcher current={project} />
             <div className="ml-auto flex items-center gap-2.5">
               {/* PM: tìm / thông báo toàn organization; Anno: chỉ trong job của mình. */}
-              {(context.can('view_jobs') || personal) && <SearchBox orgId={projectId} mine={!context.can('view_jobs')} />}
+              {(context.can('view_jobs') || personal) && (
+                <SearchBox orgId={projectId} mine={!context.can('view_jobs')} />
+              )}
               {(context.can('view_dashboard') || personal) && <AlertsBell key={projectId} orgId={projectId} />}
               <UserMenu project={project} onChangePassword={() => setChangingPassword(true)} />
             </div>
           </header>
           <main ref={mainRef} className="min-h-0 min-w-0 flex-1 overflow-y-auto">
             {/* key theo đường dẫn → mỗi lần sang trang mới chạy lại hiệu ứng hiện dần. */}
-            <div key={pathname} className="h-full animate-[page-in_260ms_cubic-bezier(0.2,0,0,1)] motion-reduce:animate-none">
+            <div
+              key={pathname}
+              className="h-full animate-[page-in_260ms_cubic-bezier(0.2,0,0,1)] motion-reduce:animate-none">
               <Outlet />
             </div>
           </main>

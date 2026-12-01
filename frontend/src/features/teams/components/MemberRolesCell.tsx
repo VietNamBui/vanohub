@@ -37,7 +37,10 @@ export default function MemberRolesCell({ projectId, userId, userName, roles, di
 
   async function remove(role: Role) {
     setBusy(role)
-    const result = await run(() => removeMemberRole(projectId, userId, role), `Đã gỡ ${ROLE_LABELS[role]} của ${userName}`)
+    const result = await run(
+      () => removeMemberRole(projectId, userId, role),
+      `Đã gỡ ${ROLE_LABELS[role]} của ${userName}`,
+    )
     setBusy(null)
     if (result) onChange(result)
   }
@@ -52,7 +55,9 @@ export default function MemberRolesCell({ projectId, userId, userName, roles, di
         const implied = !direct_roles.includes(role)
         const removable = GRANTABLE_ROLES.includes(role) && !implied
         return (
-          <span key={role} className={cx('group/role relative inline-flex', busy === role && 'opacity-50')}
+          <span
+            key={role}
+            className={cx('group/role relative inline-flex', busy === role && 'opacity-50')}
             title={implied ? 'Đi kèm vai trò PM — không gỡ riêng được' : undefined}>
             <RoleBadge role={role} short />
             {removable && (
@@ -65,8 +70,7 @@ export default function MemberRolesCell({ projectId, userId, userName, roles, di
                   event.stopPropagation()
                   remove(role)
                 }}
-                className="absolute -top-1.5 -right-1.5 flex size-4 cursor-pointer items-center justify-center rounded-full bg-error-solid text-white opacity-0 shadow-xs outline-focus-ring transition-opacity duration-100 group-hover/role:opacity-100 hover:bg-error-solid_hover focus-visible:opacity-100 focus-visible:outline-2 disabled:cursor-wait"
-              >
+                className="absolute -top-1.5 -right-1.5 flex size-4 cursor-pointer items-center justify-center rounded-full bg-error-solid text-white opacity-0 shadow-xs outline-focus-ring transition-opacity duration-100 group-hover/role:opacity-100 hover:bg-error-solid_hover focus-visible:opacity-100 focus-visible:outline-2 disabled:cursor-wait">
                 <Minus className="size-3" strokeWidth={3} />
               </button>
             )}
@@ -77,39 +81,42 @@ export default function MemberRolesCell({ projectId, userId, userName, roles, di
         <DialogTrigger>
           <AriaButton
             aria-label={`Thêm vai trò cho ${userName}`}
-            className={({ isHovered, isFocusVisible }) => cx(
-              'flex size-6 cursor-pointer items-center justify-center rounded-md text-fg-quaternary ring-1 ring-secondary ring-inset outline-focus-ring transition duration-100',
-              isHovered && 'bg-primary_hover text-fg-quaternary_hover',
-              isFocusVisible && 'outline-2 outline-offset-2',
-            )}
-          >
+            className={({ isHovered, isFocusVisible }) =>
+              cx(
+                'flex size-6 cursor-pointer items-center justify-center rounded-md text-fg-quaternary ring-1 ring-secondary ring-inset outline-focus-ring transition duration-100',
+                isHovered && 'bg-primary_hover text-fg-quaternary_hover',
+                isFocusVisible && 'outline-2 outline-offset-2',
+              )
+            }>
             <Plus className="size-4" />
           </AriaButton>
           <Popover
             placement="bottom start"
             offset={6}
-            className={({ isEntering, isExiting }) => cx(
-              'w-52 rounded-lg bg-primary p-1.5 shadow-lg ring-1 ring-secondary_alt',
-              isEntering && 'duration-150 ease-out animate-in fade-in',
-              isExiting && 'duration-100 ease-in animate-out fade-out',
-            )}
-          >
+            className={({ isEntering, isExiting }) =>
+              cx(
+                'w-52 rounded-lg bg-primary p-1.5 shadow-lg ring-1 ring-secondary_alt',
+                isEntering && 'duration-150 ease-out animate-in fade-in',
+                isExiting && 'duration-100 ease-in animate-out fade-out',
+              )
+            }>
             <AriaDialog aria-label="Thêm vai trò" className="outline-hidden">
               <p className="px-2 pt-1 pb-1.5 text-xs font-semibold text-tertiary">Thêm vai trò</p>
               {available.map((role) => (
-                  <AriaButton
-                    key={role}
-                    isDisabled={adding !== null}
-                    onPress={() => add(role)}
-                    className={({ isHovered, isDisabled }) => cx(
+                <AriaButton
+                  key={role}
+                  isDisabled={adding !== null}
+                  onPress={() => add(role)}
+                  className={({ isHovered, isDisabled }) =>
+                    cx(
                       'flex w-full cursor-pointer items-center justify-between rounded-md px-2 py-1.5 text-left text-sm font-medium text-secondary outline-focus-ring',
                       isHovered && 'bg-primary_hover',
                       isDisabled && 'cursor-wait opacity-60',
-                    )}
-                  >
-                    {ROLE_LABELS[role]}
-                    {adding === role && <span className="text-xs text-quaternary">Đang gán…</span>}
-                  </AriaButton>
+                    )
+                  }>
+                  {ROLE_LABELS[role]}
+                  {adding === role && <span className="text-xs text-quaternary">Đang gán…</span>}
+                </AriaButton>
               ))}
             </AriaDialog>
           </Popover>

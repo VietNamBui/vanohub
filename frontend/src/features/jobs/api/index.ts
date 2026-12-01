@@ -32,7 +32,12 @@ export const setJobDeadline = async (projectId: number, jobId: number, deadline:
   (await apiClient.post<JobDetail>(p(projectId, `jobs/${jobId}/deadline/`), { deadline, note })).data
 export const setJobLock = async (projectId: number, jobId: number, lock: boolean, note = '') =>
   (await apiClient.post<JobDetail>(p(projectId, `jobs/${jobId}/${lock ? 'lock' : 'unlock'}/`), { note })).data
-export const resolveEscalation = async (projectId: number, jobId: number, annotator: number | undefined, note: string) =>
+export const resolveEscalation = async (
+  projectId: number,
+  jobId: number,
+  annotator: number | undefined,
+  note: string,
+) =>
   (
     await apiClient.post<JobDetail>(p(projectId, `jobs/${jobId}/resolve-escalation/`), {
       ...(annotator ? { annotator } : {}),

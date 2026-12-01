@@ -34,7 +34,10 @@ export function useTeamData(projectId: number) {
   }, [])
 
   /** Vai trò của một người: vai trò vừa gán trên giao diện (nếu có), không thì vai trò backend trả kèm. */
-  const rolesOf = useCallback((userId: number, fallback: RoleState): RoleState => roleOverrides[userId] ?? fallback, [roleOverrides])
+  const rolesOf = useCallback(
+    (userId: number, fallback: RoleState): RoleState => roleOverrides[userId] ?? fallback,
+    [roleOverrides],
+  )
 
   return {
     rolesOf,

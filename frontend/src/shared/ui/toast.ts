@@ -21,7 +21,9 @@ const emit = () => listeners.forEach((l) => l(items))
 export function subscribeToasts(listener: Listener) {
   listeners.add(listener)
   listener(items)
-  return () => { listeners.delete(listener) }
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
 export function dismissToast(id: number) {

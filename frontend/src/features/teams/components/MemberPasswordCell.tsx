@@ -12,7 +12,15 @@ const MASK = '••••••••'
  * Ô "Mật khẩu" trong bảng thành viên. Mặc định ẩn; bấm con mắt mới gọi API lấy mật khẩu tạm
  * (mỗi lần xem được ghi lịch sử). Người dùng đã tự đổi mật khẩu → không xem được, chỉ "Cấp lại".
  */
-export default function MemberPasswordCell({ projectId, member, canReset }: { projectId: number; member: Member; canReset: boolean }) {
+export default function MemberPasswordCell({
+  projectId,
+  member,
+  canReset,
+}: {
+  projectId: number
+  member: Member
+  canReset: boolean
+}) {
   const [credential, setCredential] = useState<MemberCredential | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -57,12 +65,16 @@ export default function MemberPasswordCell({ projectId, member, canReset }: { pr
     content = (
       <span className="inline-flex items-center gap-1">
         <span className="min-w-[6.5rem] font-mono text-sm tracking-widest text-tertiary">{MASK}</span>
-        <IconButton label="Hiện mật khẩu" onClick={reveal} disabled={loading}><Eye className="size-4" /></IconButton>
+        <IconButton label="Hiện mật khẩu" onClick={reveal} disabled={loading}>
+          <Eye className="size-4" />
+        </IconButton>
       </span>
     )
   } else {
     content = (
-      <span className="text-xs text-quaternary" title={status === 'unreadable' ? 'Không đọc được mật khẩu tạm — hãy cấp lại.' : undefined}>
+      <span
+        className="text-xs text-quaternary"
+        title={status === 'unreadable' ? 'Không đọc được mật khẩu tạm — hãy cấp lại.' : undefined}>
         {status === 'unreadable' ? 'Không đọc được' : 'Người dùng đã đổi'}
       </span>
     )
@@ -79,12 +91,16 @@ export default function MemberPasswordCell({ projectId, member, canReset }: { pr
         <FormDialog
           isOpen
           title="Cấp lại mật khẩu?"
-          description={<>Mật khẩu hiện tại của <b>{member.user.full_name}</b> sẽ không dùng được nữa. Hệ thống tạo mật khẩu tạm mới để bạn gửi cho họ.</>}
+          description={
+            <>
+              Mật khẩu hiện tại của <b>{member.user.full_name}</b> sẽ không dùng được nữa. Hệ thống tạo mật khẩu tạm mới
+              để bạn gửi cho họ.
+            </>
+          }
           submitLabel="Cấp lại"
           onClose={() => setConfirmReset(false)}
           onSubmit={reset}
-          pending={loading}
-        >
+          pending={loading}>
           {error && <p className="text-sm text-error-primary">{error}</p>}
         </FormDialog>
       )}

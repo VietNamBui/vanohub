@@ -1,6 +1,6 @@
-@import "tailwindcss";
-@import "./theme.css";
-@import "./typography.css";
+@import 'tailwindcss';
+@import './theme.css';
+@import './typography.css';
 
 @plugin "@tailwindcss/typography";
 @plugin "tailwindcss-react-aria-components";
@@ -9,57 +9,93 @@
 /* Ngăn trượt bên phải (Drawer): tailwindcss-animate trên Tailwind v4 không hiểu "trượt hết chiều rộng" nên tự định nghĩa. */
 /* Ngăn cách mép phải 12px nên trượt thêm 24px để khuất hẳn ngoài màn hình. */
 @keyframes drawer-in {
-    from { transform: translateX(calc(100% + 24px)); }
+  from {
+    transform: translateX(calc(100% + 24px));
+  }
 }
 @keyframes drawer-out {
-    to { transform: translateX(calc(100% + 24px)); }
+  to {
+    transform: translateX(calc(100% + 24px));
+  }
 }
 
 /* "Đang tải..." — ba dấu chấm hiện lần lượt từng dấu: lộ dần 0 → 1 → 2 → 3 chấm rồi lặp lại. */
 @keyframes loading-dots {
-    from { clip-path: inset(0 100% 0 0); }
-    to { clip-path: inset(0 0 0 0); }
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
 }
 
 /* Chuyển trang: nội dung mới hiện dần và trượt nhẹ lên. */
 @keyframes page-in {
-    from { opacity: 0; transform: translateY(8px); }
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
 }
 /* Khối "Đang tải" chỉ hiện dần sau một nhịp → tải nhanh thì không bị nháy. */
 @keyframes soft-in {
-    from { opacity: 0; }
+  from {
+    opacity: 0;
+  }
 }
 
 /* Data Queue: đường ống nối các bước — ống chuyển màu (bước trước → bước sau) với các hạt sáng
    chảy từ trái sang phải (màn hình hẹp: từ trên xuống). Màu đặt qua biến --pipe-from / --pipe-to. */
 @keyframes pipe-flow {
-    from { background-position: 0 0, 0 0; }
-    to { background-position: 20px 0, 0 0; }
+  from {
+    background-position:
+      0 0,
+      0 0;
+  }
+  to {
+    background-position:
+      20px 0,
+      0 0;
+  }
 }
 @keyframes pipe-flow-down {
-    from { background-position: 0 0, 0 0; }
-    to { background-position: 0 20px, 0 0; }
+  from {
+    background-position:
+      0 0,
+      0 0;
+  }
+  to {
+    background-position:
+      0 20px,
+      0 0;
+  }
 }
 .pipe-tube {
-    background-image:
-        radial-gradient(circle at center, rgb(255 255 255 / 0.95) 0 3px, transparent 3.5px),
-        linear-gradient(90deg, var(--pipe-from), var(--pipe-to));
-    background-size: 20px 100%, 100% 100%;
-    background-repeat: repeat-x, no-repeat;
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.15);
-    animation: pipe-flow 0.8s linear infinite;
+  background-image:
+    radial-gradient(circle at center, rgb(255 255 255 / 0.95) 0 3px, transparent 3.5px),
+    linear-gradient(90deg, var(--pipe-from), var(--pipe-to));
+  background-size:
+    20px 100%,
+    100% 100%;
+  background-repeat: repeat-x, no-repeat;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.15);
+  animation: pipe-flow 0.8s linear infinite;
 }
 .pipe-tube-down {
-    background-image:
-        radial-gradient(circle at center, rgb(255 255 255 / 0.95) 0 3px, transparent 3.5px),
-        linear-gradient(180deg, var(--pipe-from), var(--pipe-to));
-    background-size: 100% 20px, 100% 100%;
-    background-repeat: repeat-y, no-repeat;
-    box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.15);
-    animation: pipe-flow-down 0.8s linear infinite;
+  background-image:
+    radial-gradient(circle at center, rgb(255 255 255 / 0.95) 0 3px, transparent 3.5px),
+    linear-gradient(180deg, var(--pipe-from), var(--pipe-to));
+  background-size:
+    100% 20px,
+    100% 100%;
+  background-repeat: repeat-y, no-repeat;
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 0.15);
+  animation: pipe-flow-down 0.8s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-    .pipe-tube, .pipe-tube-down { animation: none; }
+  .pipe-tube,
+  .pipe-tube-down {
+    animation: none;
+  }
 }
 
 @custom-variant dark (&:where(.dark-mode, .dark-mode *));
@@ -67,59 +103,59 @@
 @custom-variant focus-input-within (&:has(input:focus));
 
 @utility scrollbar-hide {
-    /* For Webkit-based browsers (Chrome, Safari and Opera) */
-    &::-webkit-scrollbar {
-        display: none;
-        -webkit-appearance: none;
-    }
+  /* For Webkit-based browsers (Chrome, Safari and Opera) */
+  &::-webkit-scrollbar {
+    display: none;
+    -webkit-appearance: none;
+  }
 
-    /* For IE, Edge and Firefox */
-    -ms-overflow-style: none; /* IE and Edge */
-    scrollbar-width: none; /* Firefox */
+  /* For IE, Edge and Firefox */
+  -ms-overflow-style: none; /* IE and Edge */
+  scrollbar-width: none; /* Firefox */
 }
 
 @utility transition-inherit-all {
-    transition-property: inherit;
-    transition-duration: inherit;
-    transition-timing-function: inherit;
+  transition-property: inherit;
+  transition-duration: inherit;
+  transition-timing-function: inherit;
 }
 
 html,
 body {
-    font-family: var(--font-body);
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    -webkit-font-variant-ligatures: contextual;
-    font-variant-ligatures: contextual;
-    -webkit-font-kerning: normal;
-    font-kerning: normal;
+  font-family: var(--font-body);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  -webkit-font-variant-ligatures: contextual;
+  font-variant-ligatures: contextual;
+  -webkit-font-kerning: normal;
+  font-kerning: normal;
 }
 
 /* Hide the default expand arrow on Safari.  */
 details summary::-webkit-details-marker {
-    display: none;
+  display: none;
 }
 
 /* Hide default arrows from number inputs. */
 /* Chrome, Safari, Edge, Opera */
 input::-webkit-outer-spin-button,
 input::-webkit-inner-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
+  -webkit-appearance: none;
+  margin: 0;
 }
 /* Firefox */
-input[type="number"] {
-    -moz-appearance: textfield;
+input[type='number'] {
+  -moz-appearance: textfield;
 }
 
 /* Hide the default clear button (X) from search inputs. */
-input[type="search"]::-webkit-search-cancel-button {
-    -webkit-appearance: none;
+input[type='search']::-webkit-search-cancel-button {
+  -webkit-appearance: none;
 }
 
 /* Hide the default outline on chart elements. */
 .recharts-surface,
 .recharts-surface g,
 .recharts-surface path {
-    outline: none;
+  outline: none;
 }

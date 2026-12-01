@@ -27,10 +27,9 @@ async function refreshAccessToken(): Promise<string> {
   const refresh = tokenStorage.getRefresh()
   if (!refresh) throw new Error('No refresh token')
   // Dùng axios gốc (không qua interceptor) để tránh vòng lặp.
-  const { data } = await axios.post<{ access: string }>(
-    `${import.meta.env.VITE_API_BASE_URL}/auth/token/refresh/`,
-    { refresh },
-  )
+  const { data } = await axios.post<{ access: string }>(`${import.meta.env.VITE_API_BASE_URL}/auth/token/refresh/`, {
+    refresh,
+  })
   tokenStorage.save(data.access)
   return data.access
 }

@@ -14,7 +14,9 @@ export default function RoleBadges({ roles, short = false }: { roles: Role[]; sh
   if (roles.length === 0) return <span className="text-sm text-quaternary">Không có vai trò</span>
   return (
     <span className="inline-flex flex-wrap gap-1">
-      {ROLE_ORDER.filter((role) => roles.includes(role)).map((role) => <RoleBadge key={role} role={role} short={short} />)}
+      {ROLE_ORDER.filter((role) => roles.includes(role)).map((role) => (
+        <RoleBadge key={role} role={role} short={short} />
+      ))}
     </span>
   )
 }

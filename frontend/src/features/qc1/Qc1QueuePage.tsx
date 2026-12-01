@@ -26,36 +26,53 @@ export default function Qc1QueuePage() {
   const openId = Number(params.get('job')) || null
   const { data, error, isLoading, retry } = useRequest(`qc1-jobs:${orgId}`, () => listQc1Jobs(orgId))
 
-  const set = (key: string, value: string | null) => setParams((prev) => {
-    const next = new URLSearchParams(prev)
-    if (value) next.set(key, value)
-    else next.delete(key)
-    return next
-  }, { replace: true })
+  const set = (key: string, value: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (value) next.set(key, value)
+        else next.delete(key)
+        return next
+      },
+      { replace: true },
+    )
   const rows = (data?.results ?? []).filter((j) => tab === 'all' || j.bucket === tab)
 
   return (
     <>
       <PageHeader title="Hàng đợi QC1" actions={<SyncCvatJobsButton onSynced={retry} />} />
       <div className="mb-4">
-        <Segmented<Tab> value={tab} onChange={(t) => set('tab', t === 'all' ? null : t)}
-                        options={TABS.map((t) => ({
-                          value: t.value,
-                          label: (
-                            <span className="flex items-center gap-2">
-                              {t.label}
-                              <span className={cx('rounded-full px-1.5 text-xs font-semibold',
-                                t.value === tab ? 'bg-[#EAF2FD] text-[#1570EF]' : 'bg-white/70 text-[#525252]')}>
-                                {data ? data.counts[t.value] : '·'}
-                              </span>
-                            </span>
-                          ),
-                        }))} />
+        <Segmented<Tab>
+          value={tab}
+          onChange={(t) => set('tab', t === 'all' ? null : t)}
+          options={TABS.map((t) => ({
+            value: t.value,
+            label: (
+              <span className="flex items-center gap-2">
+                {t.label}
+                <span
+                  className={cx(
+                    'rounded-full px-1.5 text-xs font-semibold',
+                    t.value === tab ? 'bg-[#EAF2FD] text-[#1570EF]' : 'bg-white/70 text-[#525252]',
+                  )}>
+                  {data ? data.counts[t.value] : '·'}
+                </span>
+              </span>
+            ),
+          }))}
+        />
       </div>
       <Card>
         {isLoading && !data && <Loading />}
         {error != null && !data && <ErrorBox message={getErrorMessage(error)} onRetry={retry} />}
-        {data && <MyJobsTable jobs={rows} empty={TABS.find((t) => t.value === tab)!.empty} activeId={openId} onOpen={(id) => set('job', String(id))} />}
+        {data && (
+          <MyJobsTable
+            jobs={rows}
+            empty={TABS.find((t) => t.value === tab)!.empty}
+            activeId={openId}
+            onOpen={(id) => set('job', String(id))}
+          />
+        )}
       </Card>
       {openId && <Qc1JobDrawer key={openId} jobId={openId} onClose={() => set('job', null)} onChanged={retry} />}
     </>

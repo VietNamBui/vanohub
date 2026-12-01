@@ -32,7 +32,15 @@ export type Metric = 'output' | 'errors' | 'quality'
 export interface Analysis {
   metric: Metric
   days: number
-  rows: { date?: string; value?: number | null; category?: string; qc1?: number; qc2?: number; total?: number; percent?: number | null }[]
+  rows: {
+    date?: string
+    value?: number | null
+    category?: string
+    qc1?: number
+    qc2?: number
+    total?: number
+    percent?: number | null
+  }[]
   kpi?: number
   total?: number
   insight: string | null
@@ -116,7 +124,11 @@ export const getAnalysis = async (orgId: number, metric: Metric, days: number) =
 export const getQualityOverview = async (orgId: number, f: QualityFilters) =>
   (await apiClient.get<QualityOverview>(p(orgId, 'quality/overview/'), { params: cleanParams({ ...f }) })).data
 export const getQualityPeople = async (orgId: number, f: QualityFilters) =>
-  (await apiClient.get<{ days: number; rows: PersonQuality[] }>(p(orgId, 'quality/people/'), { params: cleanParams({ ...f }) })).data
+  (
+    await apiClient.get<{ days: number; rows: PersonQuality[] }>(p(orgId, 'quality/people/'), {
+      params: cleanParams({ ...f }),
+    })
+  ).data
 
 export interface AnnoSpeed {
   objects: number

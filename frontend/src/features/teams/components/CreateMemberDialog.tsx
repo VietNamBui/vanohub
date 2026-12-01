@@ -18,7 +18,12 @@ const NO_TEAM = 0
  * Tài khoản để trống → tự sinh từ họ tên (bỏ dấu). Sau khi tạo hiện ngay tài khoản / mật khẩu để PM gửi cho người dùng;
  * mật khẩu vẫn xem lại được ở bảng Thành viên cho đến khi người dùng tự đổi.
  */
-export default function CreateMemberDialog({ projectId, teams, onClose, onDone }: {
+export default function CreateMemberDialog({
+  projectId,
+  teams,
+  onClose,
+  onDone,
+}: {
   projectId: number
   teams: Team[]
   onClose: () => void
@@ -41,13 +46,15 @@ export default function CreateMemberDialog({ projectId, teams, onClose, onDone }
     setPending(true)
     setError(null)
     try {
-      setCreated(await createMember(projectId, {
-        full_name: fullName.trim(),
-        username: username.trim() || undefined,
-        email: email.trim() || undefined,
-        roles,
-        team: team === NO_TEAM ? null : team,
-      }))
+      setCreated(
+        await createMember(projectId, {
+          full_name: fullName.trim(),
+          username: username.trim() || undefined,
+          email: email.trim() || undefined,
+          roles,
+          team: team === NO_TEAM ? null : team,
+        }),
+      )
     } catch (e) {
       setError(getErrorMessage(e))
     } finally {
@@ -67,8 +74,9 @@ export default function CreateMemberDialog({ projectId, teams, onClose, onDone }
               <div>
                 <h2 className="text-lg font-semibold text-primary">Đã tạo tài khoản</h2>
                 <p className="mt-1 text-sm text-tertiary">
-                  Gửi thông tin đăng nhập cho <span className="font-medium text-secondary">{created.user.full_name}</span>.
-                  Mật khẩu tạm vẫn xem lại được ở bảng Thành viên cho đến khi người dùng tự đổi.
+                  Gửi thông tin đăng nhập cho{' '}
+                  <span className="font-medium text-secondary">{created.user.full_name}</span>. Mật khẩu tạm vẫn xem lại
+                  được ở bảng Thành viên cho đến khi người dùng tự đổi.
                 </p>
               </div>
               <dl className="flex flex-col gap-3 rounded-xl bg-secondary p-4 text-sm">
@@ -78,40 +86,79 @@ export default function CreateMemberDialog({ projectId, teams, onClose, onDone }
                 </div>
                 <div className="flex items-center justify-between gap-3">
                   <dt className="text-tertiary">Mật khẩu</dt>
-                  <dd><PasswordText password={created.password} /></dd>
+                  <dd>
+                    <PasswordText password={created.password} />
+                  </dd>
                 </div>
               </dl>
               <div className="flex justify-end">
-                <Button size="md" onPress={onDone}>Xong</Button>
+                <Button size="md" onPress={onDone}>
+                  Xong
+                </Button>
               </div>
             </div>
           ) : (
-            <form className="flex w-full flex-col gap-5 p-6" onSubmit={(e) => { e.preventDefault(); submit() }}>
+            <form
+              className="flex w-full flex-col gap-5 p-6"
+              onSubmit={(e) => {
+                e.preventDefault()
+                submit()
+              }}>
               <div>
                 <h2 className="text-lg font-semibold text-primary">Thêm thành viên</h2>
                 <p className="mt-1 text-sm text-tertiary">Hệ thống tạo tài khoản và mật khẩu tạm cho người này.</p>
               </div>
-              <Input label="Họ tên" isRequired placeholder="Nguyễn Văn An" value={fullName} onChange={setFullName} autoFocus />
-              <Input label="Tài khoản" placeholder="Để trống để tự tạo từ họ tên" hint="Chữ không dấu, số và . _ -"
-                value={username} onChange={setUsername} />
+              <Input
+                label="Họ tên"
+                isRequired
+                placeholder="Nguyễn Văn An"
+                value={fullName}
+                onChange={setFullName}
+                autoFocus
+              />
+              <Input
+                label="Tài khoản"
+                placeholder="Để trống để tự tạo từ họ tên"
+                hint="Chữ không dấu, số và . _ -"
+                value={username}
+                onChange={setUsername}
+              />
               <Input label="Email" type="email" placeholder="Không bắt buộc" value={email} onChange={setEmail} />
               <fieldset>
-                <legend className="mb-2 text-sm font-medium text-secondary">Vai trò <span className="text-brand-tertiary">*</span></legend>
+                <legend className="mb-2 text-sm font-medium text-secondary">
+                  Vai trò <span className="text-brand-tertiary">*</span>
+                </legend>
                 <div className="grid grid-cols-2 gap-2.5">
                   {GRANTABLE_ROLES.map((role) => (
-                    <Checkbox key={role} label={ROLE_LABELS[role]} isSelected={roles.includes(role)} onChange={(on) => toggleRole(role, on)} />
+                    <Checkbox
+                      key={role}
+                      label={ROLE_LABELS[role]}
+                      isSelected={roles.includes(role)}
+                      onChange={(on) => toggleRole(role, on)}
+                    />
                   ))}
                 </div>
               </fieldset>
-              <Select label="Team" placeholder="Chưa xếp team"
+              <Select
+                label="Team"
+                placeholder="Chưa xếp team"
                 items={[{ id: NO_TEAM, label: 'Chưa xếp team' }, ...teams.map((t) => ({ id: t.id, label: t.name }))]}
-                selectedKey={team} onSelectionChange={(key) => setTeam(Number(key))}>
+                selectedKey={team}
+                onSelectionChange={(key) => setTeam(Number(key))}>
                 {(item) => <Select.Item id={item.id} label={item.label} />}
               </Select>
-              {error && <p role="alert" className="text-sm text-error-primary">{error}</p>}
+              {error && (
+                <p role="alert" className="text-sm text-error-primary">
+                  {error}
+                </p>
+              )}
               <div className="flex justify-end gap-3 pt-1">
-                <Button color="secondary" size="md" onPress={onClose}>Huỷ</Button>
-                <Button type="submit" size="md" isLoading={pending}>Tạo tài khoản</Button>
+                <Button color="secondary" size="md" onPress={onClose}>
+                  Huỷ
+                </Button>
+                <Button type="submit" size="md" isLoading={pending}>
+                  Tạo tài khoản
+                </Button>
               </div>
             </form>
           )}

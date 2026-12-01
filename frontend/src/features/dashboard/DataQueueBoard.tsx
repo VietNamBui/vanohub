@@ -19,11 +19,39 @@ interface StageMeta {
 }
 
 const STAGES: StageMeta[] = [
-  { key: 'anno', title: 'Anno', sub: 'Gán nhãn', icon: <PenTool02 className="size-4" />, chip: 'bg-[#F4F3FF] text-[#6938EF]', hex: '#7A5AF8' },
-  { key: 'qc1', title: 'QC1', sub: 'Kiểm tra lần 1', icon: <ClipboardCheck className="size-4" />, chip: 'bg-[#FEF6EE] text-[#E04F16]', hex: '#EF6820' },
-  { key: 'qc2', title: 'QC2', sub: 'Audit lấy mẫu', icon: <ShieldTick className="size-4" />, chip: 'bg-[#F0FDF9] text-[#15B79E]', hex: '#15B79E' },
+  {
+    key: 'anno',
+    title: 'Anno',
+    sub: 'Gán nhãn',
+    icon: <PenTool02 className="size-4" />,
+    chip: 'bg-[#F4F3FF] text-[#6938EF]',
+    hex: '#7A5AF8',
+  },
+  {
+    key: 'qc1',
+    title: 'QC1',
+    sub: 'Kiểm tra lần 1',
+    icon: <ClipboardCheck className="size-4" />,
+    chip: 'bg-[#FEF6EE] text-[#E04F16]',
+    hex: '#EF6820',
+  },
+  {
+    key: 'qc2',
+    title: 'QC2',
+    sub: 'Audit lấy mẫu',
+    icon: <ShieldTick className="size-4" />,
+    chip: 'bg-[#F0FDF9] text-[#15B79E]',
+    hex: '#15B79E',
+  },
 ]
-const DONE: StageMeta = { key: 'done', title: 'Hoàn thành', sub: 'Đã duyệt / bàn giao', icon: <CheckVerified01 className="size-4" />, chip: 'bg-[#ECFDF3] text-[#17B26A]', hex: '#17B26A' }
+const DONE: StageMeta = {
+  key: 'done',
+  title: 'Hoàn thành',
+  sub: 'Đã duyệt / bàn giao',
+  icon: <CheckVerified01 className="size-4" />,
+  chip: 'bg-[#ECFDF3] text-[#17B26A]',
+  hex: '#17B26A',
+}
 
 const BUCKETS: { key: PipelineBucket; dot: string; bar: string }[] = [
   { key: 'unassigned', dot: 'bg-[#F38744]', bar: 'bg-[#F38744]' },
@@ -40,7 +68,9 @@ export default function DataQueueBoard() {
   const { projectId: orgId } = useProject()
   const { data, error, isLoading, retry } = useRequest(`pipeline:${orgId}`, () => getPipeline(orgId))
   const jobsLink = (key: string) => `/projects/${orgId}/data/jobs?pipeline=${key}`
-  const total = data ? STAGES.reduce((s, st) => s + data.pipeline[st.key as PipelineStage].total, 0) + data.pipeline.done : 0
+  const total = data
+    ? STAGES.reduce((s, st) => s + data.pipeline[st.key as PipelineStage].total, 0) + data.pipeline.done
+    : 0
   const donePct = total && data ? Math.round((data.pipeline.done * 100) / total) : 0
 
   return (
@@ -51,16 +81,28 @@ export default function DataQueueBoard() {
       {data && (
         <div className="grid items-stretch gap-y-3 lg:grid-cols-[minmax(0,1fr)_64px_minmax(0,1fr)_64px_minmax(0,1fr)_64px_minmax(0,0.8fr)]">
           {STAGES.map((stage, i) => [
-            <StageColumn key={stage.key} stage={stage} counts={data.pipeline[stage.key as PipelineStage]} link={jobsLink} />,
+            <StageColumn
+              key={stage.key}
+              stage={stage}
+              counts={data.pipeline[stage.key as PipelineStage]}
+              link={jobsLink}
+            />,
             <Pipe key={`${stage.key}-pipe`} from={stage.hex} to={STAGES[i + 1]?.hex ?? DONE.hex} />,
           ])}
-          <Link to={jobsLink('done')} style={{ borderTopColor: DONE.hex }}
-                className="group flex flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 text-[#141414]! transition-shadow hover:shadow-md">
+          <Link
+            to={jobsLink('done')}
+            style={{ borderTopColor: DONE.hex }}
+            className="group flex flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 text-[#141414]! transition-shadow hover:shadow-md">
             <Header stage={DONE} total={data.pipeline.done} />
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#F1F0F1]">
-              <div className="h-full rounded-full bg-[#17B26A] transition-all duration-500" style={{ width: `${donePct}%` }} />
+              <div
+                className="h-full rounded-full bg-[#17B26A] transition-all duration-500"
+                style={{ width: `${donePct}%` }}
+              />
             </div>
-            <p className="mt-3 text-sm text-[#525252]"><b className="text-[#067647]">{donePct}%</b> tổng {total.toLocaleString('vi-VN')} job</p>
+            <p className="mt-3 text-sm text-[#525252]">
+              <b className="text-[#067647]">{donePct}%</b> tổng {total.toLocaleString('vi-VN')} job
+            </p>
             <span className="mt-auto flex items-center gap-1 pt-2 text-sm font-semibold text-[#1570EF]">
               Xem job hoàn thành <ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" />
             </span>
@@ -74,7 +116,9 @@ export default function DataQueueBoard() {
 function Header({ stage, total }: { stage: StageMeta; total: number }) {
   return (
     <div className="flex items-center gap-2.5">
-      <span className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg', stage.chip)}>{stage.icon}</span>
+      <span className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg', stage.chip)}>
+        {stage.icon}
+      </span>
       <span className="min-w-0 flex-1">
         <b className="block leading-tight">{stage.title}</b>
         <span className="block truncate text-xs text-[#6B6B6B]">{stage.sub}</span>
@@ -84,26 +128,49 @@ function Header({ stage, total }: { stage: StageMeta; total: number }) {
   )
 }
 
-function StageColumn({ stage, counts, link }: { stage: StageMeta; counts: Record<PipelineBucket | 'total', number>; link: (key: string) => string }) {
+function StageColumn({
+  stage,
+  counts,
+  link,
+}: {
+  stage: StageMeta
+  counts: Record<PipelineBucket | 'total', number>
+  link: (key: string) => string
+}) {
   return (
-    <div style={{ borderTopColor: stage.hex }}
-         className="flex flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 transition-shadow hover:shadow-md">
+    <div
+      style={{ borderTopColor: stage.hex }}
+      className="flex flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 transition-shadow hover:shadow-md">
       <Header stage={stage} total={counts.total} />
       <div className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-[#F1F0F1]">
-        {BUCKETS.map((b) => counts[b.key] > 0 && (
-          <div key={b.key} className={cx('h-full', b.bar)} style={{ width: `${(counts[b.key] / Math.max(counts.total, 1)) * 100}%` }} />
-        ))}
+        {BUCKETS.map(
+          (b) =>
+            counts[b.key] > 0 && (
+              <div
+                key={b.key}
+                className={cx('h-full', b.bar)}
+                style={{ width: `${(counts[b.key] / Math.max(counts.total, 1)) * 100}%` }}
+              />
+            ),
+        )}
       </div>
       <div className="-mx-2 mt-2">
         {BUCKETS.map((b) => {
           const n = counts[b.key]
           return (
-            <Link key={b.key} to={link(`${stage.key}_${b.key}`)}
-                  className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-[#141414]! transition-colors hover:bg-[#F5F8FF]">
+            <Link
+              key={b.key}
+              to={link(`${stage.key}_${b.key}`)}
+              className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-[#141414]! transition-colors hover:bg-[#F5F8FF]">
               <span className={cx('size-2 shrink-0 rounded-full', b.dot)} />
               <span className="flex-1 truncate text-[#3D3D3D]">{BUCKET_LABEL[b.key]}</span>
-              <b className={cx('min-w-7 rounded-full px-2 text-center text-sm',
-                n === 0 ? 'text-[#A3A3A3]' : b.key === 'unassigned' ? 'bg-[#FEF0E7] text-[#C4320A]' : 'bg-[#F1F0F1]')}>{n}</b>
+              <b
+                className={cx(
+                  'min-w-7 rounded-full px-2 text-center text-sm',
+                  n === 0 ? 'text-[#A3A3A3]' : b.key === 'unassigned' ? 'bg-[#FEF0E7] text-[#C4320A]' : 'bg-[#F1F0F1]',
+                )}>
+                {n}
+              </b>
               <ChevronRight className="size-4 text-[#C4C4C4] transition-transform group-hover:translate-x-0.5 group-hover:text-[#1570EF]" />
             </Link>
           )
@@ -120,13 +187,17 @@ function Pipe({ from, to }: { from: string; to: string }) {
     <div aria-hidden className="flex items-center justify-center" style={style}>
       <div className="relative hidden w-full items-center lg:flex">
         <div className="pipe-tube h-3 flex-1 rounded-full" />
-        <span className="-ml-1 flex size-6 shrink-0 items-center justify-center rounded-full bg-white shadow-sm ring-2" style={{ '--tw-ring-color': to } as CSSProperties}>
+        <span
+          className="-ml-1 flex size-6 shrink-0 items-center justify-center rounded-full bg-white shadow-sm ring-2"
+          style={{ '--tw-ring-color': to } as CSSProperties}>
           <ChevronRight className="size-4" style={{ color: to }} />
         </span>
       </div>
       <div className="flex flex-col items-center lg:hidden">
         <div className="pipe-tube-down h-6 w-3 rounded-full" />
-        <span className="-mt-1 flex size-6 rotate-90 items-center justify-center rounded-full bg-white shadow-sm ring-2" style={{ '--tw-ring-color': to } as CSSProperties}>
+        <span
+          className="-mt-1 flex size-6 rotate-90 items-center justify-center rounded-full bg-white shadow-sm ring-2"
+          style={{ '--tw-ring-color': to } as CSSProperties}>
           <ChevronRight className="size-4" style={{ color: to }} />
         </span>
       </div>

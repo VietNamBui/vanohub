@@ -13,7 +13,11 @@ export interface PipelineCounts {
 }
 
 export const STAGE_LABEL: Record<PipelineStage, string> = { anno: 'Anno', qc1: 'QC1', qc2: 'QC2' }
-export const BUCKET_LABEL: Record<PipelineBucket, string> = { unassigned: 'Chưa assign', waiting: 'Chưa bắt đầu', doing: 'Đang làm' }
+export const BUCKET_LABEL: Record<PipelineBucket, string> = {
+  unassigned: 'Chưa assign',
+  waiting: 'Chưa bắt đầu',
+  doing: 'Đang làm',
+}
 
 /** Nhãn của một ô (vd. "anno_waiting" → "Anno · Chưa bắt đầu"), null nếu khoá không hợp lệ. */
 export function pipelineLabel(key: string | null): string | null {
@@ -23,7 +27,11 @@ export function pipelineLabel(key: string | null): string | null {
 }
 
 export const getPipeline = async (orgId: number, batch?: number, team?: number) =>
-  (await apiClient.get<{ pipeline: PipelineCounts; total: number }>(`/projects/${orgId}/job-queue/`, { params: cleanParams({ batch, team }) })).data
+  (
+    await apiClient.get<{ pipeline: PipelineCounts; total: number }>(`/projects/${orgId}/job-queue/`, {
+      params: cleanParams({ batch, team }),
+    })
+  ).data
 
 // ---- Tính bước / tình trạng của một job ngay trên giao diện (khớp backend jobs/pipeline.py) ----
 
@@ -55,7 +63,11 @@ export function jobBucket(job: PipelineJob): PipelineBucket | null {
     case 'qc1':
       return !job.qc1_reviewer ? 'unassigned' : job.status === 'qc1_reviewing' ? 'doing' : 'waiting'
     case 'qc2':
-      return !(job.qc2?.auditor && job.qc2.result === 'pending') ? 'unassigned' : job.cvat_state === 'in progress' ? 'doing' : 'waiting'
+      return !(job.qc2?.auditor && job.qc2.result === 'pending')
+        ? 'unassigned'
+        : job.cvat_state === 'in progress'
+          ? 'doing'
+          : 'waiting'
     default:
       return null
   }

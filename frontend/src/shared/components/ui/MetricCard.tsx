@@ -21,11 +21,19 @@ export default function MetricCard({ metric, label, suffix = '' }: { metric: Met
       <span className="flex items-center gap-1 text-sm text-tertiary">
         {label}
         <Tooltip title={metric.formula} placement="top">
-          <TooltipTrigger className="text-fg-quaternary" aria-label="Công thức"><HelpCircle className="size-4" /></TooltipTrigger>
+          <TooltipTrigger className="text-fg-quaternary" aria-label="Công thức">
+            <HelpCircle className="size-4" />
+          </TooltipTrigger>
         </Tooltip>
       </span>
-      {metric.status === 'pending_definition' && <span className="w-max rounded-md bg-secondary px-1.5 py-0.5 text-xs text-tertiary">Chưa chốt công thức</span>}
-      {metric.status === 'provisional' && <span className="w-max rounded-md bg-brand-primary_alt px-1.5 py-0.5 text-xs text-brand-secondary">Tạm tính</span>}
+      {metric.status === 'pending_definition' && (
+        <span className="w-max rounded-md bg-secondary px-1.5 py-0.5 text-xs text-tertiary">Chưa chốt công thức</span>
+      )}
+      {metric.status === 'provisional' && (
+        <span className="w-max rounded-md bg-brand-primary_alt px-1.5 py-0.5 text-xs text-brand-secondary">
+          Tạm tính
+        </span>
+      )}
     </div>
   )
 }

@@ -10,7 +10,13 @@ import type { Batch } from '../types'
 const NO_TEAM = 0
 
 /** Đặt deadline và team phụ trách cho một Task (model Batch). Tên task lấy từ CVAT, không sửa ở đây. */
-export function TaskEditDialog({ projectId, teams, task, onClose, onDone }: {
+export function TaskEditDialog({
+  projectId,
+  teams,
+  task,
+  onClose,
+  onDone,
+}: {
   projectId: number
   teams: Team[]
   task: Batch
@@ -27,16 +33,30 @@ export function TaskEditDialog({ projectId, teams, task, onClose, onDone }: {
   }
 
   return (
-    <FormDialog isOpen title="Deadline & team phụ trách" description={`${task.dataset_name} / ${task.name}`}
-      onClose={onClose} onSubmit={submit} pending={pending}>
+    <FormDialog
+      isOpen
+      title="Deadline & team phụ trách"
+      description={`${task.dataset_name} / ${task.name}`}
+      onClose={onClose}
+      onSubmit={submit}
+      pending={pending}>
       <label className="flex flex-col gap-1.5">
         <span className="text-sm font-medium text-secondary">Deadline</span>
-        <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)}
-          className="rounded-lg bg-primary px-3.5 py-2.5 text-md text-primary shadow-xs ring-1 ring-primary outline-none ring-inset focus:ring-2 focus:ring-brand" />
-        <span className="text-sm text-tertiary">Mọi job chưa xong của task nhận deadline này. Để trống = bỏ deadline.</span>
+        <input
+          type="datetime-local"
+          value={deadline}
+          onChange={(e) => setDeadline(e.target.value)}
+          className="rounded-lg bg-primary px-3.5 py-2.5 text-md text-primary shadow-xs ring-1 ring-primary outline-none ring-inset focus:ring-2 focus:ring-brand"
+        />
+        <span className="text-sm text-tertiary">
+          Mọi job chưa xong của task nhận deadline này. Để trống = bỏ deadline.
+        </span>
       </label>
-      <Select label="Team phụ trách" items={[{ id: NO_TEAM, label: 'Chưa giao' }, ...teams.map((t) => ({ id: t.id, label: t.name }))]}
-        selectedKey={team} onSelectionChange={(k) => setTeam(Number(k))}>
+      <Select
+        label="Team phụ trách"
+        items={[{ id: NO_TEAM, label: 'Chưa giao' }, ...teams.map((t) => ({ id: t.id, label: t.name }))]}
+        selectedKey={team}
+        onSelectionChange={(k) => setTeam(Number(k))}>
         {(item) => <Select.Item id={item.id} label={item.label} />}
       </Select>
     </FormDialog>

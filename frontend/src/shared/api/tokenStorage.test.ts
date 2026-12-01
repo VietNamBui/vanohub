@@ -68,4 +68,3 @@ describe('tokenStorage', () => {
     expect(() => tokenStorage.clear()).not.toThrow()
   })
 })
-

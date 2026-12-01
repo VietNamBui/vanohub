@@ -2,7 +2,10 @@
 
 export function initials(name: string | null | undefined) {
   // Tên tiếng Việt: lấy chữ cái đầu của TÊN (từ cuối). Bỏ qua từ là số ("User 01" → "U").
-  const words = (name ?? '').trim().split(/\s+/).filter((w) => /\p{L}/u.test(w[0] ?? ''))
+  const words = (name ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => /\p{L}/u.test(w[0] ?? ''))
   if (words.length === 0) return (name ?? '?').trim()[0]?.toUpperCase() ?? '?'
   return words[words.length - 1][0].toUpperCase()
 }
@@ -89,4 +92,4 @@ export function percent(part: number, whole: number) {
 
 /** Phần trăm hiển thị kiểu Việt Nam ("94,4%"); chưa có số liệu → "—". */
 export const pctText = (v: number | null | undefined) =>
-  (v === null || v === undefined ? '—' : `${v.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`)
+  v === null || v === undefined ? '—' : `${v.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`

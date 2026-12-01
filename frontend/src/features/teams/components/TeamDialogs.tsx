@@ -6,7 +6,15 @@ import type { SelectItemType } from '@/components/base/select/select-shared'
 import FormDialog from '../../../shared/components/ui/FormDialog'
 import { useAction } from '../../../shared/hooks/useAction'
 import type { Member } from '../../projects/types'
-import { addTeamMember, createTeam, deleteTeam, removeTeamMember, setMemberCapacity, transferMember, updateTeam } from '../api'
+import {
+  addTeamMember,
+  createTeam,
+  deleteTeam,
+  removeTeamMember,
+  setMemberCapacity,
+  transferMember,
+  updateTeam,
+} from '../api'
 import type { Team, TeamMember } from '../types'
 
 export type TeamDialogState =
@@ -52,7 +60,11 @@ export default function TeamDialogs({ state, ...props }: Props) {
 
 type DialogProps = Omit<Props, 'state'>
 
-const memberItem = (m: Member): SelectItemType => ({ id: m.user.id, label: m.user.full_name, supportingText: m.user.username })
+const memberItem = (m: Member): SelectItemType => ({
+  id: m.user.id,
+  label: m.user.full_name,
+  supportingText: m.user.username,
+})
 
 function TeamFormDialog({ projectId, onClose, onDone, team }: DialogProps & { team?: Team }) {
   const [name, setName] = useState(team?.name ?? '')
@@ -92,11 +104,15 @@ function AddMemberDialog({ projectId, teams, members, onClose, onDone, teamId }:
       description="Người đã thuộc team khác phải dùng Điều chuyển."
       onClose={onClose}
       onSubmit={submit}
-      pending={pending}
-    >
+      pending={pending}>
       {teamId == null && (
-        <Select label="Team" isRequired placeholder="Chọn team" items={teams.map((t) => ({ id: t.id, label: t.name }))}
-          selectedKey={team} onSelectionChange={(key) => setTeam(Number(key))}>
+        <Select
+          label="Team"
+          isRequired
+          placeholder="Chọn team"
+          items={teams.map((t) => ({ id: t.id, label: t.name }))}
+          selectedKey={team}
+          onSelectionChange={(key) => setTeam(Number(key))}>
           {(item) => <Select.Item id={item.id} label={item.label} />}
         </Select>
       )}
@@ -107,22 +123,32 @@ function AddMemberDialog({ projectId, teams, members, onClose, onDone, teamId }:
         isDisabled={!unassigned.length}
         items={unassigned.map(memberItem)}
         selectedKey={user}
-        onSelectionChange={(key) => setUser(Number(key))}
-      >
+        onSelectionChange={(key) => setUser(Number(key))}>
         {(item) => <Select.Item id={item.id} label={item.label} supportingText={item.supportingText} />}
       </Select>
     </FormDialog>
   )
 }
 
-function TransferDialog({ projectId, teams, members, onClose, onDone, userId, fromTeamId }: DialogProps & { userId: number; fromTeamId?: number }) {
+function TransferDialog({
+  projectId,
+  teams,
+  members,
+  onClose,
+  onDone,
+  userId,
+  fromTeamId,
+}: DialogProps & { userId: number; fromTeamId?: number }) {
   const [toTeam, setToTeam] = useState<number | null>(null)
   const { run, pending } = useAction()
   const member = members.find((m) => m.user.id === userId)
 
   async function submit() {
     if (toTeam == null) return
-    const ok = await run(() => transferMember(projectId, userId, toTeam), fromTeamId ? 'Đã điều chuyển' : 'Đã xếp vào team')
+    const ok = await run(
+      () => transferMember(projectId, userId, toTeam),
+      fromTeamId ? 'Đã điều chuyển' : 'Đã xếp vào team',
+    )
     if (ok) onDone()
   }
 
@@ -130,21 +156,32 @@ function TransferDialog({ projectId, teams, members, onClose, onDone, userId, fr
     <FormDialog
       isOpen
       title={fromTeamId ? 'Điều chuyển sang team khác' : 'Xếp vào team'}
-      description={member && `${member.user.full_name}${member.team ? ` · đang ở ${member.team.name}` : ' · chưa có team'}`}
+      description={
+        member && `${member.user.full_name}${member.team ? ` · đang ở ${member.team.name}` : ' · chưa có team'}`
+      }
       onClose={onClose}
       onSubmit={submit}
-      pending={pending}
-    >
-      <Select label="Team đích" isRequired placeholder="Chọn team"
+      pending={pending}>
+      <Select
+        label="Team đích"
+        isRequired
+        placeholder="Chọn team"
         items={teams.filter((t) => t.id !== fromTeamId).map((t) => ({ id: t.id, label: t.name }))}
-        selectedKey={toTeam} onSelectionChange={(key) => setToTeam(Number(key))}>
+        selectedKey={toTeam}
+        onSelectionChange={(key) => setToTeam(Number(key))}>
         {(item) => <Select.Item id={item.id} label={item.label} />}
       </Select>
     </FormDialog>
   )
 }
 
-function CapacityDialog({ projectId, onClose, onDone, team, member }: DialogProps & { team: Team; member: TeamMember }) {
+function CapacityDialog({
+  projectId,
+  onClose,
+  onDone,
+  team,
+  member,
+}: DialogProps & { team: Team; member: TeamMember }) {
   const [capacity, setCapacity] = useState(member.capacity)
   const { run, pending } = useAction()
 
@@ -154,9 +191,22 @@ function CapacityDialog({ projectId, onClose, onDone, team, member }: DialogProp
   }
 
   return (
-    <FormDialog isOpen title="Sửa sức chứa" description={member.user.full_name} onClose={onClose} onSubmit={submit} pending={pending}>
-      <InputNumber label="Sức chứa" hint="Số job tối đa người này giữ cùng lúc." minValue={1} maxValue={100} autoFocus
-        value={capacity} onChange={(v) => setCapacity(Number.isNaN(v) ? member.capacity : v)} />
+    <FormDialog
+      isOpen
+      title="Sửa sức chứa"
+      description={member.user.full_name}
+      onClose={onClose}
+      onSubmit={submit}
+      pending={pending}>
+      <InputNumber
+        label="Sức chứa"
+        hint="Số job tối đa người này giữ cùng lúc."
+        minValue={1}
+        maxValue={100}
+        autoFocus
+        value={capacity}
+        onChange={(v) => setCapacity(Number.isNaN(v) ? member.capacity : v)}
+      />
     </FormDialog>
   )
 }

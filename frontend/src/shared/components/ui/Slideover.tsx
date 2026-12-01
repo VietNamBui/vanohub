@@ -35,8 +35,7 @@ export default function Slideover({
           state.isEntering && 'duration-200 ease-out animate-in fade-in',
           state.isExiting && 'duration-150 ease-in animate-out fade-out',
         )
-      }
-    >
+      }>
       <AriaModal
         className={(state) =>
           cx(
@@ -45,12 +44,10 @@ export default function Slideover({
             state.isEntering && 'duration-200 ease-out animate-in slide-in-from-right',
             state.isExiting && 'duration-150 ease-in animate-out slide-out-to-right',
           )
-        }
-      >
+        }>
         <AriaDialog
           aria-label={typeof title === 'string' && title ? title : 'Chi tiết'}
-          className="flex h-full flex-col outline-hidden"
-        >
+          className="flex h-full flex-col outline-hidden">
           <header className="flex flex-wrap items-center justify-between gap-3 border-b border-secondary px-6 py-4">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <h2 className="truncate text-lg font-semibold text-primary">{title}</h2>
@@ -61,9 +58,7 @@ export default function Slideover({
 
           <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
 
-          {footer != null && (
-            <footer className="border-t border-secondary bg-primary px-6 py-4">{footer}</footer>
-          )}
+          {footer != null && <footer className="border-t border-secondary bg-primary px-6 py-4">{footer}</footer>}
         </AriaDialog>
       </AriaModal>
     </AriaModalOverlay>

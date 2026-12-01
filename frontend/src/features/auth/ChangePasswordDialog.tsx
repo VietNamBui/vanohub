@@ -37,17 +37,44 @@ export default function ChangePasswordDialog({ onClose }: { onClose: () => void 
       submitLabel={done ? 'Đóng' : 'Đổi mật khẩu'}
       onClose={onClose}
       onSubmit={submit}
-      pending={pending}
-    >
+      pending={pending}>
       {done ? (
-        <p role="status" className="text-sm text-secondary">Đã đổi mật khẩu. Lần đăng nhập sau dùng mật khẩu mới.</p>
+        <p role="status" className="text-sm text-secondary">
+          Đã đổi mật khẩu. Lần đăng nhập sau dùng mật khẩu mới.
+        </p>
       ) : (
         <>
-          <Input label="Mật khẩu hiện tại" type="password" autoComplete="current-password" isRequired value={current} onChange={setCurrent} autoFocus />
-          <Input label="Mật khẩu mới" type="password" autoComplete="new-password" isRequired value={next} onChange={setNext}
-            hint="Ít nhất 8 ký tự, không toàn số, không quá giống tên tài khoản." />
-          <Input label="Nhập lại mật khẩu mới" type="password" autoComplete="new-password" isRequired value={confirm} onChange={setConfirm} />
-          {error && <p role="alert" className="text-sm text-error-primary">{error}</p>}
+          <Input
+            label="Mật khẩu hiện tại"
+            type="password"
+            autoComplete="current-password"
+            isRequired
+            value={current}
+            onChange={setCurrent}
+            autoFocus
+          />
+          <Input
+            label="Mật khẩu mới"
+            type="password"
+            autoComplete="new-password"
+            isRequired
+            value={next}
+            onChange={setNext}
+            hint="Ít nhất 8 ký tự, không toàn số, không quá giống tên tài khoản."
+          />
+          <Input
+            label="Nhập lại mật khẩu mới"
+            type="password"
+            autoComplete="new-password"
+            isRequired
+            value={confirm}
+            onChange={setConfirm}
+          />
+          {error && (
+            <p role="alert" className="text-sm text-error-primary">
+              {error}
+            </p>
+          )}
         </>
       )}
     </FormDialog>

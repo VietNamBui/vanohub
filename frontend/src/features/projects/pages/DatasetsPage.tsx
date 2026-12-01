@@ -53,8 +53,8 @@ export default function DatasetsPage() {
         <div>
           <h1 className="text-display-xs font-semibold text-primary">Projects</h1>
           <p className="mt-1 text-sm text-tertiary">
-            Các project trong organization <span className="font-medium text-secondary">{org.name}</span> trên CVAT.
-            Tạo project và task trên CVAT; bấm Đồng bộ để cập nhật.
+            Các project trong organization <span className="font-medium text-secondary">{org.name}</span> trên CVAT. Tạo
+            project và task trên CVAT; bấm Đồng bộ để cập nhật.
           </p>
         </div>
         {canManage && linked && <CvatSyncButton projectId={projectId} onDone={reload} />}
@@ -70,17 +70,31 @@ export default function DatasetsPage() {
         <div className="flex flex-wrap items-center gap-3 border-b border-secondary p-4">
           <Tabs selectedKey={status} onSelectionChange={(k) => setStatus(String(k))} className="w-auto">
             <Tabs.List type="button-gray" size="sm" aria-label="Lọc theo trạng thái">
-              {TABS.map((t) => <Tabs.Item key={t.id} id={t.id} label={t.label} />)}
+              {TABS.map((t) => (
+                <Tabs.Item key={t.id} id={t.id} label={t.label} />
+              ))}
             </Tabs.List>
           </Tabs>
-          <Input className="min-w-48 flex-1" size="sm" icon={SearchLg} aria-label="Tìm project" placeholder="Tìm project" value={search} onChange={setSearch} />
+          <Input
+            className="min-w-48 flex-1"
+            size="sm"
+            icon={SearchLg}
+            aria-label="Tìm project"
+            placeholder="Tìm project"
+            value={search}
+            onChange={setSearch}
+          />
         </div>
         {error != null ? (
           <PageState kind="error" description={getErrorMessage(error)} onRetry={retry} />
         ) : isLoading && !data ? (
           <PageState kind="loading" />
         ) : rows.length === 0 ? (
-          <PageState kind="empty" title="Chưa có project" description={linked ? 'Bấm "Đồng bộ CVAT" để kéo project từ CVAT về.' : undefined} />
+          <PageState
+            kind="empty"
+            title="Chưa có project"
+            description={linked ? 'Bấm "Đồng bộ CVAT" để kéo project từ CVAT về.' : undefined}
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
@@ -103,19 +117,30 @@ export default function DatasetsPage() {
                     <Fragment key={d.id}>
                       <tr className="border-t border-secondary">
                         <td className="pl-3">
-                          <button type="button" aria-label={expanded ? 'Ẩn bộ nhãn' : 'Xem bộ nhãn'} aria-expanded={expanded}
+                          <button
+                            type="button"
+                            aria-label={expanded ? 'Ẩn bộ nhãn' : 'Xem bộ nhãn'}
+                            aria-expanded={expanded}
                             onClick={() => setOpen(expanded ? null : d.id)}
                             className="rounded-md p-1 text-fg-quaternary hover:bg-primary_hover">
                             {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
                           </button>
                         </td>
                         <td className="px-3 py-3">
-                          <Link to={`../batches?dataset=${d.id}`} relative="path" className="font-medium text-primary hover:underline">{d.name}</Link>
+                          <Link
+                            to={`../batches?dataset=${d.id}`}
+                            relative="path"
+                            className="font-medium text-primary hover:underline">
+                            {d.name}
+                          </Link>
                           {d.cvat_project_id && (
                             <div className="text-xs text-tertiary">
                               CVAT project #{d.cvat_project_id}
                               {cvatBase && (
-                                <a href={`${cvatBase}/projects/${d.cvat_project_id}`} target="_blank" rel="noreferrer"
+                                <a
+                                  href={`${cvatBase}/projects/${d.cvat_project_id}`}
+                                  target="_blank"
+                                  rel="noreferrer"
                                   className="ml-1.5 inline-flex items-center gap-0.5 text-brand-secondary hover:underline">
                                   Mở <LinkExternal01 className="size-3" />
                                 </a>
@@ -124,21 +149,34 @@ export default function DatasetsPage() {
                           )}
                         </td>
                         <td className="px-3 py-3 text-right tabular-nums">
-                          <Link to={`../batches?dataset=${d.id}`} relative="path" className="hover:underline">{d.task_count}</Link>
+                          <Link to={`../batches?dataset=${d.id}`} relative="path" className="hover:underline">
+                            {d.task_count}
+                          </Link>
                         </td>
                         <td className="px-3 py-3">
                           <div className="flex w-44 items-center gap-3">
                             <ProgressBarBase value={percent} />
-                            <span className="w-16 text-right text-xs text-tertiary tabular-nums">{d.done_count}/{d.job_count}</span>
+                            <span className="w-16 text-right text-xs text-tertiary tabular-nums">
+                              {d.done_count}/{d.job_count}
+                            </span>
                           </div>
                         </td>
-                        <td className="px-3 py-3"><DataStatusBadge status={d.status} /></td>
+                        <td className="px-3 py-3">
+                          <DataStatusBadge status={d.status} />
+                        </td>
                         <td className="px-3 py-3 whitespace-nowrap">{formatDateTime(d.last_synced_at)}</td>
                         <td className="px-5 py-3 text-right">
                           {canManage && d.status !== 'delivered' && (
-                            <Button size="sm" color="link-gray" iconLeading={d.status === 'active' ? Lock01 : LockUnlocked01}
-                              onPress={async () => (await run(() => setDatasetLock(projectId, d.id, d.status === 'active'),
-                                d.status === 'active' ? 'Đã khoá project' : 'Đã mở khoá')) && reload()}>
+                            <Button
+                              size="sm"
+                              color="link-gray"
+                              iconLeading={d.status === 'active' ? Lock01 : LockUnlocked01}
+                              onPress={async () =>
+                                (await run(
+                                  () => setDatasetLock(projectId, d.id, d.status === 'active'),
+                                  d.status === 'active' ? 'Đã khoá project' : 'Đã mở khoá',
+                                )) && reload()
+                              }>
                               {d.status === 'active' ? 'Khoá' : 'Mở khoá'}
                             </Button>
                           )}
@@ -147,7 +185,9 @@ export default function DatasetsPage() {
                       {expanded && (
                         <tr className="bg-secondary">
                           <td />
-                          <td colSpan={6} className="px-3 pb-4"><Labels projectId={projectId} datasetId={d.id} /></td>
+                          <td colSpan={6} className="px-3 pb-4">
+                            <Labels projectId={projectId} datasetId={d.id} />
+                          </td>
                         </tr>
                       )}
                     </Fragment>
@@ -164,24 +204,31 @@ export default function DatasetsPage() {
 
 /** Bộ nhãn đặt trên CVAT project — chỉ xem. */
 function Labels({ projectId, datasetId }: { projectId: number; datasetId: number }) {
-  const { data, isLoading } = useRequest(`dataset-labels:${projectId}:${datasetId}`, () => getDatasetLabels(projectId, datasetId))
+  const { data, isLoading } = useRequest(`dataset-labels:${projectId}:${datasetId}`, () =>
+    getDatasetLabels(projectId, datasetId),
+  )
   return (
     <div>
       <p className="mb-2 text-xs font-semibold text-tertiary">Bộ nhãn (đặt trên CVAT project, chỉ xem)</p>
-      {isLoading ? <p className="text-sm text-tertiary">Đang tải…</p>
-        : data?.detail ? <p className="text-sm text-warning-primary">Không đọc được nhãn từ CVAT: {data.detail}</p>
-          : !data?.labels.length ? <p className="text-sm text-tertiary">Project chưa có nhãn.</p>
-            : (
-              <ul className="flex flex-wrap gap-2">
-                {data.labels.map((l) => (
-                  <li key={l.id} className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2 py-1 text-sm text-secondary ring-1 ring-secondary ring-inset">
-                    <span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: l.color || '#98a2b3' }} />
-                    {l.name}
-                    {l.type && l.type !== 'any' && <span className="text-xs text-quaternary">{l.type}</span>}
-                  </li>
-                ))}
-              </ul>
-            )}
+      {isLoading ? (
+        <p className="text-sm text-tertiary">Đang tải…</p>
+      ) : data?.detail ? (
+        <p className="text-sm text-warning-primary">Không đọc được nhãn từ CVAT: {data.detail}</p>
+      ) : !data?.labels.length ? (
+        <p className="text-sm text-tertiary">Project chưa có nhãn.</p>
+      ) : (
+        <ul className="flex flex-wrap gap-2">
+          {data.labels.map((l) => (
+            <li
+              key={l.id}
+              className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2 py-1 text-sm text-secondary ring-1 ring-secondary ring-inset">
+              <span aria-hidden className="size-2.5 rounded-full" style={{ backgroundColor: l.color || '#98a2b3' }} />
+              {l.name}
+              {l.type && l.type !== 'any' && <span className="text-xs text-quaternary">{l.type}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

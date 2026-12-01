@@ -63,8 +63,7 @@ function QuickSearchPalette({ onClose }: { onClose: () => void }) {
       className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]"
       role="dialog"
       aria-modal="true"
-      aria-label="Tìm kiếm nhanh"
-    >
+      aria-label="Tìm kiếm nhanh">
       <div className="fixed inset-0 bg-overlay/50 backdrop-blur-[2px]" onClick={onClose} />
 
       <div className="relative z-10 flex w-full max-w-160 flex-col overflow-hidden rounded-xl border border-secondary bg-primary shadow-2xl">
@@ -83,8 +82,7 @@ function QuickSearchPalette({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={onClose}
-            className="shrink-0 cursor-pointer rounded border border-secondary bg-secondary px-2 py-0.5 text-xs font-medium text-tertiary transition hover:bg-primary_hover hover:text-secondary"
-          >
+            className="shrink-0 cursor-pointer rounded border border-secondary bg-secondary px-2 py-0.5 text-xs font-medium text-tertiary transition hover:bg-primary_hover hover:text-secondary">
             Esc
           </button>
         </div>
@@ -107,8 +105,7 @@ function QuickSearchPalette({ onClose }: { onClose: () => void }) {
                     className={cx(
                       'flex w-full cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition',
                       safeActiveIndex === idx ? 'bg-active text-primary' : 'text-secondary hover:bg-primary_hover',
-                    )}
-                  >
+                    )}>
                     <CheckCircle className="size-4 text-fg-tertiary" />
                     <span>{page.label}</span>
                   </button>

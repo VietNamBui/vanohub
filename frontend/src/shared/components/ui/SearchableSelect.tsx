@@ -71,8 +71,7 @@ export default function SearchableSelect<T extends SearchableOption>({
           'relative flex w-full items-center rounded-lg bg-primary shadow-xs ring-1 ring-primary transition duration-100 ease-linear ring-inset',
           isOpen && 'ring-2 ring-brand',
           isDisabled && 'cursor-not-allowed opacity-50',
-        )}
-      >
+        )}>
         <AriaDialogTrigger isOpen={isOpen} onOpenChange={(next) => !isDisabled && setIsOpen(next)}>
           <AriaButton
             isDisabled={isDisabled}
@@ -81,8 +80,7 @@ export default function SearchableSelect<T extends SearchableOption>({
               'flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 text-left outline-hidden disabled:cursor-not-allowed',
               size === 'sm' ? 'py-2 pr-2.5 pl-3 text-sm' : 'px-3 py-2 text-md',
               showClear && 'pr-1',
-            )}
-          >
+            )}>
             <span className={cx('truncate', selectedItem ? 'font-medium text-primary' : 'text-placeholder')}>
               {selectedItem ? selectedItem.label : placeholder}
             </span>
@@ -105,8 +103,7 @@ export default function SearchableSelect<T extends SearchableOption>({
                 state.isExiting && 'duration-100 ease-in animate-out fade-out slide-out-to-top-0.5',
                 popoverClassName,
               )
-            }
-          >
+            }>
             <AriaDialog aria-label={ariaLabel ?? label ?? placeholder} className="outline-hidden">
               {isOpen && (
                 <SearchablePopoverBody
@@ -137,8 +134,7 @@ export default function SearchableSelect<T extends SearchableOption>({
               onSelectionChange(null)
               setIsOpen(false)
             }}
-            className="mr-2 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary"
-          >
+            className="mr-2 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded text-fg-quaternary transition hover:bg-primary_hover hover:text-fg-secondary">
             <XClose className="size-3.5" aria-hidden="true" />
           </button>
         )}
@@ -191,8 +187,7 @@ function SearchablePopoverBody<T extends SearchableOption>({
             type="button"
             aria-label="Xoá từ khoá tìm kiếm"
             onClick={() => setQuery('')}
-            className="cursor-pointer rounded p-0.5 text-fg-quaternary hover:bg-primary_hover hover:text-fg-secondary"
-          >
+            className="cursor-pointer rounded p-0.5 text-fg-quaternary hover:bg-primary_hover hover:text-fg-secondary">
             <XClose className="size-3.5" aria-hidden="true" />
           </button>
         )}
@@ -221,23 +216,20 @@ function SearchablePopoverBody<T extends SearchableOption>({
             const matched = rows.find((r) => r.id === first)?.item
             onSelect(matched ? matched.id : (first as string | number))
           }}
-          className="max-h-60 overflow-y-auto py-1 outline-hidden"
-        >
+          className="max-h-60 overflow-y-auto py-1 outline-hidden">
           {(row) => (
             <AriaListBoxItem
               id={row.id}
               textValue={row.label}
               isDisabled={row.isDisabled}
-              className="px-1.5 py-px outline-hidden"
-            >
+              className="px-1.5 py-px outline-hidden">
               {({ isFocused, isHovered, isSelected, isDisabled }) => (
                 <div
                   className={cx(
                     'flex cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-sm select-none',
                     (isFocused || isHovered || isSelected) && 'bg-primary_hover',
                     isDisabled && 'cursor-not-allowed opacity-50',
-                  )}
-                >
+                  )}>
                   <div className="min-w-0 flex-1">
                     {row.isClear || !row.item ? (
                       <span className="text-tertiary">{row.label}</span>

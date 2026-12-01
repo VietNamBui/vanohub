@@ -103,8 +103,7 @@ export default function SupportCenterDrawer({ open, projectId, onClose }: Props)
                   <button
                     type="button"
                     onClick={() => setExpanded(isOpen ? null : item.id)}
-                    className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-secondary transition hover:bg-primary_hover"
-                  >
+                    className="flex w-full cursor-pointer items-center justify-between gap-3 px-4 py-3 text-left text-sm font-medium text-secondary transition hover:bg-primary_hover">
                     <span>{item.q}</span>
                     {isOpen ? (
                       <ChevronDown className="size-4 shrink-0 text-fg-tertiary" />
@@ -136,14 +135,14 @@ export default function SupportCenterDrawer({ open, projectId, onClose }: Props)
                 onPress={() => {
                   onClose()
                   navigate(`/projects/${projectId}/guidelines`)
-                }}
-              >
+                }}>
                 Mở hướng dẫn gán nhãn
               </Button>
             )}
 
             <p className="text-sm text-tertiary">
-              Vẫn cần hỗ trợ? Liên hệ <span className="font-semibold text-primary">Project Manager</span> phụ trách organization.
+              Vẫn cần hỗ trợ? Liên hệ <span className="font-semibold text-primary">Project Manager</span> phụ trách
+              organization.
             </p>
 
             <Button color="primary" size="md" className="w-full justify-center" onPress={onClose}>

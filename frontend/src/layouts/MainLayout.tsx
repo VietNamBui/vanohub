@@ -28,10 +28,16 @@ export default function MainLayout() {
     <Layout style={{ minHeight: '100vh' }}>
       <Layout.Header
         style={{
-          display: 'flex', alignItems: 'center', gap: 16, padding: '0 20px',
-          background: '#fff', borderBottom: '1px solid #f0f0f0', position: 'sticky', top: 0, zIndex: 10,
-        }}
-      >
+          display: 'flex',
+          alignItems: 'center',
+          gap: 16,
+          padding: '0 20px',
+          background: '#fff',
+          borderBottom: '1px solid #f0f0f0',
+          position: 'sticky',
+          top: 0,
+          zIndex: 10,
+        }}>
         <Link to="/projects" style={{ fontSize: 18, fontWeight: 700, color: 'inherit', width: 196 }}>
           Vanohub
         </Link>
@@ -43,12 +49,16 @@ export default function MainLayout() {
             menu={{
               items: [
                 { key: 'projects', label: <Link to="/projects">Organization của tôi</Link> },
-                { key: 'password', icon: <KeyOutlined />, label: 'Đổi mật khẩu', onClick: () => setChangingPassword(true) },
+                {
+                  key: 'password',
+                  icon: <KeyOutlined />,
+                  label: 'Đổi mật khẩu',
+                  onClick: () => setChangingPassword(true),
+                },
                 { type: 'divider' },
                 { key: 'logout', icon: <LogoutOutlined />, label: 'Đăng xuất', onClick: logout },
               ],
-            }}
-          >
+            }}>
             <Space style={{ cursor: 'pointer' }}>
               <Avatar size="small" icon={<UserOutlined />} />
               {displayName}

@@ -29,8 +29,9 @@ import { listAlerts, searchOrg, type Alert, type AlertKind, type SearchResult } 
 
 const POPOVER = `rounded-2xl border border-[#ECEBEC] bg-white shadow-lg outline-none ${POPOVER_ANIM}`
 /** Phản hồi khi rê / bấm nút trên thanh trên cùng: nổi nhẹ, lún khi bấm, vòng sáng khi menu đang mở. */
-const TRIGGER_FX = 'transition-all duration-150 ease-out hover:-translate-y-px hover:shadow-md pressed:translate-y-0 pressed:scale-95 '
-  + 'focus-visible:ring-2 focus-visible:ring-[#1570EF] aria-expanded:ring-2 aria-expanded:ring-[#B2CCFF] aria-expanded:shadow-md'
+const TRIGGER_FX =
+  'transition-all duration-150 ease-out hover:-translate-y-px hover:shadow-md pressed:translate-y-0 pressed:scale-95 ' +
+  'focus-visible:ring-2 focus-visible:ring-[#1570EF] aria-expanded:ring-2 aria-expanded:ring-[#B2CCFF] aria-expanded:shadow-md'
 
 // ------------------------------------------------------------------ Chọn Organization
 
@@ -41,8 +42,14 @@ export function OrgSwitcher({ current }: { current: ProjectDetail }) {
   const { data: orgs } = useRequest('orgs', listProjects)
   return (
     <DialogTrigger>
-      <AriaButton className={cx('flex h-11 items-center gap-2 rounded-full border border-[#ECEBEC] bg-white px-3 text-[15px] font-semibold text-[#141414] outline-none hover:bg-[#F7F7F7]', TRIGGER_FX)}>
-        <span className="flex size-6 items-center justify-center rounded-md bg-[#1570EF] text-white"><Cube01 className="size-4" /></span>
+      <AriaButton
+        className={cx(
+          'flex h-11 items-center gap-2 rounded-full border border-[#ECEBEC] bg-white px-3 text-[15px] font-semibold text-[#141414] outline-none hover:bg-[#F7F7F7]',
+          TRIGGER_FX,
+        )}>
+        <span className="flex size-6 items-center justify-center rounded-md bg-[#1570EF] text-white">
+          <Cube01 className="size-4" />
+        </span>
         <span className="max-w-[220px] truncate">Org: {current.name}</span>
         <ChevronDown className="size-4" />
       </AriaButton>
@@ -51,10 +58,20 @@ export function OrgSwitcher({ current }: { current: ProjectDetail }) {
           {({ close }) => (
             <>
               {(orgs ?? []).map((org, i) => (
-                <button key={org.id} type="button"
-                        onClick={() => { close(); navigate(`/projects/${org.id}`) }}
-                        className={cx('flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-[#F7F7F7]', org.id === current.id && 'bg-[#EAF2FD]')}>
-                  <span className={cx('flex size-10 items-center justify-center rounded-xl', ORG_ICON_TONES[i % 3])}><Cube01 className="size-5" /></span>
+                <button
+                  key={org.id}
+                  type="button"
+                  onClick={() => {
+                    close()
+                    navigate(`/projects/${org.id}`)
+                  }}
+                  className={cx(
+                    'flex w-full items-center gap-3 rounded-xl p-3 text-left hover:bg-[#F7F7F7]',
+                    org.id === current.id && 'bg-[#EAF2FD]',
+                  )}>
+                  <span className={cx('flex size-10 items-center justify-center rounded-xl', ORG_ICON_TONES[i % 3])}>
+                    <Cube01 className="size-5" />
+                  </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold text-[#141414]">{org.name}</span>
                     <span className="block truncate text-sm text-[#6B6B6B]">
@@ -65,7 +82,10 @@ export function OrgSwitcher({ current }: { current: ProjectDetail }) {
                 </button>
               ))}
               <div className="my-1 border-t border-[#ECEBEC]" />
-              <Link to={`/projects/${current.id}/config/general`} onClick={close} className="flex items-center gap-3 rounded-xl p-3 text-[#141414]! hover:bg-[#F7F7F7]">
+              <Link
+                to={`/projects/${current.id}/config/general`}
+                onClick={close}
+                className="flex items-center gap-3 rounded-xl p-3 text-[#141414]! hover:bg-[#F7F7F7]">
                 <Sliders04 className="size-5" /> Quản lý Organization
               </Link>
             </>
@@ -99,36 +119,65 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
     setTerm('')
     navigate(`/projects/${orgId}/${path}`)
   }
-  const empty = result && !result.projects.length && !result.tasks.length && !result.jobs.length && !result.members.length
+  const empty =
+    result && !result.projects.length && !result.tasks.length && !result.jobs.length && !result.members.length
 
   return (
     <div className="relative hidden md:block">
       <div className="flex h-11 w-[260px] items-center gap-2 rounded-full border border-[#ECEBEC] bg-white px-4 lg:w-[300px]">
         <input
           value={term}
-          onChange={(e) => { setTerm(e.target.value); setOpen(true) }}
+          onChange={(e) => {
+            setTerm(e.target.value)
+            setOpen(true)
+          }}
           onFocus={() => setOpen(true)}
           onBlur={() => setTimeout(() => setOpen(false), 150)}
-          onKeyDown={(e) => { if (e.key === 'Escape') setOpen(false) }}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setOpen(false)
+          }}
           placeholder={mine ? 'Tìm job, task…' : 'Tìm job, task, nhân sự…'}
           className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-[#A3A3A3]"
         />
         <SearchLg className="size-4 text-[#6B6B6B]" />
       </div>
       {open && term.trim() && result && (
-        <div className={cx(POPOVER, 'absolute right-0 top-12 z-40 w-[340px] p-2 animate-in fade-in slide-in-from-top-1 duration-150')}>
+        <div
+          className={cx(
+            POPOVER,
+            'absolute right-0 top-12 z-40 w-[340px] p-2 animate-in fade-in slide-in-from-top-1 duration-150',
+          )}>
           {empty && <p className="p-3 text-sm text-[#6B6B6B]">Không tìm thấy kết quả.</p>}
           <SearchGroup title="Project">
-            {result.projects.map((r) => <SearchItem key={r.id} onClick={() => go(`data/tasks?project=${r.id}`)}>{r.name}</SearchItem>)}
+            {result.projects.map((r) => (
+              <SearchItem key={r.id} onClick={() => go(`data/tasks?project=${r.id}`)}>
+                {r.name}
+              </SearchItem>
+            ))}
           </SearchGroup>
           <SearchGroup title="Task">
-            {result.tasks.map((r) => <SearchItem key={r.id} sub={r.dataset_name} onClick={() => go(`data/jobs?task=${r.id}`)}>{r.name}</SearchItem>)}
+            {result.tasks.map((r) => (
+              <SearchItem key={r.id} sub={r.dataset_name} onClick={() => go(`data/jobs?task=${r.id}`)}>
+                {r.name}
+              </SearchItem>
+            ))}
           </SearchGroup>
           <SearchGroup title="Job">
-            {result.jobs.map((r) => <SearchItem key={r.id} sub={r.task_name} onClick={() => go(r.path ?? (mine ? `anno/jobs?job=${r.id}` : `data/jobs?task=${r.task}&job=${r.id}`))}>{r.code}</SearchItem>)}
+            {result.jobs.map((r) => (
+              <SearchItem
+                key={r.id}
+                sub={r.task_name}
+                onClick={() => go(r.path ?? (mine ? `anno/jobs?job=${r.id}` : `data/jobs?task=${r.task}&job=${r.id}`))}>
+                {r.code}
+              </SearchItem>
+            ))}
           </SearchGroup>
           <SearchGroup title="Nhân sự">
-            {result.members.map((r) => <SearchItem key={r.id} sub={`@${r.username}`} onClick={() => go(`people/members?user=${r.id}`)}>{r.full_name}</SearchItem>)}
+            {result.members.map((r) => (
+              <SearchItem key={r.id} sub={`@${r.username}`} onClick={() => go(`people/members?user=${r.id}`)}>
+                {r.full_name}
+              </SearchItem>
+            ))}
           </SearchGroup>
         </div>
       )}
@@ -148,8 +197,11 @@ function SearchGroup({ title, children }: { title: string; children: ReactNode[]
 
 function SearchItem({ children, sub, onClick }: { children: ReactNode; sub?: string; onClick: () => void }) {
   return (
-    <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={onClick}
-            className="flex w-full items-baseline gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[#F7F7F7]">
+    <button
+      type="button"
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className="flex w-full items-baseline gap-2 rounded-lg px-3 py-2 text-left text-sm hover:bg-[#F7F7F7]">
       <span className="font-semibold text-[#141414]">{children}</span>
       {sub && <span className="truncate text-xs text-[#6B6B6B]">{sub}</span>}
     </button>
@@ -184,15 +236,24 @@ function loadRead(userId: number, orgId: number): Set<string> {
 function alertPath(alert: Alert) {
   const link = alert.link
   switch (link.type) {
-    case 'job': return `data/jobs?task=${link.task}&job=${link.id}`
-    case 'task': return `data/jobs?task=${link.id}`
-    case 'queue': return link.tab === 'done' ? 'data/jobs?stage=done' : 'data/jobs?stage=qc2&status=unassigned'
-    case 'audit': return `quality/audits/${link.id}`
-    case 'cvat': return 'config/cvat'
-    case 'member': return `people/members?user=${link.id}`
-    case 'my_job': return `anno/jobs?job=${link.id}`
-    case 'qc1_job': return `qc1/queue?job=${link.id}`
-    case 'qc2_audit': return `qc2/audits/${link.id}${link.sample ? `?sample=${link.sample}` : ''}`
+    case 'job':
+      return `data/jobs?task=${link.task}&job=${link.id}`
+    case 'task':
+      return `data/jobs?task=${link.id}`
+    case 'queue':
+      return link.tab === 'done' ? 'data/jobs?stage=done' : 'data/jobs?stage=qc2&status=unassigned'
+    case 'audit':
+      return `quality/audits/${link.id}`
+    case 'cvat':
+      return 'config/cvat'
+    case 'member':
+      return `people/members?user=${link.id}`
+    case 'my_job':
+      return `anno/jobs?job=${link.id}`
+    case 'qc1_job':
+      return `qc1/queue?job=${link.id}`
+    case 'qc2_audit':
+      return `qc2/audits/${link.id}${link.sample ? `?sample=${link.sample}` : ''}`
   }
 }
 
@@ -221,15 +282,24 @@ export function AlertsBell({ orgId }: { orgId: number }) {
     setRead(next)
     try {
       localStorage.setItem(readKey(userId, orgId), JSON.stringify([...next].slice(-500)))
-    } catch { /* trình duyệt chặn lưu → chỉ nhớ trong phiên */ }
+    } catch {
+      /* trình duyệt chặn lưu → chỉ nhớ trong phiên */
+    }
   }
   const shown = tab === 'all' ? alerts : unread
 
   return (
     <DialogTrigger>
-      <AriaButton aria-label="Thông báo" className={cx('relative flex size-11 items-center justify-center rounded-full border border-[#ECEBEC] bg-white outline-none hover:bg-[#F7F7F7]', TRIGGER_FX)}>
+      <AriaButton
+        aria-label="Thông báo"
+        className={cx(
+          'relative flex size-11 items-center justify-center rounded-full border border-[#ECEBEC] bg-white outline-none hover:bg-[#F7F7F7]',
+          TRIGGER_FX,
+        )}>
         <Bell01 className="size-5" />
-        {unread.length > 0 && <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-[#C11574] ring-2 ring-white" />}
+        {unread.length > 0 && (
+          <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-[#C11574] ring-2 ring-white" />
+        )}
       </AriaButton>
       <Popover placement="bottom end" className={cx(POPOVER, 'w-[420px] max-w-[calc(100vw-24px)]')}>
         <Dialog className="outline-none" aria-label="Thông báo">
@@ -237,26 +307,53 @@ export function AlertsBell({ orgId }: { orgId: number }) {
             <>
               <div className="flex items-center justify-between px-5 pt-4">
                 <h3 className="text-xl font-bold">Thông báo</h3>
-                <button type="button" className="text-sm font-semibold text-[#1570EF]" onClick={() => save(new Set([...read, ...alerts.map((a) => a.key)]))}>
+                <button
+                  type="button"
+                  className="text-sm font-semibold text-[#1570EF]"
+                  onClick={() => save(new Set([...read, ...alerts.map((a) => a.key)]))}>
                   Đánh dấu đã đọc
                 </button>
               </div>
               <div className="flex gap-5 border-b border-[#ECEBEC] px-5 pt-3">
                 {(['all', 'unread'] as const).map((key) => (
-                  <button key={key} type="button" onClick={() => setTab(key)}
-                          className={cx('-mb-px flex items-center gap-1.5 border-b-2 pb-2 text-sm', tab === key ? 'border-[#1570EF] font-semibold text-[#1570EF]' : 'border-transparent text-[#3D3D3D]')}>
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTab(key)}
+                    className={cx(
+                      '-mb-px flex items-center gap-1.5 border-b-2 pb-2 text-sm',
+                      tab === key
+                        ? 'border-[#1570EF] font-semibold text-[#1570EF]'
+                        : 'border-transparent text-[#3D3D3D]',
+                    )}>
                     {key === 'all' ? 'Tất cả' : 'Chưa đọc'}
-                    {key === 'unread' && unread.length > 0 && <span className="rounded-full bg-[#F0EBFD] px-1.5 text-xs font-semibold text-[#3E1C96]">{unread.length}</span>}
+                    {key === 'unread' && unread.length > 0 && (
+                      <span className="rounded-full bg-[#F0EBFD] px-1.5 text-xs font-semibold text-[#3E1C96]">
+                        {unread.length}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
               <div className="max-h-[440px] overflow-y-auto">
                 {shown.length === 0 && <p className="p-6 text-center text-sm text-[#6B6B6B]">Không có thông báo.</p>}
                 {shown.map((alert) => (
-                  <button key={alert.key} type="button"
-                          onClick={() => { save(new Set([...read, alert.key])); close(); navigate(`/projects/${orgId}/${alertPath(alert)}`) }}
-                          className="flex w-full items-start gap-3 border-b border-[#F1F0F1] px-5 py-3.5 text-left hover:bg-[#FAFAFA]">
-                    <span className={cx('flex size-10 shrink-0 items-center justify-center rounded-full', ALERT_STYLE[alert.kind].tone)}>{ALERT_STYLE[alert.kind].icon}</span>
+                  <button
+                    key={alert.key}
+                    type="button"
+                    onClick={() => {
+                      save(new Set([...read, alert.key]))
+                      close()
+                      navigate(`/projects/${orgId}/${alertPath(alert)}`)
+                    }}
+                    className="flex w-full items-start gap-3 border-b border-[#F1F0F1] px-5 py-3.5 text-left hover:bg-[#FAFAFA]">
+                    <span
+                      className={cx(
+                        'flex size-10 shrink-0 items-center justify-center rounded-full',
+                        ALERT_STYLE[alert.kind].tone,
+                      )}>
+                      {ALERT_STYLE[alert.kind].icon}
+                    </span>
                     <span className="min-w-0 flex-1">
                       <span className="block font-semibold text-[#141414]">{alert.title}</span>
                       <span className="mt-0.5 flex justify-between gap-2 text-sm text-[#6B6B6B]">
@@ -284,14 +381,20 @@ export function UserMenu({ project, onChangePassword }: { project: ProjectDetail
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const name = [user?.first_name, user?.last_name].filter(Boolean).join(' ') || user?.username || ''
-  const mainRole = ['project_manager', 'qc2', 'qc1', 'annotator'].find((r) => project.my_roles.includes(r as never)) ?? 'annotator'
+  const mainRole =
+    ['project_manager', 'qc2', 'qc1', 'annotator'].find((r) => project.my_roles.includes(r as never)) ?? 'annotator'
   const short = ROLE_SHORT[mainRole]
   // Avatar: PM giữ chữ "PM" như thiết kế; người khác dùng chữ cái đầu của tên (vd. "MA").
   const badge = mainRole === 'project_manager' ? short : initials(name)
 
   return (
     <DialogTrigger>
-      <AriaButton aria-label="Tài khoản" className={cx('relative flex size-11 items-center justify-center rounded-full bg-[#1570EF] text-sm font-bold text-white outline-none hover:bg-[#175CD3]', TRIGGER_FX)}>
+      <AriaButton
+        aria-label="Tài khoản"
+        className={cx(
+          'relative flex size-11 items-center justify-center rounded-full bg-[#1570EF] text-sm font-bold text-white outline-none hover:bg-[#175CD3]',
+          TRIGGER_FX,
+        )}>
         {badge}
         <span className="absolute bottom-0.5 right-0.5 size-2.5 rounded-full bg-[#17B26A] ring-2 ring-white" />
       </AriaButton>
@@ -300,17 +403,37 @@ export function UserMenu({ project, onChangePassword }: { project: ProjectDetail
           {({ close }) => (
             <>
               <div className="flex items-center gap-3 p-3">
-                <span className="flex size-10 items-center justify-center rounded-full bg-[#EAF2FD] text-sm font-bold text-[#1570EF]">{badge}</span>
+                <span className="flex size-10 items-center justify-center rounded-full bg-[#EAF2FD] text-sm font-bold text-[#1570EF]">
+                  {badge}
+                </span>
                 <span className="min-w-0">
                   <span className="block truncate font-semibold">{name}</span>
-                  <span className="block truncate text-sm text-[#6B6B6B]">@{user?.username} · {short}</span>
+                  <span className="block truncate text-sm text-[#6B6B6B]">
+                    @{user?.username} · {short}
+                  </span>
                 </span>
               </div>
               <div className="my-1 border-t border-[#ECEBEC]" />
-              <MenuRow icon={<User01 className="size-5" />} onClick={() => { close(); navigate(`/projects/${project.id}/settings`) }}>Hồ sơ</MenuRow>
-              <MenuRow icon={<Settings01 className="size-5" />} onClick={() => { close(); onChangePassword() }}>Đổi mật khẩu</MenuRow>
+              <MenuRow
+                icon={<User01 className="size-5" />}
+                onClick={() => {
+                  close()
+                  navigate(`/projects/${project.id}/settings`)
+                }}>
+                Hồ sơ
+              </MenuRow>
+              <MenuRow
+                icon={<Settings01 className="size-5" />}
+                onClick={() => {
+                  close()
+                  onChangePassword()
+                }}>
+                Đổi mật khẩu
+              </MenuRow>
               <div className="my-1 border-t border-[#ECEBEC]" />
-              <MenuRow icon={<LogOut01 className="size-5" />} onClick={logout}>Đăng xuất</MenuRow>
+              <MenuRow icon={<LogOut01 className="size-5" />} onClick={logout}>
+                Đăng xuất
+              </MenuRow>
             </>
           )}
         </Dialog>
@@ -321,9 +444,12 @@ export function UserMenu({ project, onChangePassword }: { project: ProjectDetail
 
 function MenuRow({ icon, children, onClick }: { icon: ReactNode; children: ReactNode; onClick: () => void }) {
   return (
-    <button type="button" onClick={onClick}
-            className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[#141414] outline-none transition-all duration-150 hover:bg-[#F2F4F7] focus-visible:bg-[#F2F4F7] active:scale-[0.98] active:bg-[#EAF2FD] [&>svg]:transition-colors hover:[&>svg]:text-[#1570EF]">
-      {icon}{children}
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-[#141414] outline-none transition-all duration-150 hover:bg-[#F2F4F7] focus-visible:bg-[#F2F4F7] active:scale-[0.98] active:bg-[#EAF2FD] [&>svg]:transition-colors hover:[&>svg]:text-[#1570EF]">
+      {icon}
+      {children}
     </button>
   )
 }

@@ -22,8 +22,13 @@ export function useMemberDirectory(orgId: number) {
   const [directory, setDirectory] = useState<Map<number, OrgMember> | null>(null)
   useEffect(() => {
     let alive = true
-    load(orgId).then((map) => alive && setDirectory(map), () => undefined)
-    return () => { alive = false }
+    load(orgId).then(
+      (map) => alive && setDirectory(map),
+      () => undefined,
+    )
+    return () => {
+      alive = false
+    }
   }, [orgId])
   return directory
 }

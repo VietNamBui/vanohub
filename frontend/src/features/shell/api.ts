@@ -1,6 +1,16 @@
 import { apiClient } from '../../shared/api/client'
 
-export type AlertKind = 'overdue' | 'due_soon' | 'rework' | 'ready' | 'audit' | 'audit_fail' | 'overload' | 'new_task' | 'cvat_unlinked' | 'assigned'
+export type AlertKind =
+  | 'overdue'
+  | 'due_soon'
+  | 'rework'
+  | 'ready'
+  | 'audit'
+  | 'audit_fail'
+  | 'overload'
+  | 'new_task'
+  | 'cvat_unlinked'
+  | 'assigned'
 
 export interface Alert {
   key: string
@@ -9,7 +19,13 @@ export interface Alert {
   subtitle: string
   at: string
   /** my_job = job của chính Anno (mở ở "Job của tôi"). */
-  link: { type: 'job' | 'task' | 'queue' | 'audit' | 'member' | 'cvat' | 'my_job' | 'qc1_job' | 'qc2_audit'; id?: number; task?: number; tab?: string; sample?: number }
+  link: {
+    type: 'job' | 'task' | 'queue' | 'audit' | 'member' | 'cvat' | 'my_job' | 'qc1_job' | 'qc2_audit'
+    id?: number
+    task?: number
+    tab?: string
+    sample?: number
+  }
 }
 
 export interface SearchResult {

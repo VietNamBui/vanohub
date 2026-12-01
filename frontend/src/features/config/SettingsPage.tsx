@@ -5,7 +5,19 @@ import { getErrorMessage } from '../../shared/api/errors'
 import { useAction } from '../../shared/hooks/useAction'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { dayMonthTime, initials } from '../../shared/ui/format'
-import { Badge, Button, Card, ErrorBox, Field, Input, Loading, Notice, PageHeader, Segmented, Toggle } from '../../shared/ui/primitives'
+import {
+  Badge,
+  Button,
+  Card,
+  ErrorBox,
+  Field,
+  Input,
+  Loading,
+  Notice,
+  PageHeader,
+  Segmented,
+  Toggle,
+} from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
 import { changePassword } from '../auth/api'
 import { useAuth } from '../auth/useAuth'
@@ -22,13 +34,26 @@ export default function SettingsPage() {
   const [params, setParams] = useSearchParams()
   const tab: Tab = params.get('tab') === 'cvat' ? 'cvat' : 'profile'
   const tabs = (
-    <Segmented<Tab> value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })}
-                    options={[{ value: 'profile', label: 'Hồ sơ' }, { value: 'cvat', label: 'Liên kết CVAT' }]} />
+    <Segmented<Tab>
+      value={tab}
+      onChange={(t) => setParams({ tab: t }, { replace: true })}
+      options={[
+        { value: 'profile', label: 'Hồ sơ' },
+        { value: 'cvat', label: 'Liên kết CVAT' },
+      ]}
+    />
   )
   return (
     <>
       <PageHeader title="Cài đặt" />
-      {tab === 'profile' ? <ProfileTab tabs={tabs} /> : <><div className="mb-4">{tabs}</div><CvatTab /></>}
+      {tab === 'profile' ? (
+        <ProfileTab tabs={tabs} />
+      ) : (
+        <>
+          <div className="mb-4">{tabs}</div>
+          <CvatTab />
+        </>
+      )}
     </>
   )
 }
@@ -48,8 +73,16 @@ function ProfileTab({ tabs }: { tabs: React.ReactNode }) {
   const short = isManager ? 'PM' : initials(name || user?.username)
 
   async function save() {
-    const ok = await run(() => updateProfile({ first_name: name.trim(), last_name: '', email: email.trim(), notify_prefs: { progress, email_digest: digest } }),
-      pw.current || pw.next ? undefined : 'Đã lưu hồ sơ')
+    const ok = await run(
+      () =>
+        updateProfile({
+          first_name: name.trim(),
+          last_name: '',
+          email: email.trim(),
+          notify_prefs: { progress, email_digest: digest },
+        }),
+      pw.current || pw.next ? undefined : 'Đã lưu hồ sơ',
+    )
     if (!ok) return
     if (pw.current || pw.next || pw.confirm) {
       if (pw.next !== pw.confirm) return setPwError('Mật khẩu nhập lại không khớp.')
@@ -67,52 +100,117 @@ function ProfileTab({ tabs }: { tabs: React.ReactNode }) {
 
   return (
     <>
-    <div className="mb-4 flex items-center justify-between gap-3">
-      {tabs}
-      <Button variant="primary" onClick={save} disabled={pending}>Lưu thay đổi</Button>
-    </div>
-    <div className="grid gap-3 xl:grid-cols-2">
-      <Card title="Hồ sơ">
-        <div className="flex items-center gap-3 border-b border-[#ECEBEC] pb-4">
-          <span className="flex size-14 items-center justify-center rounded-full bg-[#EAF2FD] text-xl font-bold text-[#1570EF]">{short}</span>
-          <span><b className="block text-lg">{name || user?.username}</b><span className="text-sm text-[#6B6B6B]">@{user?.username}</span></span>
-        </div>
-        <div className="mt-4 space-y-4">
-          <Field label={<span className="font-normal">Họ và tên</span>}><Input value={name} onChange={(e) => setName(e.target.value)} className="bg-[#F4F3F4]" /></Field>
-          <Field label={<span className="font-normal">Email</span>}><Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="bg-[#F4F3F4]" /></Field>
-          <div className="grid grid-cols-2 gap-4 pt-2 text-sm">
-            <div><p className="mb-1 text-[#6B6B6B]">Vị trí</p><span className="flex gap-1">{project.my_roles.map((r) => <Badge key={r} tone="blue">{ROLE_SHORT[r]}</Badge>)}</span></div>
-            <div><p className="mb-1 text-[#6B6B6B]">Organization</p><p>{project.name}</p></div>
-          </div>
-        </div>
-      </Card>
-      <div className="space-y-3">
-        <Card title="Thông báo">
-          {isManager
-            ? <Row title="Tiến độ công việc" sub="Nhận tin khi Task trễ hạn hoặc audit hoàn tất." checked={progress} onChange={setProgress} />
-            : <Row title="Giao job và trả về" sub="Nhận tin khi có Job mới hoặc cần sửa." checked={progress} onChange={setProgress} />}
-          <Row title="Tóm tắt qua email" sub="Nhận bản tổng hợp hoạt động mỗi ngày." checked={digest} onChange={setDigest} />
-        </Card>
-        <Card title="Bảo mật">
-          <div className="space-y-3">
-            {([['current', 'Mật khẩu hiện tại', 'Nhập mật khẩu hiện tại'], ['next', 'Mật khẩu mới', 'Nhập mật khẩu mới'], ['confirm', 'Xác nhận mật khẩu mới', 'Nhập lại mật khẩu mới']] as const).map(([k, l, ph]) => (
-              <Field key={k} label={<span className="font-normal">{l}</span>}>
-                <Input type="password" value={pw[k]} placeholder={ph} onChange={(e) => setPw({ ...pw, [k]: e.target.value })} className="bg-[#F4F3F4]" />
-              </Field>
-            ))}
-            {pwError && <Notice tone="pink">{pwError}</Notice>}
-          </div>
-        </Card>
+      <div className="mb-4 flex items-center justify-between gap-3">
+        {tabs}
+        <Button variant="primary" onClick={save} disabled={pending}>
+          Lưu thay đổi
+        </Button>
       </div>
-    </div>
+      <div className="grid gap-3 xl:grid-cols-2">
+        <Card title="Hồ sơ">
+          <div className="flex items-center gap-3 border-b border-[#ECEBEC] pb-4">
+            <span className="flex size-14 items-center justify-center rounded-full bg-[#EAF2FD] text-xl font-bold text-[#1570EF]">
+              {short}
+            </span>
+            <span>
+              <b className="block text-lg">{name || user?.username}</b>
+              <span className="text-sm text-[#6B6B6B]">@{user?.username}</span>
+            </span>
+          </div>
+          <div className="mt-4 space-y-4">
+            <Field label={<span className="font-normal">Họ và tên</span>}>
+              <Input value={name} onChange={(e) => setName(e.target.value)} className="bg-[#F4F3F4]" />
+            </Field>
+            <Field label={<span className="font-normal">Email</span>}>
+              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} className="bg-[#F4F3F4]" />
+            </Field>
+            <div className="grid grid-cols-2 gap-4 pt-2 text-sm">
+              <div>
+                <p className="mb-1 text-[#6B6B6B]">Vị trí</p>
+                <span className="flex gap-1">
+                  {project.my_roles.map((r) => (
+                    <Badge key={r} tone="blue">
+                      {ROLE_SHORT[r]}
+                    </Badge>
+                  ))}
+                </span>
+              </div>
+              <div>
+                <p className="mb-1 text-[#6B6B6B]">Organization</p>
+                <p>{project.name}</p>
+              </div>
+            </div>
+          </div>
+        </Card>
+        <div className="space-y-3">
+          <Card title="Thông báo">
+            {isManager ? (
+              <Row
+                title="Tiến độ công việc"
+                sub="Nhận tin khi Task trễ hạn hoặc audit hoàn tất."
+                checked={progress}
+                onChange={setProgress}
+              />
+            ) : (
+              <Row
+                title="Giao job và trả về"
+                sub="Nhận tin khi có Job mới hoặc cần sửa."
+                checked={progress}
+                onChange={setProgress}
+              />
+            )}
+            <Row
+              title="Tóm tắt qua email"
+              sub="Nhận bản tổng hợp hoạt động mỗi ngày."
+              checked={digest}
+              onChange={setDigest}
+            />
+          </Card>
+          <Card title="Bảo mật">
+            <div className="space-y-3">
+              {(
+                [
+                  ['current', 'Mật khẩu hiện tại', 'Nhập mật khẩu hiện tại'],
+                  ['next', 'Mật khẩu mới', 'Nhập mật khẩu mới'],
+                  ['confirm', 'Xác nhận mật khẩu mới', 'Nhập lại mật khẩu mới'],
+                ] as const
+              ).map(([k, l, ph]) => (
+                <Field key={k} label={<span className="font-normal">{l}</span>}>
+                  <Input
+                    type="password"
+                    value={pw[k]}
+                    placeholder={ph}
+                    onChange={(e) => setPw({ ...pw, [k]: e.target.value })}
+                    className="bg-[#F4F3F4]"
+                  />
+                </Field>
+              ))}
+              {pwError && <Notice tone="pink">{pwError}</Notice>}
+            </div>
+          </Card>
+        </div>
+      </div>
     </>
   )
 }
 
-function Row({ title, sub, checked, onChange }: { title: string; sub: string; checked: boolean; onChange: (v: boolean) => void }) {
+function Row({
+  title,
+  sub,
+  checked,
+  onChange,
+}: {
+  title: string
+  sub: string
+  checked: boolean
+  onChange: (v: boolean) => void
+}) {
   return (
     <div className="flex items-center justify-between gap-4 border-b border-[#ECEBEC] py-3 last:border-0">
-      <span><b className="block font-medium">{title}</b><span className="text-sm text-[#6B6B6B]">{sub}</span></span>
+      <span>
+        <b className="block font-medium">{title}</b>
+        <span className="text-sm text-[#6B6B6B]">{sub}</span>
+      </span>
       <Toggle label={title} checked={checked} onChange={onChange} />
     </div>
   )
@@ -147,64 +245,146 @@ function CvatTab() {
     <div className="space-y-3">
       <Card>
         <div className="flex flex-wrap items-center gap-4">
-          <span className="flex size-12 items-center justify-center rounded-full bg-[#F0EBFD] font-bold text-[#3E1C96]">{initials}</span>
-          {data.linked ? <Link01 className="size-5 text-[#17B26A]" /> : <LinkBroken01 className="size-5 text-[#6B6B6B]" />}
-          <span className="flex size-12 items-center justify-center rounded-xl bg-black text-xs font-bold text-white">CVAT</span>
+          <span className="flex size-12 items-center justify-center rounded-full bg-[#F0EBFD] font-bold text-[#3E1C96]">
+            {initials}
+          </span>
+          {data.linked ? (
+            <Link01 className="size-5 text-[#17B26A]" />
+          ) : (
+            <LinkBroken01 className="size-5 text-[#6B6B6B]" />
+          )}
+          <span className="flex size-12 items-center justify-center rounded-xl bg-black text-xs font-bold text-white">
+            CVAT
+          </span>
           <div className="min-w-0 flex-1">
-            <p className="flex items-center gap-2 font-semibold">Tài khoản CVAT {data.linked ? <Badge tone="green" dot>Đã liên kết</Badge> : <Badge tone="gray">Chưa liên kết</Badge>}</p>
+            <p className="flex items-center gap-2 font-semibold">
+              Tài khoản CVAT{' '}
+              {data.linked ? (
+                <Badge tone="green" dot>
+                  Đã liên kết
+                </Badge>
+              ) : (
+                <Badge tone="gray">Chưa liên kết</Badge>
+              )}
+            </p>
             <p className="text-sm text-[#6B6B6B]">
-              Tài khoản VanoHub @{user?.username} {data.linked ? `đã liên kết với tài khoản CVAT ${data.cvat_username}.` : 'chưa được liên kết với tài khoản CVAT nào.'}
+              Tài khoản VanoHub @{user?.username}{' '}
+              {data.linked
+                ? `đã liên kết với tài khoản CVAT ${data.cvat_username}.`
+                : 'chưa được liên kết với tài khoản CVAT nào.'}
             </p>
           </div>
           {data.linked && (
-            <Button variant="danger" disabled={pending} onClick={async () => {
-              if (window.confirm('Huỷ liên kết? Job bạn đang giữ sẽ không còn hiện trên CVAT cho tới khi liên kết lại.')) after(await run(unlinkCvat, 'Đã huỷ liên kết'))
-            }}>Huỷ liên kết</Button>
+            <Button
+              variant="danger"
+              disabled={pending}
+              onClick={async () => {
+                if (
+                  window.confirm('Huỷ liên kết? Job bạn đang giữ sẽ không còn hiện trên CVAT cho tới khi liên kết lại.')
+                )
+                  after(await run(unlinkCvat, 'Đã huỷ liên kết'))
+              }}>
+              Huỷ liên kết
+            </Button>
           )}
         </div>
         {data.linked && (
           <div className="mt-4 grid gap-4 border-t border-[#ECEBEC] pt-4 text-sm sm:grid-cols-3">
-            <div><p className="text-xs text-[#6B6B6B]">Tài khoản CVAT</p><b>{data.cvat_username}</b></div>
-            <div><p className="text-xs text-[#6B6B6B]">Máy chủ CVAT</p><p>{data.cvat_url}</p></div>
-            <div><p className="text-xs text-[#6B6B6B]">Liên kết lúc</p><p>{dayMonthTime(data.linked_at)}</p></div>
+            <div>
+              <p className="text-xs text-[#6B6B6B]">Tài khoản CVAT</p>
+              <b>{data.cvat_username}</b>
+            </div>
+            <div>
+              <p className="text-xs text-[#6B6B6B]">Máy chủ CVAT</p>
+              <p>{data.cvat_url}</p>
+            </div>
+            <div>
+              <p className="text-xs text-[#6B6B6B]">Liên kết lúc</p>
+              <p>{dayMonthTime(data.linked_at)}</p>
+            </div>
           </div>
         )}
       </Card>
       {!data.linked && (
-        <Card title={<div><h2 className="text-lg font-semibold">Liên kết tài khoản</h2><p className="text-sm text-[#6B6B6B]">Liên kết bằng API Token của CVAT — không cần nhập mật khẩu CVAT.</p></div>}
-              extra={<a href={data.cvat_url} target="_blank" rel="noreferrer" className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#E3E2E3] px-4 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]"><LinkExternal01 className="size-4" />Mở CVAT</a>}>
+        <Card
+          title={
+            <div>
+              <h2 className="text-lg font-semibold">Liên kết tài khoản</h2>
+              <p className="text-sm text-[#6B6B6B]">Liên kết bằng API Token của CVAT — không cần nhập mật khẩu CVAT.</p>
+            </div>
+          }
+          extra={
+            <a
+              href={data.cvat_url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-full border border-[#E3E2E3] px-4 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
+              <LinkExternal01 className="size-4" />
+              Mở CVAT
+            </a>
+          }>
           <ol className="space-y-4 border-t border-[#ECEBEC] pt-4">
             {[
               ['Đăng nhập CVAT', `Dùng đúng tài khoản bạn làm việc hằng ngày trên CVAT (${data.cvat_url}).`],
-              ['Tạo API Token', 'Bấm tên tài khoản (góc trên bên phải) → Profile → Security → Create API Token. Đặt hạn ngắn và copy ngay.'],
+              [
+                'Tạo API Token',
+                'Bấm tên tài khoản (góc trên bên phải) → Profile → Security → Create API Token. Đặt hạn ngắn và copy ngay.',
+              ],
               ['Dán token vào ô dưới', 'VanoHub kiểm tra token thuộc tài khoản CVAT nào rồi bỏ token đi.'],
             ].map(([title, sub], i) => (
               <li key={title} className="flex gap-3">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#EAF2FD] text-xs font-semibold text-[#1570EF]">{i + 1}</span>
-                <span><b className="block text-sm">{title}</b><span className="text-sm text-[#6B6B6B]">{sub}</span></span>
+                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[#EAF2FD] text-xs font-semibold text-[#1570EF]">
+                  {i + 1}
+                </span>
+                <span>
+                  <b className="block text-sm">{title}</b>
+                  <span className="text-sm text-[#6B6B6B]">{sub}</span>
+                </span>
               </li>
             ))}
           </ol>
           <div className="mt-5 flex gap-2">
             <span className="relative flex-1">
-              <Input type={show ? 'text' : 'password'} value={token} onChange={(e) => setToken(e.target.value)} placeholder="Dán API Token của CVAT" className="bg-[#F4F3F4] pr-10" />
-              <button type="button" aria-label={show ? 'Ẩn token' : 'Hiện token'} onClick={() => setShow(!show)} className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B6B6B]">
+              <Input
+                type={show ? 'text' : 'password'}
+                value={token}
+                onChange={(e) => setToken(e.target.value)}
+                placeholder="Dán API Token của CVAT"
+                className="bg-[#F4F3F4] pr-10"
+              />
+              <button
+                type="button"
+                aria-label={show ? 'Ẩn token' : 'Hiện token'}
+                onClick={() => setShow(!show)}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#6B6B6B]">
                 {show ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
               </button>
             </span>
-            <Button variant="primary" icon={<Link01 className="size-4" />} disabled={pending || !token.trim()}
-                    onClick={async () => after(await run(() => linkCvat(token.trim()), 'Đã liên kết CVAT'))}>Liên kết</Button>
+            <Button
+              variant="primary"
+              icon={<Link01 className="size-4" />}
+              disabled={pending || !token.trim()}
+              onClick={async () => after(await run(() => linkCvat(token.trim()), 'Đã liên kết CVAT'))}>
+              Liên kết
+            </Button>
           </div>
         </Card>
       )}
       {message && <Notice tone="orange">{message}</Notice>}
       <Card title="Vì sao cần liên kết">
         <ul className="space-y-2">
-          {BENEFITS.map((b) => <li key={b} className="flex gap-2 text-sm"><CheckCircle className="size-4 shrink-0 text-[#17B26A]" />{b}</li>)}
+          {BENEFITS.map((b) => (
+            <li key={b} className="flex gap-2 text-sm">
+              <CheckCircle className="size-4 shrink-0 text-[#17B26A]" />
+              {b}
+            </li>
+          ))}
         </ul>
-        <div className={cx('mt-4 flex gap-3 rounded-xl border border-[#ECEBEC] bg-[#F7F6F7] p-3 text-xs text-[#525252]')}>
+        <div
+          className={cx('mt-4 flex gap-3 rounded-xl border border-[#ECEBEC] bg-[#F7F6F7] p-3 text-xs text-[#525252]')}>
           <Shield01 className="size-4 shrink-0" />
-          VanoHub không lưu mật khẩu hay token CVAT của bạn — chỉ lưu tên tài khoản CVAT để biết giao job cho ai. Sau khi liên kết, bạn có thể xoá token trong CVAT và huỷ liên kết bất cứ lúc nào.
+          VanoHub không lưu mật khẩu hay token CVAT của bạn — chỉ lưu tên tài khoản CVAT để biết giao job cho ai. Sau
+          khi liên kết, bạn có thể xoá token trong CVAT và huỷ liên kết bất cứ lúc nào.
         </div>
       </Card>
     </div>

@@ -41,8 +41,7 @@ export function SyncCvatJobsButton({ onSynced }: { onSynced?: () => void }) {
       variant="secondary"
       icon={<RefreshCw01 className={cx('size-4', pending && 'animate-spin')} />}
       onClick={handleSync}
-      disabled={pending}
-    >
+      disabled={pending}>
       {pending ? 'Đang đồng bộ…' : 'Đồng bộ từ CVAT'}
     </Button>
   )
@@ -57,7 +56,11 @@ export function StateBadge({ state }: { state: string }) {
     completed: { tone: 'green', icon: <Check className="size-3" /> },
   }
   const item = map[state] ?? { tone: 'gray' as Tone, icon: null }
-  return <Badge tone={item.tone} icon={item.icon}>{state || '—'}</Badge>
+  return (
+    <Badge tone={item.tone} icon={item.icon}>
+      {state || '—'}
+    </Badge>
+  )
 }
 
 /** Stage của CVAT job (annotation / validation / acceptance). */
@@ -82,4 +85,3 @@ export function JobPeople({ job, size = 'sm' }: { job: Job; size?: 'sm' | 'md' }
     </span>
   )
 }
-

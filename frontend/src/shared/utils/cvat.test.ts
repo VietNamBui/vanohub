@@ -15,9 +15,7 @@ describe('cvat URL helpers', () => {
   })
 
   it('appends ?org=<slug> cleanly without duplicating existing org params', () => {
-    expect(appendCvatOrg('http://localhost:8080/projects/5', 'acme')).toBe(
-      'http://localhost:8080/projects/5?org=acme',
-    )
+    expect(appendCvatOrg('http://localhost:8080/projects/5', 'acme')).toBe('http://localhost:8080/projects/5?org=acme')
     expect(appendCvatOrg('http://localhost:8080/projects/5?org=existing', 'acme')).toBe(
       'http://localhost:8080/projects/5?org=existing',
     )
@@ -25,13 +23,9 @@ describe('cvat URL helpers', () => {
   })
 
   it('builds project and task URLs with optional ?org=<slug> and strips trailing slashes', () => {
-    expect(cvatProjectUrl('http://localhost:8080/', 900, 'acme')).toBe(
-      'http://localhost:8080/projects/900?org=acme',
-    )
+    expect(cvatProjectUrl('http://localhost:8080/', 900, 'acme')).toBe('http://localhost:8080/projects/900?org=acme')
     expect(cvatProjectUrl('http://localhost:8080', 900, null)).toBe('http://localhost:8080/projects/900')
-    expect(cvatTaskUrl('http://localhost:8080/', 55, 'acme-team')).toBe(
-      'http://localhost:8080/tasks/55?org=acme-team',
-    )
+    expect(cvatTaskUrl('http://localhost:8080/', 55, 'acme-team')).toBe('http://localhost:8080/tasks/55?org=acme-team')
     expect(cvatTaskUrl('', 55, 'acme')).toBe('')
   })
 })

@@ -22,19 +22,25 @@ export default function KpiCard({ position }: { position: KpiPosition }) {
   const data = useRequest(`${KEY[position]}:${orgId}`, () => LOAD[position](orgId), { refreshMs: ANNO_REFRESH_MS }).data
   if (!data) return null
   const { value, target, percent } = data.kpi_today
-  const unit = position === 'anno' ? data.unit ?? 'object' : 'Job'
+  const unit = position === 'anno' ? (data.unit ?? 'object') : 'Job'
   const diff = value - target
   return (
     <div className="mt-2 shrink-0 rounded-2xl bg-[#1570EF] p-4 text-white">
-      <div className="flex items-center justify-between text-sm font-semibold">KPI hôm nay <TrendUp01 className="size-4" /></div>
+      <div className="flex items-center justify-between text-sm font-semibold">
+        KPI hôm nay <TrendUp01 className="size-4" />
+      </div>
       <p className="mt-1 flex items-baseline gap-1.5">
         <b className="text-[28px] leading-tight">{formatNumber(value)}</b>
-        <span className="text-xs opacity-90">/ {formatNumber(target)} {unit}</span>
+        <span className="text-xs opacity-90">
+          / {formatNumber(target)} {unit}
+        </span>
       </p>
       <div className="mt-2 h-1 rounded-full bg-white/30">
         <div className="h-full rounded-full bg-white transition-all" style={{ width: `${Math.min(100, percent)}%` }} />
       </div>
-      <p className="mt-2 text-xs opacity-90">{percent}% · {diff >= 0 ? `vượt ${formatNumber(diff)}` : `còn ${formatNumber(-diff)}`}</p>
+      <p className="mt-2 text-xs opacity-90">
+        {percent}% · {diff >= 0 ? `vượt ${formatNumber(diff)}` : `còn ${formatNumber(-diff)}`}
+      </p>
     </div>
   )
 }

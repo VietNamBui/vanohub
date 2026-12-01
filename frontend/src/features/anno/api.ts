@@ -75,8 +75,19 @@ export interface AnnoDashboard {
   target: number
   /** Số lỗi sai: issue QC1 ghi trên CVAT vào job của mình (1 issue = 1 lỗi). */
   errors: {
-    days: number; total: number; open: number; resolved: number
-    recent: { id: number; job_id: number; code: string; frame: number; message: string; resolved: boolean; created_at: string }[]
+    days: number
+    total: number
+    open: number
+    resolved: number
+    recent: {
+      id: number
+      job_id: number
+      code: string
+      frame: number
+      message: string
+      resolved: boolean
+      created_at: string
+    }[]
   }
   fpy: {
     weeks: {
@@ -115,18 +126,27 @@ export interface AnnoDashboard {
     total: number
     fix: number
     doing: number
-    jobs: { id: number; code: string; bucket: JobBucket; deadline: string | null; is_overdue: boolean; status: string }[]
+    jobs: {
+      id: number
+      code: string
+      bucket: JobBucket
+      deadline: string | null
+      is_overdue: boolean
+      status: string
+    }[]
   }
 }
 
 const p = (orgId: number, path: string) => `/projects/${orgId}/my/${path}`
 
 export const listMyJobs = async (orgId: number) => (await apiClient.get<MyJobs>(p(orgId, 'jobs/'))).data
-export const getMyJob = async (orgId: number, jobId: number) => (await apiClient.get<MyJobDetail>(p(orgId, `jobs/${jobId}/`))).data
+export const getMyJob = async (orgId: number, jobId: number) =>
+  (await apiClient.get<MyJobDetail>(p(orgId, `jobs/${jobId}/`))).data
 /** "Mở CVAT": job new / bị trả về → in progress trên CVAT (CVAT không tự đổi khi mở). */
 /** Anno bật / tắt Auto QC cho job của mình. */
 export const setMyJobAutoQc = async (orgId: number, jobId: number, enabled: boolean) =>
   (await apiClient.post<AutoQc>(p(orgId, `jobs/${jobId}/auto-qc/`), { enabled })).data
 export const startMyJob = async (orgId: number, jobId: number) =>
   (await apiClient.post<{ cvat_state: string; status: string }>(p(orgId, `jobs/${jobId}/start/`))).data
-export const getAnnoDashboard = async (orgId: number) => (await apiClient.get<AnnoDashboard>(p(orgId, 'dashboard/'))).data
+export const getAnnoDashboard = async (orgId: number) =>
+  (await apiClient.get<AnnoDashboard>(p(orgId, 'dashboard/'))).data

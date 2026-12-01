@@ -7,7 +7,7 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import Toaster from './shared/ui/Toaster'
 import './index.css'
-import "./styles/globals.css";
+import './styles/globals.css'
 
 dayjs.locale('vi')
 

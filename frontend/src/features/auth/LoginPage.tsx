@@ -37,7 +37,9 @@ export default function LoginPage() {
     try {
       await login(username.trim(), password) // đăng nhập xong → nhánh "authenticated" ở trên tự chuyển trang
     } catch (err) {
-      setError(isAxiosError(err) && err.response?.status === 401 ? 'Sai tên đăng nhập hoặc mật khẩu.' : getErrorMessage(err))
+      setError(
+        isAxiosError(err) && err.response?.status === 401 ? 'Sai tên đăng nhập hoặc mật khẩu.' : getErrorMessage(err),
+      )
     } finally {
       setSubmitting(false)
     }
@@ -80,26 +82,34 @@ export default function LoginPage() {
                 <AriaButton
                   aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
                   onPress={() => setShowPassword((v) => !v)}
-                  className="absolute right-1.5 bottom-1.5 flex size-8 cursor-pointer items-center justify-center rounded-md text-fg-quaternary outline-focus-ring transition duration-100 hover:bg-primary_hover hover:text-fg-quaternary_hover focus-visible:outline-2"
-                >
+                  className="absolute right-1.5 bottom-1.5 flex size-8 cursor-pointer items-center justify-center rounded-md text-fg-quaternary outline-focus-ring transition duration-100 hover:bg-primary_hover hover:text-fg-quaternary_hover focus-visible:outline-2">
                   {showPassword ? <EyeOff className="size-4.5" /> : <Eye className="size-4.5" />}
                 </AriaButton>
               </div>
 
               {error && (
-                <div role="alert" className="flex items-start gap-3 rounded-xl bg-error-primary p-3.5 ring-1 ring-error_subtle ring-inset">
+                <div
+                  role="alert"
+                  className="flex items-start gap-3 rounded-xl bg-error-primary p-3.5 ring-1 ring-error_subtle ring-inset">
                   <AlertCircle className="mt-0.5 size-5 shrink-0 text-fg-error-primary" />
                   <p className="text-sm font-medium text-error-primary">{error}</p>
                 </div>
               )}
 
-              <Button type="submit" size="lg" className="mt-1 w-full" isLoading={submitting} showTextWhileLoading iconTrailing={ArrowRight}>
+              <Button
+                type="submit"
+                size="lg"
+                className="mt-1 w-full"
+                isLoading={submitting}
+                showTextWhileLoading
+                iconTrailing={ArrowRight}>
                 Đăng nhập
               </Button>
             </form>
 
             <p className="mt-8 text-center text-sm text-tertiary">
-              Chưa có tài khoản? Liên hệ <span className="font-semibold text-secondary">Project Manager</span> của bạn để được cấp quyền.
+              Chưa có tài khoản? Liên hệ <span className="font-semibold text-secondary">Project Manager</span> của bạn
+              để được cấp quyền.
             </p>
           </div>
         </div>
@@ -109,11 +119,19 @@ export default function LoginPage() {
 
       {/* Cột phải: thông điệp + hình minh hoạ dashboard (ẩn trên màn hình nhỏ) */}
       <aside className="relative hidden flex-1 overflow-hidden bg-brand-section lg:flex lg:flex-col">
-        <div aria-hidden className="pointer-events-none absolute -top-40 -right-40 size-[480px] rounded-full bg-brand-solid opacity-40 blur-3xl" />
-        <div aria-hidden className="pointer-events-none absolute -bottom-48 -left-32 size-[420px] rounded-full bg-brand-solid_hover opacity-30 blur-3xl" />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -top-40 -right-40 size-[480px] rounded-full bg-brand-solid opacity-40 blur-3xl"
+        />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute -bottom-48 -left-32 size-[420px] rounded-full bg-brand-solid_hover opacity-30 blur-3xl"
+        />
 
         <div className="relative px-16 pt-24 xl:px-24 xl:pt-32">
-          <p className="text-sm font-semibold tracking-wide text-tertiary_on-brand uppercase">Annotation Project Management</p>
+          <p className="text-sm font-semibold tracking-wide text-tertiary_on-brand uppercase">
+            Annotation Project Management
+          </p>
           <h2 className="mt-4 max-w-lg text-display-md font-semibold text-primary_on-brand">
             Điều phối toàn bộ luồng gán nhãn ở một nơi.
           </h2>
@@ -131,7 +149,14 @@ function Logo() {
       <svg viewBox="0 0 32 32" className="size-8 rounded-lg bg-brand-solid" aria-hidden>
         {/* Hình khối cuboid — gợi ý annotation 3D */}
         <path d="M16 7.5 24 12v8l-8 4.5L8 20v-8z" fill="none" stroke="white" strokeWidth="1.8" strokeLinejoin="round" />
-        <path d="M8 12l8 4.5 8-4.5M16 16.5v8" fill="none" stroke="white" strokeWidth="1.8" strokeLinejoin="round" opacity=".7" />
+        <path
+          d="M8 12l8 4.5 8-4.5M16 16.5v8"
+          fill="none"
+          stroke="white"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+          opacity=".7"
+        />
       </svg>
       <span className="text-lg font-semibold text-primary">VanoHub</span>
     </div>
@@ -164,7 +189,11 @@ function DashboardIllustration() {
           <div className="flex w-36 shrink-0 flex-col gap-2.5 rounded-xl bg-white/8 p-3">
             <div className="mb-1 h-3 w-20 rounded-full bg-white/50" />
             {[70, 55, 80, 60, 50, 65].map((w, i) => (
-              <div key={i} className={`h-2.5 rounded-full ${i === 1 ? 'bg-white/60' : 'bg-white/20'}`} style={{ width: `${w}%` }} />
+              <div
+                key={i}
+                className={`h-2.5 rounded-full ${i === 1 ? 'bg-white/60' : 'bg-white/20'}`}
+                style={{ width: `${w}%` }}
+              />
             ))}
           </div>
           {/* Nội dung */}
@@ -211,7 +240,9 @@ function DashboardIllustration() {
                 <div key={i} className="flex items-center gap-4 border-b border-white/10 py-2.5 last:border-0">
                   <div className="h-2.5 w-24 rounded-full bg-white/40" />
                   <div className="h-2.5 w-16 rounded-full bg-white/20" />
-                  <div className={`ml-auto h-5 w-16 rounded-full ${['bg-success-solid/70', 'bg-white/30', 'bg-warning-solid/70'][i]}`} />
+                  <div
+                    className={`ml-auto h-5 w-16 rounded-full ${['bg-success-solid/70', 'bg-white/30', 'bg-warning-solid/70'][i]}`}
+                  />
                 </div>
               ))}
             </div>
@@ -224,8 +255,18 @@ function DashboardIllustration() {
         <div className="h-2 w-16 rounded-full bg-white/40" />
         <svg viewBox="0 0 36 36" className="mx-auto mt-3 size-20 -rotate-90">
           <circle cx="18" cy="18" r="15" fill="none" stroke="white" strokeOpacity=".15" strokeWidth="4" />
-          <circle cx="18" cy="18" r="15" fill="none" stroke="white" strokeOpacity=".85" strokeWidth="4"
-            strokeDasharray="94.2" strokeDashoffset="18" strokeLinecap="round" />
+          <circle
+            cx="18"
+            cy="18"
+            r="15"
+            fill="none"
+            stroke="white"
+            strokeOpacity=".85"
+            strokeWidth="4"
+            strokeDasharray="94.2"
+            strokeDashoffset="18"
+            strokeLinecap="round"
+          />
         </svg>
         <div className="mx-auto mt-3 h-2 w-20 rounded-full bg-white/30" />
       </div>

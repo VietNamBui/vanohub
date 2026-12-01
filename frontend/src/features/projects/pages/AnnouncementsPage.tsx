@@ -34,8 +34,14 @@ export default function AnnouncementsPage() {
                   title={
                     <Space wrap>
                       <span>{a.sender?.full_name}</span>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>{formatDateTime(a.created_at)}</Typography.Text>
-                      {a.target_roles.length === 0 ? <Tag>Mọi vai trò</Tag> : a.target_roles.map((r) => <Tag key={r}>{ROLE_LABELS[r]}</Tag>)}
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {formatDateTime(a.created_at)}
+                      </Typography.Text>
+                      {a.target_roles.length === 0 ? (
+                        <Tag>Mọi vai trò</Tag>
+                      ) : (
+                        a.target_roles.map((r) => <Tag key={r}>{ROLE_LABELS[r]}</Tag>)
+                      )}
                       {a.target_team_name && <Tag color="blue">{a.target_team_name}</Tag>}
                     </Space>
                   }

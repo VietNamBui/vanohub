@@ -14,7 +14,12 @@ const COLORS = {
 } as const
 
 /** Trạng thái job (Untitled UI) + cờ phụ. Luôn có nhãn chữ, không chỉ dựa vào màu. */
-export default function JobStatusBadge({ status, escalated, overdue, locked }: {
+export default function JobStatusBadge({
+  status,
+  escalated,
+  overdue,
+  locked,
+}: {
   status: JobStatus
   escalated?: boolean
   overdue?: boolean
@@ -22,10 +27,24 @@ export default function JobStatusBadge({ status, escalated, overdue, locked }: {
 }) {
   return (
     <span className="inline-flex flex-wrap gap-1">
-      <Badge type="pill-color" size="sm" color={COLORS[status]}>{JOB_STATUS_LABELS[status]}</Badge>
-      {escalated && <Badge type="pill-color" size="sm" color="error">Escalated</Badge>}
-      {overdue && <Badge type="pill-color" size="sm" color="warning">Quá hạn</Badge>}
-      {locked && <Badge type="pill-color" size="sm" color="gray">Khoá</Badge>}
+      <Badge type="pill-color" size="sm" color={COLORS[status]}>
+        {JOB_STATUS_LABELS[status]}
+      </Badge>
+      {escalated && (
+        <Badge type="pill-color" size="sm" color="error">
+          Escalated
+        </Badge>
+      )}
+      {overdue && (
+        <Badge type="pill-color" size="sm" color="warning">
+          Quá hạn
+        </Badge>
+      )}
+      {locked && (
+        <Badge type="pill-color" size="sm" color="gray">
+          Khoá
+        </Badge>
+      )}
     </span>
   )
 }

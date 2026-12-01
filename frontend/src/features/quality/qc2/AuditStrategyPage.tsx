@@ -22,7 +22,9 @@ import type { AuditStrategy } from '../types'
 export default function AuditStrategyPage() {
   const { projectId } = useProject()
   const [version, setVersion] = useState(0)
-  const { data, error, isLoading, retry } = useRequest(`audit-strategy:${projectId}:${version}`, () => getAuditStrategy(projectId))
+  const { data, error, isLoading, retry } = useRequest(`audit-strategy:${projectId}:${version}`, () =>
+    getAuditStrategy(projectId),
+  )
 
   return (
     <div className="mx-auto flex max-w-5xl flex-col gap-5 p-4 md:p-6">
@@ -32,14 +34,23 @@ export default function AuditStrategyPage() {
           <p className="mt-1 text-sm text-tertiary">Mọi job qua QC1 đều được QC2 kiểm lại một phần frame.</p>
         </div>
         {data && !data.can_edit && (
-          <Badge type="pill-color" size="md" color="gray"><span className="flex items-center gap-1"><Lock01 className="size-3.5" />Chỉ xem</span></Badge>
+          <Badge type="pill-color" size="md" color="gray">
+            <span className="flex items-center gap-1">
+              <Lock01 className="size-3.5" />
+              Chỉ xem
+            </span>
+          </Badge>
         )}
       </header>
 
       {error != null ? (
-        <SectionCard><PageState kind="error" description={getErrorMessage(error)} onRetry={retry} /></SectionCard>
+        <SectionCard>
+          <PageState kind="error" description={getErrorMessage(error)} onRetry={retry} />
+        </SectionCard>
       ) : isLoading || !data ? (
-        <SectionCard><PageState kind="loading" /></SectionCard>
+        <SectionCard>
+          <PageState kind="loading" />
+        </SectionCard>
       ) : (
         <>
           <RateForm key={version} strategy={data} projectId={projectId} onSaved={() => setVersion((v) => v + 1)} />
@@ -55,7 +66,15 @@ export default function AuditStrategyPage() {
   )
 }
 
-function RateForm({ strategy, projectId, onSaved }: { strategy: AuditStrategy; projectId: number; onSaved: () => void }) {
+function RateForm({
+  strategy,
+  projectId,
+  onSaved,
+}: {
+  strategy: AuditStrategy
+  projectId: number
+  onSaved: () => void
+}) {
   const [rate, setRate] = useState(strategy.sampling_rate)
   const { run, pending } = useAction()
   const changed = rate !== strategy.sampling_rate
@@ -66,15 +85,28 @@ function RateForm({ strategy, projectId, onSaved }: { strategy: AuditStrategy; p
   }
 
   return (
-    <SectionCard title="Tỉ lệ frame QC2 kiểm trong mỗi job"
+    <SectionCard
+      title="Tỉ lệ frame QC2 kiểm trong mỗi job"
       description="Frame được chọn ngẫu nhiên khi job vào Chờ QC2. Đổi tỉ lệ chỉ áp dụng cho các lượt QC2 tạo sau đó.">
       <div className="flex flex-wrap items-end gap-4">
-        <InputNumber className="max-w-40" label="Tỉ lệ (%)" minValue={1} maxValue={100} value={rate}
-          isDisabled={!strategy.can_edit} onChange={(v) => setRate(Number.isNaN(v) ? strategy.sampling_rate : v)} />
-        {strategy.can_edit && <Button size="md" isDisabled={!changed} isLoading={pending} onPress={save}>Lưu</Button>}
+        <InputNumber
+          className="max-w-40"
+          label="Tỉ lệ (%)"
+          minValue={1}
+          maxValue={100}
+          value={rate}
+          isDisabled={!strategy.can_edit}
+          onChange={(v) => setRate(Number.isNaN(v) ? strategy.sampling_rate : v)}
+        />
+        {strategy.can_edit && (
+          <Button size="md" isDisabled={!changed} isLoading={pending} onPress={save}>
+            Lưu
+          </Button>
+        )}
       </div>
       <p className="mt-4 text-sm text-tertiary">
-        Ví dụ với {rate}%: job 1 frame → kiểm {example(1)} frame · job 10 frame → {example(10)} frame · job 100 frame → {example(100)} frame.
+        Ví dụ với {rate}%: job 1 frame → kiểm {example(1)} frame · job 10 frame → {example(10)} frame · job 100 frame →{' '}
+        {example(100)} frame.
       </p>
     </SectionCard>
   )
@@ -89,8 +121,12 @@ function HistorySection({ strategy }: { strategy: AuditStrategy }) {
         <ol className="flex flex-col gap-3 text-sm">
           {strategy.history.map((h, i) => (
             <li key={i} className="flex flex-wrap items-baseline gap-x-2">
-              <span className="font-medium text-secondary">{h.before.sampling_rate ?? '—'}% → {h.after.sampling_rate ?? '—'}%</span>
-              <span className="text-quaternary">{h.actor?.full_name ?? 'Hệ thống'} · {formatDateTime(h.at)}</span>
+              <span className="font-medium text-secondary">
+                {h.before.sampling_rate ?? '—'}% → {h.after.sampling_rate ?? '—'}%
+              </span>
+              <span className="text-quaternary">
+                {h.actor?.full_name ?? 'Hệ thống'} · {formatDateTime(h.at)}
+              </span>
             </li>
           ))}
         </ol>

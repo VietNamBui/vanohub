@@ -59,10 +59,16 @@ export default function Qc2DashboardPage() {
           )}
           <Tabs selectedKey={period} onSelectionChange={(k) => setPeriod(k as Period)} className="w-auto">
             <Tabs.List type="button-border" size="sm" aria-label="Kỳ">
-              {(Object.keys(PERIOD_LABELS) as Period[]).map((p) => <Tabs.Item key={p} id={p} label={PERIOD_LABELS[p]} />)}
+              {(Object.keys(PERIOD_LABELS) as Period[]).map((p) => (
+                <Tabs.Item key={p} id={p} label={PERIOD_LABELS[p]} />
+              ))}
             </Tabs.List>
           </Tabs>
-          <Button color="secondary" size="sm" iconLeading={Download01} isDisabled={!data}
+          <Button
+            color="secondary"
+            size="sm"
+            iconLeading={Download01}
+            isDisabled={!data}
             onPress={() => data && exportCsv(data, project.name, PERIOD_LABELS[period])}>
             Xuất báo cáo
           </Button>
@@ -70,19 +76,29 @@ export default function Qc2DashboardPage() {
       </header>
 
       {error != null ? (
-        <SectionCard><PageState kind="error" description={getErrorMessage(error)} onRetry={retry} /></SectionCard>
+        <SectionCard>
+          <PageState kind="error" description={getErrorMessage(error)} onRetry={retry} />
+        </SectionCard>
       ) : isLoading || !data ? (
-        <SectionCard><PageState kind="loading" /></SectionCard>
+        <SectionCard>
+          <PageState kind="loading" />
+        </SectionCard>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
             <StatCard value={data.stats.pending} label="Mẫu chờ audit" />
-            <StatCard value={data.kpi.current.audited} label={`Đã audit (${PERIOD_LABELS[period].toLowerCase()} này)`} />
+            <StatCard
+              value={data.kpi.current.audited}
+              label={`Đã audit (${PERIOD_LABELS[period].toLowerCase()} này)`}
+            />
             <StatCard value={data.pass_rate == null ? '—' : `${data.pass_rate}%`} label="Tỷ lệ pass (tích luỹ)" />
             <StatCard value={data.qc1_missed_errors} label="Lỗi QC1 bỏ sót" />
           </div>
 
-          <SectionCard title="Bảng KPI audit QC2" description={`So sánh ${PERIOD_LABELS[period].toLowerCase()} này với kỳ trước cùng độ dài.`} bodyClassName="p-0">
+          <SectionCard
+            title="Bảng KPI audit QC2"
+            description={`So sánh ${PERIOD_LABELS[period].toLowerCase()} này với kỳ trước cùng độ dài.`}
+            bodyClassName="p-0">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
                 <thead className="bg-secondary text-xs font-semibold text-quaternary">
@@ -103,7 +119,13 @@ export default function Qc2DashboardPage() {
                         <td className="px-5 py-3 font-medium text-secondary">{row.label}</td>
                         <td className="px-5 py-3 text-right text-primary tabular-nums">{fmt(current)}</td>
                         <td className="px-5 py-3 text-right text-tertiary tabular-nums">{fmt(previous)}</td>
-                        <td className="px-5 py-3 text-right"><Delta current={current} previous={previous} unit={row.key === 'pass_rate' ? ' điểm %' : ''} /></td>
+                        <td className="px-5 py-3 text-right">
+                          <Delta
+                            current={current}
+                            previous={previous}
+                            unit={row.key === 'pass_rate' ? ' điểm %' : ''}
+                          />
+                        </td>
                       </tr>
                     )
                   })}
@@ -122,7 +144,9 @@ export default function Qc2DashboardPage() {
                     <li key={b.batch}>
                       <div className="mb-1.5 flex justify-between text-sm">
                         <span className="font-medium text-secondary">{b.batch}</span>
-                        <span className="text-tertiary tabular-nums">{b.done}/{b.total} mẫu</span>
+                        <span className="text-tertiary tabular-nums">
+                          {b.done}/{b.total} mẫu
+                        </span>
                       </div>
                       <ProgressBar value={b.total ? (b.done * 100) / b.total : 0} />
                     </li>
@@ -142,7 +166,10 @@ export default function Qc2DashboardPage() {
           </div>
 
           <div className="grid gap-5 lg:grid-cols-5">
-            <SectionCard title="Xu hướng job bị reject" description={`Số job trả rework mỗi ngày, ${data.trend.length} ngày gần nhất. Rê chuột để xem chi tiết.`} className="lg:col-span-3">
+            <SectionCard
+              title="Xu hướng job bị reject"
+              description={`Số job trả rework mỗi ngày, ${data.trend.length} ngày gần nhất. Rê chuột để xem chi tiết.`}
+              className="lg:col-span-3">
               <BarChart
                 ariaLabel="Số job bị reject theo ngày"
                 data={data.trend.map((d) => ({
@@ -152,7 +179,10 @@ export default function Qc2DashboardPage() {
                 }))}
               />
             </SectionCard>
-            <SectionCard title="Lỗi theo loại" description="Lỗi QC2 ghi nhận, nhiều nhất trước." className="lg:col-span-2">
+            <SectionCard
+              title="Lỗi theo loại"
+              description="Lỗi QC2 ghi nhận, nhiều nhất trước."
+              className="lg:col-span-2">
               {data.errors_by_category.length === 0 ? (
                 <PageState kind="empty" title="Chưa ghi nhận lỗi nào" />
               ) : (
@@ -166,7 +196,10 @@ export default function Qc2DashboardPage() {
                           <span className="font-medium text-primary tabular-nums">{c.count}</span>
                         </div>
                         <div className="h-2 rounded-full bg-secondary">
-                          <div className="h-full rounded-full bg-brand-solid" style={{ width: `${(c.count * 100) / top}%` }} />
+                          <div
+                            className="h-full rounded-full bg-brand-solid"
+                            style={{ width: `${(c.count * 100) / top}%` }}
+                          />
                         </div>
                       </li>
                     )
@@ -189,7 +222,9 @@ function Delta({ current, previous, unit }: { current: number | null; previous: 
   return (
     <span className="inline-flex items-center gap-1 font-medium text-secondary tabular-nums">
       <Icon className="size-3.5 text-fg-quaternary" />
-      {diff > 0 ? '+' : ''}{diff}{unit}
+      {diff > 0 ? '+' : ''}
+      {diff}
+      {unit}
     </span>
   )
 }
@@ -210,7 +245,10 @@ function exportCsv(data: Qc2Summary, projectName: string, periodLabel: string) {
   ]
   const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\r\n')
   const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8' }))
-  const link = Object.assign(document.createElement('a'), { href: url, download: `bao-cao-qc2-${dayjs().format('YYYYMMDD')}.csv` })
+  const link = Object.assign(document.createElement('a'), {
+    href: url,
+    download: `bao-cao-qc2-${dayjs().format('YYYYMMDD')}.csv`,
+  })
   link.click()
   URL.revokeObjectURL(url)
 }

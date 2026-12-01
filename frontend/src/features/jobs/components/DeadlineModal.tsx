@@ -21,15 +21,13 @@ export default function DeadlineModal({ open, title, initial, confirmLoading, on
       onOk={() => form.submit()}
       onCancel={onCancel}
       confirmLoading={confirmLoading}
-      destroyOnHidden
-    >
+      destroyOnHidden>
       <Form
         form={form}
         layout="vertical"
         preserve={false}
         initialValues={{ deadline: initial ? dayjs(initial) : null, note: '' }}
-        onFinish={(v) => onSubmit(v.deadline ? v.deadline.toISOString() : null, v.note ?? '')}
-      >
+        onFinish={(v) => onSubmit(v.deadline ? v.deadline.toISOString() : null, v.note ?? '')}>
         <Form.Item name="deadline" label="Deadline" extra="Để trống để bỏ deadline.">
           <DatePicker showTime={{ format: 'HH:mm' }} format="DD/MM/YYYY HH:mm" style={{ width: '100%' }} />
         </Form.Item>

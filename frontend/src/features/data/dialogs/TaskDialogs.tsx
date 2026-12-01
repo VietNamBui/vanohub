@@ -14,7 +14,15 @@ import { toast } from '../../../shared/ui/toast'
  * Chỉ Team phụ trách, Ngày giao, Hạn (và công tắc Tự khoá job quá hạn) sửa được; còn lại khoá.
  * Ngày giao không được sau Hạn; Hạn không được muộn hơn hạn project.
  */
-export function TaskEditDialog({ task, onClose, onSaved }: { task: DataTask; onClose: () => void; onSaved: () => void }) {
+export function TaskEditDialog({
+  task,
+  onClose,
+  onSaved,
+}: {
+  task: DataTask
+  onClose: () => void
+  onSaved: () => void
+}) {
   const { projectId: orgId } = useProject()
   const { data: teams } = useRequest(`teams:${orgId}`, () => listTeams(orgId))
   const [team, setTeam] = useState(task.team ? String(task.team) : '')
@@ -48,36 +56,79 @@ export function TaskEditDialog({ task, onClose, onSaved }: { task: DataTask; onC
   }
 
   return (
-    <Modal title="Sửa task" subtitle={task.name} onClose={onClose} width="max-w-[560px]"
-           footer={<><CancelButton /><Button variant="primary" onClick={save} disabled={pending}>Lưu</Button></>}>
+    <Modal
+      title="Sửa task"
+      subtitle={task.name}
+      onClose={onClose}
+      width="max-w-[560px]"
+      footer={
+        <>
+          <CancelButton />
+          <Button variant="primary" onClick={save} disabled={pending}>
+            Lưu
+          </Button>
+        </>
+      }>
       <dl>
-        <Line label="Task"><Locked>{task.name}</Locked></Line>
-        <Line label="Project"><Locked>{task.dataset_name}</Locked></Line>
+        <Line label="Task">
+          <Locked>{task.name}</Locked>
+        </Line>
+        <Line label="Project">
+          <Locked>{task.dataset_name}</Locked>
+        </Line>
         <Line label="Tiến độ">
           <span className="flex w-full items-center gap-3">
             <Progress value={progress} tone={progress >= 100 ? 'green' : 'blue'} />
-            <span className="shrink-0 text-sm text-[#6B6B6B]">{task.done_count}/{task.job_count} job</span>
+            <span className="shrink-0 text-sm text-[#6B6B6B]">
+              {task.done_count}/{task.job_count} job
+            </span>
           </span>
         </Line>
         <Line label="Team phụ trách">
-          <Select className="h-10" value={team} onChange={(e) => { setTeam(e.target.value); if (!e.target.value) setAssigned('') }}>
+          <Select
+            className="h-10"
+            value={team}
+            onChange={(e) => {
+              setTeam(e.target.value)
+              if (!e.target.value) setAssigned('')
+            }}>
             <option value="">Chưa giao</option>
-            {(teams ?? []).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            {(teams ?? []).map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
           </Select>
         </Line>
         <Line label="Ngày giao" hint={team ? undefined : 'Chọn team trước.'}>
-          <Input type="date" className="h-10" value={assigned} disabled={!team} max={deadline || undefined}
-                 onChange={(e) => setAssigned(e.target.value)} />
+          <Input
+            type="date"
+            className="h-10"
+            value={assigned}
+            disabled={!team}
+            max={deadline || undefined}
+            onChange={(e) => setAssigned(e.target.value)}
+          />
         </Line>
         <Line label="Hạn">
-          <Input type="date" className="h-10" value={deadline} min={assigned || undefined}
-                 max={toDateInput(task.dataset_deadline) || undefined} onChange={(e) => setDeadline(e.target.value)} />
+          <Input
+            type="date"
+            className="h-10"
+            value={deadline}
+            min={assigned || undefined}
+            max={toDateInput(task.dataset_deadline) || undefined}
+            onChange={(e) => setDeadline(e.target.value)}
+          />
         </Line>
         <Line label="Tự khoá job quá hạn" hint="Job quá hạn bị khoá, gỡ người phụ trách để giao lại.">
           <Toggle checked={autoLock} onChange={setAutoLock} label="Tự khoá job quá hạn" />
         </Line>
       </dl>
-      {error && <div className="mt-3"><Notice tone="pink">{error}</Notice></div>}
+      {error && (
+        <div className="mt-3">
+          <Notice tone="pink">{error}</Notice>
+        </div>
+      )}
     </Modal>
   )
 }

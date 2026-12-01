@@ -16,39 +16,72 @@ interface MemberDetail extends OrgMember {
 }
 
 const STATUS_TEXT: Record<string, string> = {
-  pending_annotation: 'Chờ làm', annotating: 'Đang làm', rework: 'Đang sửa', pending_qc1: 'Chờ QC1',
-  qc1_reviewing: 'Đang QC1', pending_qc2: 'Chờ QC2',
+  pending_annotation: 'Chờ làm',
+  annotating: 'Đang làm',
+  rework: 'Đang sửa',
+  pending_qc1: 'Chờ QC1',
+  qc1_reviewing: 'Đang QC1',
+  pending_qc2: 'Chờ QC2',
 }
 
 /** Chi tiết nhân sự (thiết kế p.34): KPI ngày, sản lượng 14 ngày, job đang giữ; Xoá / Đổi vị trí. */
-export default function MemberDrawer({ userId, onClose, onChangePosition, onRemove }: {
+export default function MemberDrawer({
+  userId,
+  onClose,
+  onChangePosition,
+  onRemove,
+}: {
   userId: number
   onClose: () => void
   onChangePosition: (m: OrgMember) => void
   onRemove: (m: OrgMember) => void
 }) {
   const { projectId: orgId, project } = useProject()
-  const { data: m, error, isLoading, retry } = useRequest(`member-detail:${orgId}:${userId}`,
-    async () => (await apiClient.get<MemberDetail>(`/projects/${orgId}/members/${userId}/detail/`)).data)
+  const {
+    data: m,
+    error,
+    isLoading,
+    retry,
+  } = useRequest(
+    `member-detail:${orgId}:${userId}`,
+    async () => (await apiClient.get<MemberDetail>(`/projects/${orgId}/members/${userId}/detail/`)).data,
+  )
   const unit = m?.kpi.unit === 'object' ? 'object' : 'job'
   const isPm = m?.direct_roles.includes('project_manager')
 
   return (
-    <Drawer title={m?.user.full_name ?? 'Nhân sự'} subtitle={m && `@${m.user.username} · Org ${project.name}`} onClose={onClose}
-            footer={m && !isPm && (
-              <>
-                <Button variant="danger" className="h-11 flex-1" onClick={() => onRemove(m)}>Xoá nhân sự</Button>
-                <Button variant="primary" className="h-11 flex-1" onClick={() => onChangePosition(m)}>Đổi vị trí</Button>
-              </>
-            )}>
+    <Drawer
+      title={m?.user.full_name ?? 'Nhân sự'}
+      subtitle={m && `@${m.user.username} · Org ${project.name}`}
+      onClose={onClose}
+      footer={
+        m &&
+        !isPm && (
+          <>
+            <Button variant="danger" className="h-11 flex-1" onClick={() => onRemove(m)}>
+              Xoá nhân sự
+            </Button>
+            <Button variant="primary" className="h-11 flex-1" onClick={() => onChangePosition(m)}>
+              Đổi vị trí
+            </Button>
+          </>
+        )
+      }>
       {isLoading && <Loading />}
-      {error != null && <div className="p-6"><ErrorBox message={getErrorMessage(error)} onRetry={retry} /></div>}
+      {error != null && (
+        <div className="p-6">
+          <ErrorBox message={getErrorMessage(error)} onRetry={retry} />
+        </div>
+      )}
       {m && (
         <div className="space-y-5 p-6">
           <div className="flex items-center gap-4">
             <Avatar name={m.user.full_name} size="lg" className="size-16 text-2xl" />
             <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2"><PositionBadges roles={m.direct_roles} /><MemberStatusDot status={m.status} /></div>
+              <div className="flex flex-wrap items-center gap-2">
+                <PositionBadges roles={m.direct_roles} />
+                <MemberStatusDot status={m.status} />
+              </div>
               <p className="mt-1.5 text-sm">{m.team?.name ?? 'Chưa có team'}</p>
             </div>
             <div className="flex flex-col items-center">
@@ -61,22 +94,44 @@ export default function MemberDrawer({ userId, onClose, onChangePosition, onRemo
           </div>
           <div className="grid grid-cols-3 gap-2">
             <Box label="Hôm nay" value={`${formatNumber(m.kpi.value)}/${formatNumber(m.kpi.target)}`} sub={unit} />
-            <Box label={m.stat.label} value={m.stat.value === null ? '—' : `${String(m.stat.value).replace('.', ',')}${m.stat.unit === '%' ? '%' : ''}`}
-                 sub={m.stat.unit === '%' ? '7 ngày' : `${m.stat.unit} · 7 ngày`} />
+            <Box
+              label={m.stat.label}
+              value={
+                m.stat.value === null
+                  ? '—'
+                  : `${String(m.stat.value).replace('.', ',')}${m.stat.unit === '%' ? '%' : ''}`
+              }
+              sub={m.stat.unit === '%' ? '7 ngày' : `${m.stat.unit} · 7 ngày`}
+            />
             <Box label="Job đang giữ" value={String(m.held.total)} sub="job" />
           </div>
           <div>
-            <p className="mb-1 flex justify-between text-sm"><b>Sản lượng 14 ngày</b><span className="text-[#6B6B6B]">KPI {m.kpi.target} {unit}/ngày</span></p>
+            <p className="mb-1 flex justify-between text-sm">
+              <b>Sản lượng 14 ngày</b>
+              <span className="text-[#6B6B6B]">
+                KPI {m.kpi.target} {unit}/ngày
+              </span>
+            </p>
             <KpiBarChart rows={m.daily} kpi={m.kpi.target} unit={unit} />
           </div>
           <div>
-            <p className="mb-2 flex justify-between text-sm"><b>Job đang giữ</b><span className="text-[#6B6B6B]">{m.held_jobs.length} job</span></p>
+            <p className="mb-2 flex justify-between text-sm">
+              <b>Job đang giữ</b>
+              <span className="text-[#6B6B6B]">{m.held_jobs.length} job</span>
+            </p>
             <div className="space-y-2">
               {m.held_jobs.length === 0 && <p className="text-sm text-[#6B6B6B]">Không giữ job nào.</p>}
               {m.held_jobs.map((j) => (
                 <div key={j.id} className="rounded-xl bg-[#F4F3F4] px-4 py-2.5">
-                  <p className="flex items-center gap-3 text-sm"><b>{j.code}</b><span className="flex-1 truncate">{j.batch_name}</span><span className="text-xs text-[#6B6B6B]">hạn {dayMonth(j.deadline)}</span></p>
-                  <p className="mt-0.5 flex justify-between text-xs text-[#6B6B6B]">{STATUS_TEXT[j.status] ?? j.status_label}{j.is_overdue && <Badge tone="pink">Quá hạn</Badge>}</p>
+                  <p className="flex items-center gap-3 text-sm">
+                    <b>{j.code}</b>
+                    <span className="flex-1 truncate">{j.batch_name}</span>
+                    <span className="text-xs text-[#6B6B6B]">hạn {dayMonth(j.deadline)}</span>
+                  </p>
+                  <p className="mt-0.5 flex justify-between text-xs text-[#6B6B6B]">
+                    {STATUS_TEXT[j.status] ?? j.status_label}
+                    {j.is_overdue && <Badge tone="pink">Quá hạn</Badge>}
+                  </p>
                 </div>
               ))}
             </div>

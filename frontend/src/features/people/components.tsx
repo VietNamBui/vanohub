@@ -14,7 +14,13 @@ export function PositionBadges({ roles }: { roles: Role[] }) {
   const order: Role[] = ['project_manager', 'qc2', 'qc1', 'annotator']
   return (
     <span className="flex flex-wrap gap-1.5">
-      {order.filter((r) => roles.includes(r)).map((r) => <Badge key={r} tone={POSITION[r].tone}>{POSITION[r].label}</Badge>)}
+      {order
+        .filter((r) => roles.includes(r))
+        .map((r) => (
+          <Badge key={r} tone={POSITION[r].tone}>
+            {POSITION[r].label}
+          </Badge>
+        ))}
     </span>
   )
 }

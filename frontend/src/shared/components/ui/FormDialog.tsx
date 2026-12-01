@@ -17,7 +17,15 @@ interface FormDialogProps {
 
 /** Hộp thoại có form + 2 nút Huỷ / Lưu, dựng trên Modal của Untitled UI. */
 export default function FormDialog({
-  isOpen, onClose, title, description, children, submitLabel = 'Lưu', onSubmit, pending, destructive,
+  isOpen,
+  onClose,
+  title,
+  description,
+  children,
+  submitLabel = 'Lưu',
+  onSubmit,
+  pending,
+  destructive,
 }: FormDialogProps) {
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={(open) => !open && onClose()} isDismissable>
@@ -28,16 +36,21 @@ export default function FormDialog({
             onSubmit={(event) => {
               event.preventDefault()
               onSubmit()
-            }}
-          >
+            }}>
             <div>
               <h2 className="text-lg font-semibold text-primary">{title}</h2>
               {description && <p className="mt-1 text-sm text-tertiary">{description}</p>}
             </div>
             {children}
             <div className="flex justify-end gap-3 pt-1">
-              <Button color="secondary" size="md" onPress={onClose}>Huỷ</Button>
-              <Button type="submit" size="md" color={destructive ? 'primary-destructive' : 'primary'} isLoading={pending}>
+              <Button color="secondary" size="md" onPress={onClose}>
+                Huỷ
+              </Button>
+              <Button
+                type="submit"
+                size="md"
+                color={destructive ? 'primary-destructive' : 'primary'}
+                isLoading={pending}>
                 {submitLabel}
               </Button>
             </div>

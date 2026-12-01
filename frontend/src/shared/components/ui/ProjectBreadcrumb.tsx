@@ -15,8 +15,7 @@ export default function ProjectBreadcrumb({ projectId, items }: { projectId: num
       <Link
         to={homeTo}
         aria-label="Trang chủ"
-        className="flex size-7 items-center justify-center rounded-md text-quaternary transition hover:bg-primary_hover hover:text-secondary"
-      >
+        className="flex size-7 items-center justify-center rounded-md text-quaternary transition hover:bg-primary_hover hover:text-secondary">
         <HomeLine className="size-4" />
       </Link>
       {items.map((item, idx) => {

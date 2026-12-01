@@ -5,10 +5,21 @@ import MyJobsPage from '../features/anno/MyJobsPage'
 import LoginPage from '../features/auth/LoginPage'
 import GuidelinesPage from '../features/guides/GuidelinesPage'
 import RequireAuth from '../features/auth/RequireAuth'
-import { AuditConfigPage, CvatIntegrationPage, ErrorRulesPage, GeneralPage, KpiPage } from '../features/config/ConfigPages'
+import {
+  AuditConfigPage,
+  CvatIntegrationPage,
+  ErrorRulesPage,
+  GeneralPage,
+  KpiPage,
+} from '../features/config/ConfigPages'
 import SettingsPage from '../features/config/SettingsPage'
 import DashboardPage from '../features/dashboard/DashboardPage'
-import { AuditDetailPage, AuditListPage, QualityOverviewPage, QualityPeoplePage } from '../features/quality/ops/QualityPages'
+import {
+  AuditDetailPage,
+  AuditListPage,
+  QualityOverviewPage,
+  QualityPeoplePage,
+} from '../features/quality/ops/QualityPages'
 import DataJobsPage from '../features/data/pages/JobsPage'
 import DataProjectsPage from '../features/data/pages/ProjectsPage'
 import DataTasksPage from '../features/data/pages/TasksPage'

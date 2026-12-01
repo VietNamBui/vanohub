@@ -2,7 +2,14 @@ import type { ReactNode } from 'react'
 import { cx } from '@/utils/cx'
 
 /** Khối nội dung có tiêu đề (+ mô tả, nút bên phải) — khung chung cho các trang Untitled UI. */
-export default function SectionCard({ title, description, actions, children, className, bodyClassName }: {
+export default function SectionCard({
+  title,
+  description,
+  actions,
+  children,
+  className,
+  bodyClassName,
+}: {
   title?: ReactNode
   description?: ReactNode
   actions?: ReactNode

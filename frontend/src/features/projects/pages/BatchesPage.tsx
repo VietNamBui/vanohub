@@ -48,7 +48,9 @@ export default function BatchesPage() {
   const cvatBase = cvat?.url?.replace(/\/$/, '') ?? ''
 
   const keyword = search.trim().toLowerCase()
-  const rows = (data ?? []).filter((b) => !keyword || [b.name, b.dataset_name, b.team_name ?? ''].some((s) => s.toLowerCase().includes(keyword)))
+  const rows = (data ?? []).filter(
+    (b) => !keyword || [b.name, b.dataset_name, b.team_name ?? ''].some((s) => s.toLowerCase().includes(keyword)),
+  )
 
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-5 p-4 md:p-6">
@@ -56,7 +58,8 @@ export default function BatchesPage() {
         <div>
           <h1 className="text-display-xs font-semibold text-primary">Tasks</h1>
           <p className="mt-1 text-sm text-tertiary">
-            Task trên CVAT của organization {org.name}. Đặt deadline và team phụ trách cho từng task; bàn giao theo task.
+            Task trên CVAT của organization {org.name}. Đặt deadline và team phụ trách cho từng task; bàn giao theo
+            task.
           </p>
         </div>
         {canManage && org.cvat_org_id != null && <CvatSyncButton projectId={projectId} onDone={reload} />}
@@ -64,12 +67,27 @@ export default function BatchesPage() {
 
       <SectionCard bodyClassName="p-0">
         <div className="flex flex-wrap items-center gap-3 border-b border-secondary p-4">
-          <Select className="w-64" size="sm" aria-label="Lọc theo project"
-            items={[{ id: ALL, label: 'Tất cả project' }, ...(datasets ?? []).map((d) => ({ id: d.id, label: d.name }))]}
-            selectedKey={dataset} onSelectionChange={(k) => setDataset(Number(k))}>
+          <Select
+            className="w-64"
+            size="sm"
+            aria-label="Lọc theo project"
+            items={[
+              { id: ALL, label: 'Tất cả project' },
+              ...(datasets ?? []).map((d) => ({ id: d.id, label: d.name })),
+            ]}
+            selectedKey={dataset}
+            onSelectionChange={(k) => setDataset(Number(k))}>
             {(item) => <Select.Item id={item.id} label={item.label} />}
           </Select>
-          <Input className="min-w-48 flex-1" size="sm" icon={SearchLg} aria-label="Tìm task" placeholder="Tìm task, project hoặc team" value={search} onChange={setSearch} />
+          <Input
+            className="min-w-48 flex-1"
+            size="sm"
+            icon={SearchLg}
+            aria-label="Tìm task"
+            placeholder="Tìm task, project hoặc team"
+            value={search}
+            onChange={setSearch}
+          />
         </div>
         {error != null ? (
           <PageState kind="error" description={getErrorMessage(error)} onRetry={retry} />
@@ -86,18 +104,30 @@ export default function BatchesPage() {
               <Table.Head id="status" label="Trạng thái" />
               <Table.Head id="actions" />
             </Table.Header>
-            <Table.Body items={rows} renderEmptyState={() => <EmptyRow text={isLoading ? 'Đang tải…' : 'Chưa có task — bấm "Đồng bộ CVAT".'} />}>
+            <Table.Body
+              items={rows}
+              renderEmptyState={() => (
+                <EmptyRow text={isLoading ? 'Đang tải…' : 'Chưa có task — bấm "Đồng bộ CVAT".'} />
+              )}>
               {(b) => {
                 const percent = b.job_count ? Math.round((b.done_count * 100) / b.job_count) : 0
                 const editable = canManage && b.status === 'active'
                 return (
                   <Table.Row id={b.id}>
                     <Table.Cell>
-                      <Link to={`../jobs?batch=${b.id}`} relative="path" className="font-medium text-primary hover:underline">{b.name}</Link>
+                      <Link
+                        to={`../jobs?batch=${b.id}`}
+                        relative="path"
+                        className="font-medium text-primary hover:underline">
+                        {b.name}
+                      </Link>
                       <div className="text-xs text-tertiary">
                         {b.dataset_name}
                         {b.cvat_task_id && cvatBase && (
-                          <a href={`${cvatBase}/tasks/${b.cvat_task_id}`} target="_blank" rel="noreferrer"
+                          <a
+                            href={`${cvatBase}/tasks/${b.cvat_task_id}`}
+                            target="_blank"
+                            rel="noreferrer"
                             className="ml-1.5 inline-flex items-center gap-0.5 text-brand-secondary hover:underline">
                             CVAT #{b.cvat_task_id} <LinkExternal01 className="size-3" />
                           </a>
@@ -108,27 +138,48 @@ export default function BatchesPage() {
                     <Table.Cell>
                       <div className="flex w-36 items-center gap-3">
                         <ProgressBarBase value={percent} />
-                        <span className="w-12 text-right text-xs text-tertiary tabular-nums">{b.done_count}/{b.job_count}</span>
+                        <span className="w-12 text-right text-xs text-tertiary tabular-nums">
+                          {b.done_count}/{b.job_count}
+                        </span>
                       </div>
                     </Table.Cell>
                     <Table.Cell className="tabular-nums">{b.pending_qc2_count}</Table.Cell>
-                    <Table.Cell>{b.escalated_count ? <Badge type="pill-color" size="sm" color="error">{b.escalated_count}</Badge> : <span className="text-quaternary">0</span>}</Table.Cell>
+                    <Table.Cell>
+                      {b.escalated_count ? (
+                        <Badge type="pill-color" size="sm" color="error">
+                          {b.escalated_count}
+                        </Badge>
+                      ) : (
+                        <span className="text-quaternary">0</span>
+                      )}
+                    </Table.Cell>
                     <Table.Cell className="whitespace-nowrap">{formatDateTime(b.deadline)}</Table.Cell>
                     <Table.Cell>{b.team_name ?? <span className="text-quaternary">Chưa giao</span>}</Table.Cell>
-                    <Table.Cell><DataStatusBadge status={b.status} /></Table.Cell>
+                    <Table.Cell>
+                      <DataStatusBadge status={b.status} />
+                    </Table.Cell>
                     <Table.Cell className="text-right">
                       {canManage && b.status !== 'delivered' && (
                         <div className="flex items-center justify-end gap-1">
                           {editable && (
-                            <Button size="sm" color="link-color" iconLeading={Edit05} onPress={() => setEditing(b)}>Deadline / team</Button>
+                            <Button size="sm" color="link-color" iconLeading={Edit05} onPress={() => setEditing(b)}>
+                              Deadline / team
+                            </Button>
                           )}
                           <Dropdown.Root>
                             <Dropdown.DotsButton />
                             <Dropdown.Popover className="w-44">
                               <Dropdown.Menu aria-label={`Thao tác ${b.name}`}>
-                                <Dropdown.Item icon={b.status === 'active' ? Lock01 : LockUnlocked01}
+                                <Dropdown.Item
+                                  icon={b.status === 'active' ? Lock01 : LockUnlocked01}
                                   label={b.status === 'active' ? 'Khoá task' : 'Mở khoá task'}
-                                  onAction={async () => (await run(() => setBatchLock(projectId, b.id, b.status === 'active'), 'Đã cập nhật')) && reload()} />
+                                  onAction={async () =>
+                                    (await run(
+                                      () => setBatchLock(projectId, b.id, b.status === 'active'),
+                                      'Đã cập nhật',
+                                    )) && reload()
+                                  }
+                                />
                               </Dropdown.Menu>
                             </Dropdown.Popover>
                           </Dropdown.Root>
@@ -144,8 +195,16 @@ export default function BatchesPage() {
       </SectionCard>
 
       {editing && (
-        <TaskEditDialog projectId={projectId} teams={teams ?? []} task={editing}
-          onClose={() => setEditing(null)} onDone={() => { setEditing(null); reload() }} />
+        <TaskEditDialog
+          projectId={projectId}
+          teams={teams ?? []}
+          task={editing}
+          onClose={() => setEditing(null)}
+          onDone={() => {
+            setEditing(null)
+            reload()
+          }}
+        />
       )}
     </div>
   )

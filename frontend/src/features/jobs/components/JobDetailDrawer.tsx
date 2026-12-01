@@ -1,5 +1,19 @@
 import { ExportOutlined } from '@ant-design/icons'
-import { Alert, Button, Descriptions, Drawer, Empty, Form, Input, Modal, Space, Table, Tag, Timeline, Typography } from 'antd'
+import {
+  Alert,
+  Button,
+  Descriptions,
+  Drawer,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Space,
+  Table,
+  Tag,
+  Timeline,
+  Typography,
+} from 'antd'
 import { useState } from 'react'
 import { getErrorMessage } from '../../../shared/api/errors'
 import StateView from '../../../shared/components/StateView'
@@ -40,9 +54,12 @@ function describeEvent(event: JobDetail['timeline'][number]) {
 export default function JobDetailDrawer({ jobId, onClose, onChanged }: Props) {
   const { projectId, can } = useProject()
   const [version, setVersion] = useState(0)
-  const { data: job, error, isLoading, retry } = useRequest(`job:${jobId}:${version}`, () =>
-    jobId ? getJob(projectId, jobId) : Promise.resolve(null),
-  )
+  const {
+    data: job,
+    error,
+    isLoading,
+    retry,
+  } = useRequest(`job:${jobId}:${version}`, () => (jobId ? getJob(projectId, jobId) : Promise.resolve(null)))
   const { run, pending } = useAction()
   const [modal, setModal] = useState<'assign' | 'deadline' | 'escalation' | null>(null)
   const [escalationForm] = Form.useForm<{ annotator?: number; note: string }>()
@@ -67,16 +84,29 @@ export default function JobDetailDrawer({ jobId, onClose, onChanged }: Props) {
       onClose={onClose}
       size={640}
       title={job ? job.name : 'Chi tiết Job'}
-      extra={job && <JobStatusTag status={job.status} escalated={job.is_escalated} locked={job.is_locked} overdue={job.is_overdue} />}
+      extra={
+        job && (
+          <JobStatusTag
+            status={job.status}
+            escalated={job.is_escalated}
+            locked={job.is_locked}
+            overdue={job.is_overdue}
+          />
+        )
+      }
       footer={
-        job && canManage && (
+        job &&
+        canManage && (
           <Space wrap style={{ justifyContent: 'flex-end', width: '100%' }}>
             {job.is_escalated && (
               <Button danger onClick={() => setModal('escalation')}>
                 Xử lý escalation
               </Button>
             )}
-            <Button onClick={() => act(() => setJobLock(projectId, job.id, !job.is_locked), job.is_locked ? 'Đã mở khoá' : 'Đã khoá job')}>
+            <Button
+              onClick={() =>
+                act(() => setJobLock(projectId, job.id, !job.is_locked), job.is_locked ? 'Đã mở khoá' : 'Đã khoá job')
+              }>
               {job.is_locked ? 'Mở khoá' : 'Khoá job'}
             </Button>
             <Button onClick={() => setModal('assign')} disabled={job.is_locked}>
@@ -87,29 +117,44 @@ export default function JobDetailDrawer({ jobId, onClose, onChanged }: Props) {
             </Button>
           </Space>
         )
-      }
-    >
+      }>
       {isLoading && <StateView kind="loading" />}
-      {error != null && <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />}
+      {error != null && (
+        <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />
+      )}
       {job && (
         <Space orientation="vertical" size="large" style={{ width: '100%' }}>
           {job.is_escalated && (
-            <Alert type="error" showIcon title={`Job vượt số vòng rework tối đa (${job.rework_round}/${job.max_rework_rounds}).`} />
+            <Alert
+              type="error"
+              showIcon
+              title={`Job vượt số vòng rework tối đa (${job.rework_round}/${job.max_rework_rounds}).`}
+            />
           )}
           <Descriptions column={2} size="small" bordered>
             <Descriptions.Item label="Dataset">{job.dataset_name}</Descriptions.Item>
             <Descriptions.Item label="Batch">{job.batch_name ?? 'Chưa vào batch'}</Descriptions.Item>
-            <Descriptions.Item label="Annotator"><UserName user={job.annotator} empty="Chưa giao" /></Descriptions.Item>
-            <Descriptions.Item label="Người QC1"><UserName user={job.qc1_reviewer} empty="Chưa giao" /></Descriptions.Item>
+            <Descriptions.Item label="Annotator">
+              <UserName user={job.annotator} empty="Chưa giao" />
+            </Descriptions.Item>
+            <Descriptions.Item label="Người QC1">
+              <UserName user={job.qc1_reviewer} empty="Chưa giao" />
+            </Descriptions.Item>
             <Descriptions.Item label="Deadline">{formatDateTime(job.deadline)}</Descriptions.Item>
-            <Descriptions.Item label="Round rework">{job.rework_round} / {job.max_rework_rounds}</Descriptions.Item>
+            <Descriptions.Item label="Round rework">
+              {job.rework_round} / {job.max_rework_rounds}
+            </Descriptions.Item>
             <Descriptions.Item label="Số object">{job.object_count}</Descriptions.Item>
             <Descriptions.Item label="Số frame">{job.frame_count}</Descriptions.Item>
             <Descriptions.Item label="CVAT" span={2}>
               {job.cvat_job_id ? (
                 <Space wrap>
                   <span>Job #{job.cvat_job_id}</span>
-                  {job.cvat_stage && <Tag>{job.cvat_stage} / {job.cvat_state}</Tag>}
+                  {job.cvat_stage && (
+                    <Tag>
+                      {job.cvat_stage} / {job.cvat_state}
+                    </Tag>
+                  )}
                   {job.cvat_url && (
                     <Button size="small" icon={<ExportOutlined />} href={job.cvat_url} target="_blank" rel="noreferrer">
                       Mở trong CVAT
@@ -170,8 +215,12 @@ export default function JobDetailDrawer({ jobId, onClose, onChanged }: Props) {
               <ul style={{ paddingLeft: 18, margin: 0 }}>
                 {deadlineHistory.map((e) => (
                   <li key={e.id}>
-                    {formatDateTime(e.before?.deadline as string | null)} → {formatDateTime(e.after?.deadline as string | null)}
-                    <Typography.Text type="secondary"> · {e.actor?.full_name} · {formatDateTime(e.created_at)}</Typography.Text>
+                    {formatDateTime(e.before?.deadline as string | null)} →{' '}
+                    {formatDateTime(e.after?.deadline as string | null)}
+                    <Typography.Text type="secondary">
+                      {' '}
+                      · {e.actor?.full_name} · {formatDateTime(e.created_at)}
+                    </Typography.Text>
                   </li>
                 ))}
               </ul>
@@ -195,7 +244,9 @@ export default function JobDetailDrawer({ jobId, onClose, onChanged }: Props) {
             initial={job.deadline}
             confirmLoading={pending}
             onCancel={() => setModal(null)}
-            onSubmit={(deadline, note) => act(() => setJobDeadline(projectId, job.id, deadline, note), 'Đã cập nhật deadline')}
+            onSubmit={(deadline, note) =>
+              act(() => setJobDeadline(projectId, job.id, deadline, note), 'Đã cập nhật deadline')
+            }
           />
           <Modal
             open={modal === 'escalation'}
@@ -204,8 +255,7 @@ export default function JobDetailDrawer({ jobId, onClose, onChanged }: Props) {
             confirmLoading={pending}
             onCancel={() => setModal(null)}
             onOk={() => escalationForm.submit()}
-            destroyOnHidden
-          >
+            destroyOnHidden>
             <Typography.Paragraph type="secondary">
               Gỡ cờ Escalated và đặt lại số vòng rework về 0 (lịch sử lỗi vẫn được giữ). Có thể giao cho annotator khác.
             </Typography.Paragraph>
@@ -213,8 +263,9 @@ export default function JobDetailDrawer({ jobId, onClose, onChanged }: Props) {
               form={escalationForm}
               layout="vertical"
               preserve={false}
-              onFinish={(v) => act(() => resolveEscalation(projectId, job.id, v.annotator, v.note ?? ''), 'Đã xử lý escalation')}
-            >
+              onFinish={(v) =>
+                act(() => resolveEscalation(projectId, job.id, v.annotator, v.note ?? ''), 'Đã xử lý escalation')
+              }>
               <Form.Item name="annotator" label="Giao cho annotator khác (tuỳ chọn)">
                 <MemberSelect projectId={projectId} role="annotator" />
               </Form.Item>

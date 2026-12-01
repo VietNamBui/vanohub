@@ -5,4 +5,9 @@ export const SEVERITY_COLORS: Record<Severity, string> = { minor: 'default', maj
 export const RESULT_LABELS = { pending: 'Chờ audit', pass: 'Pass', reject: 'Reject' } as const
 export const RESULT_COLORS = { pending: 'default', pass: 'success', reject: 'error' } as const
 export const METHOD_LABELS = { random: 'Random', stratified: 'Stratified' } as const
-export const STRATIFY_LABELS = { annotator: 'Annotator', qc1_reviewer: 'Người QC1', dataset: 'Dataset', '': '' } as const
+export const STRATIFY_LABELS = {
+  annotator: 'Annotator',
+  qc1_reviewer: 'Người QC1',
+  dataset: 'Dataset',
+  '': '',
+} as const

@@ -9,22 +9,19 @@ import { toast } from '../ui/toast'
 export function useAction() {
   const [pending, setPending] = useState(false)
 
-  const run = useCallback(
-    async <T>(action: () => Promise<T>, successMessage?: string): Promise<T | undefined> => {
-      setPending(true)
-      try {
-        const result = await action()
-        if (successMessage) toast.success(successMessage)
-        return result
-      } catch (error) {
-        toast.error('Chưa lưu được', getErrorMessage(error))
-        return undefined
-      } finally {
-        setPending(false)
-      }
-    },
-    [],
-  )
+  const run = useCallback(async <T>(action: () => Promise<T>, successMessage?: string): Promise<T | undefined> => {
+    setPending(true)
+    try {
+      const result = await action()
+      if (successMessage) toast.success(successMessage)
+      return result
+    } catch (error) {
+      toast.error('Chưa lưu được', getErrorMessage(error))
+      return undefined
+    } finally {
+      setPending(false)
+    }
+  }, [])
 
   return { run, pending }
 }

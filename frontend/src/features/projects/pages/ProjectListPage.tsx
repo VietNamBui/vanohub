@@ -40,17 +40,28 @@ export default function ProjectListPage() {
           <h1>Organization của bạn</h1>
           <p>Chọn một organization để bắt đầu. Danh sách lấy theo các CVAT organization bạn là thành viên.</p>
         </div>
-        <Button size="md" color="secondary" iconLeading={RefreshCw01} isLoading={syncing} onPress={sync}>Đồng bộ từ CVAT</Button>
+        <Button size="md" color="secondary" iconLeading={RefreshCw01} isLoading={syncing} onPress={sync}>
+          Đồng bộ từ CVAT
+        </Button>
       </div>
 
-      {syncError && <p role="alert" className="mb-4 text-sm text-error-primary">{syncError}</p>}
+      {syncError && (
+        <p role="alert" className="mb-4 text-sm text-error-primary">
+          {syncError}
+        </p>
+      )}
       {result && <SyncSummary result={result} />}
 
       {isLoading && <StateView kind="loading" />}
-      {error != null && <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />}
+      {error != null && (
+        <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />
+      )}
       {projects?.length === 0 && (
-        <StateView kind="empty" title="Bạn chưa thuộc organization nào"
-          description="Được thêm vào CVAT organization (PM: vai trò Owner / Maintainer) → liên kết tài khoản CVAT → bấm “Đồng bộ từ CVAT”." />
+        <StateView
+          kind="empty"
+          title="Bạn chưa thuộc organization nào"
+          description="Được thêm vào CVAT organization (PM: vai trò Owner / Maintainer) → liên kết tài khoản CVAT → bấm “Đồng bộ từ CVAT”."
+        />
       )}
       <Row gutter={[16, 16]}>
         {projects?.map((project) => (
@@ -74,13 +85,19 @@ function SyncSummary({ result }: { result: ProjectsSyncResult }) {
   return (
     <div role="status" className="mb-4 rounded-xl bg-secondary p-4 text-sm text-tertiary">
       <p className="font-semibold text-secondary">
-        {nothing ? 'Không có organization mới.' : `Đã thêm ${result.created.length} organization, ${result.pm_added.length} lượt giao PM.`}
+        {nothing
+          ? 'Không có organization mới.'
+          : `Đã thêm ${result.created.length} organization, ${result.pm_added.length} lượt giao PM.`}
       </p>
       {result.waiting.length > 0 && (
         <>
           <p className="mt-2">CVAT organization chưa đưa lên VanoHub ({result.waiting.length}):</p>
           <ul className="mt-1 list-disc pl-5">
-            {result.waiting.map((w) => <li key={w.cvat_org_id}>{w.name} — {w.reason}</li>)}
+            {result.waiting.map((w) => (
+              <li key={w.cvat_org_id}>
+                {w.name} — {w.reason}
+              </li>
+            ))}
           </ul>
         </>
       )}

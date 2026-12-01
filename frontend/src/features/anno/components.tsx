@@ -9,13 +9,26 @@ import { cx } from '../../utils/cx'
 import { StageBadge, StateBadge } from '../data/components'
 import { Steps } from '../data/dialogs/JobDrawer'
 import { useProject } from '../projects/projectContext'
-import { ANNO_REFRESH_MS, getMyJob, setMyJobAutoQc, startMyJob, type JobIssue, type LastReturn, type MyJobDetail } from './api'
+import {
+  ANNO_REFRESH_MS,
+  getMyJob,
+  setMyJobAutoQc,
+  startMyJob,
+  type JobIssue,
+  type LastReturn,
+  type MyJobDetail,
+} from './api'
 import { useObjectUnit } from './useObjectUnit'
 
 /** Hạn của job: quá hạn → hồng. */
 export function Deadline({ value, overdue, suffix }: { value: string | null; overdue: boolean; suffix?: boolean }) {
   if (!value) return <span className="text-[#A3A3A3]">—</span>
-  return <span className={cx(overdue && 'font-semibold text-[#C11574]')}>{dayMonth(value)}{overdue && suffix ? ' · quá hạn' : ''}</span>
+  return (
+    <span className={cx(overdue && 'font-semibold text-[#C11574]')}>
+      {dayMonth(value)}
+      {overdue && suffix ? ' · quá hạn' : ''}
+    </span>
+  )
 }
 
 /** Số lượt rework: "↻ 2" màu hồng, chưa rework → "—". */
@@ -28,45 +41,98 @@ export function ReworkBadge({ rounds }: { rounds: number }) {
  * Chi tiết job của Anno (ngăn bên phải): trạng thái, hạn, lý do bị trả về, lịch sử.
  * Anno nộp bằng thao tác trên CVAT (hoàn thành job → completed); VanoHub tự chuyển job sang QC1 khi đồng bộ.
  */
-export function AnnoJobDrawer({ jobId, onClose, onChanged }: { jobId: number; onClose: () => void; onChanged: () => void }) {
+export function AnnoJobDrawer({
+  jobId,
+  onClose,
+  onChanged,
+}: {
+  jobId: number
+  onClose: () => void
+  onChanged: () => void
+}) {
   const { projectId: orgId } = useProject()
   const unit = useObjectUnit()
   const [version, setVersion] = useState(0)
-  const { data: job, error, isLoading, retry } = useRequest(`my-job:${orgId}:${jobId}:${version}`, () => getMyJob(orgId, jobId), { refreshMs: ANNO_REFRESH_MS })
+  const {
+    data: job,
+    error,
+    isLoading,
+    retry,
+  } = useRequest(`my-job:${orgId}:${jobId}:${version}`, () => getMyJob(orgId, jobId), { refreshMs: ANNO_REFRESH_MS })
   // Job còn ở bước Anno → bấm "Mở CVAT" thì chuyển new / bị trả về sang in progress.
   const working = job && job.bucket !== 'submitted' && !job.is_locked
 
   const footer = job ? (
     <>
       {job.cvat_url && (
-        <a href={job.cvat_url} target="_blank" rel="noreferrer"
-           onClick={() => { if (working) startMyJob(orgId, job.id).then(() => { setVersion((v) => v + 1); onChanged() }, () => {}) }}
-           className="inline-flex h-11 items-center gap-2 rounded-full border border-[#E3E2E3] px-5 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
-          <LinkExternal01 className="size-4" />Mở CVAT
+        <a
+          href={job.cvat_url}
+          target="_blank"
+          rel="noreferrer"
+          onClick={() => {
+            if (working)
+              startMyJob(orgId, job.id).then(
+                () => {
+                  setVersion((v) => v + 1)
+                  onChanged()
+                },
+                () => {},
+              )
+          }}
+          className="inline-flex h-11 items-center gap-2 rounded-full border border-[#E3E2E3] px-5 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
+          <LinkExternal01 className="size-4" />
+          Mở CVAT
         </a>
       )}
     </>
   ) : undefined
 
   return (
-    <Drawer title={job ? `Job ${job.code}` : 'Job'} subtitle={job ? [job.batch_name, job.dataset_name].filter(Boolean).join(' · ') : undefined}
-            onClose={onClose} footer={footer}>
+    <Drawer
+      title={job ? `Job ${job.code}` : 'Job'}
+      subtitle={job ? [job.batch_name, job.dataset_name].filter(Boolean).join(' · ') : undefined}
+      onClose={onClose}
+      footer={footer}>
       {isLoading && !job && <Loading />}
-      {error != null && !job && <div className="p-6"><ErrorBox message={getErrorMessage(error)} onRetry={retry} /></div>}
+      {error != null && !job && (
+        <div className="p-6">
+          <ErrorBox message={getErrorMessage(error)} onRetry={retry} />
+        </div>
+      )}
       {job && (
         <div className="px-6 py-4">
           <dl>
-            <DetailRow label="State"><StateBadge state={job.cvat_state} /></DetailRow>
-            <DetailRow label="Stage"><StageBadge stage={job.cvat_stage} /></DetailRow>
+            <DetailRow label="State">
+              <StateBadge state={job.cvat_state} />
+            </DetailRow>
+            <DetailRow label="Stage">
+              <StageBadge stage={job.cvat_stage} />
+            </DetailRow>
             <DetailRow label="Frame">{job.frame_count} frame</DetailRow>
             <DetailRow label={unit}>{job.object_count || <span className="text-[#A3A3A3]">—</span>}</DetailRow>
-            <DetailRow label="Rework">{job.rework_round ? `${job.rework_round} lượt` : <span className="text-[#A3A3A3]">—</span>}</DetailRow>
-            <DetailRow label="Phụ trách">{job.annotator?.full_name ?? <span className="text-[#A3A3A3]">—</span>}</DetailRow>
-            <DetailRow label="Hạn"><Deadline value={job.deadline} overdue={job.is_overdue} suffix /></DetailRow>
+            <DetailRow label="Rework">
+              {job.rework_round ? `${job.rework_round} lượt` : <span className="text-[#A3A3A3]">—</span>}
+            </DetailRow>
+            <DetailRow label="Phụ trách">
+              {job.annotator?.full_name ?? <span className="text-[#A3A3A3]">—</span>}
+            </DetailRow>
+            <DetailRow label="Hạn">
+              <Deadline value={job.deadline} overdue={job.is_overdue} suffix />
+            </DetailRow>
           </dl>
-          {job.is_locked && <div className="mt-4"><Notice tone="orange">Job đang bị khoá vì quá hạn — liên hệ PM để được mở lại.</Notice></div>}
+          {job.is_locked && (
+            <div className="mt-4">
+              <Notice tone="orange">Job đang bị khoá vì quá hạn — liên hệ PM để được mở lại.</Notice>
+            </div>
+          )}
           {job.auto_qc?.available && (
-            <AutoQcBox job={job} onChanged={() => { setVersion((v) => v + 1); onChanged() }} />
+            <AutoQcBox
+              job={job}
+              onChanged={() => {
+                setVersion((v) => v + 1)
+                onChanged()
+              }}
+            />
           )}
           {job.bucket === 'fix' && job.last_return && <ReturnBox ret={job.last_return} cvatUrl={job.cvat_url} />}
           <h3 className="mb-4 mt-6 text-lg font-bold">Lịch sử</h3>
@@ -93,8 +159,10 @@ function AutoQcBox({ job, onChanged }: { job: MyJobDetail; onChanged: () => void
     setPending(true)
     try {
       await setMyJobAutoQc(orgId, job.id, enabled)
-      toast.success(enabled ? 'Đã bật Auto QC' : 'Đã tắt Auto QC',
-        enabled ? 'Khi bạn nộp, job được tool kiểm trước khi sang QC1.' : 'Khi bạn nộp, job sang QC1 ngay.')
+      toast.success(
+        enabled ? 'Đã bật Auto QC' : 'Đã tắt Auto QC',
+        enabled ? 'Khi bạn nộp, job được tool kiểm trước khi sang QC1.' : 'Khi bạn nộp, job sang QC1 ngay.',
+      )
       onChanged()
     } catch (e) {
       toast.error('Không đổi được Auto QC', getErrorMessage(e))
@@ -103,34 +171,69 @@ function AutoQcBox({ job, onChanged }: { job: MyJobDetail; onChanged: () => void
     }
   }
 
-  const result = qc.state === 'running' ? { tone: 'bg-[#EAF2FD] text-[#1849A9]', text: 'Đang kiểm… job sẽ sang QC1 nếu không có lỗi.' }
-    : qc.state === 'issues' ? {
-      tone: 'bg-[#FDEAF4] text-[#C11574]',
-      text: `Lần ${qc.runs} · ${[qc.errors && `${qc.errors} lỗi`, qc.warnings && `${qc.warnings} cảnh báo`].filter(Boolean).join(' · ')} — sửa trên CVAT rồi nộp lại`,
-    }
-    : qc.state === 'passed' ? { tone: 'bg-[#ECFDF3] text-[#067647]', text: `Sạch lỗi (lần ${qc.runs}) · đã chuyển QC1` }
-    : qc.state === 'skipped' ? { tone: 'bg-[#F4F3F4] text-[#525252]', text: 'Không có rule nào áp dụng cho job này · đã chuyển QC1' }
-    : qc.state === 'failed' ? { tone: 'bg-[#FEF0E7] text-[#B93815]', text: `Tool không chạy được${qc.message ? ` (${qc.message})` : ''} · đã chuyển QC1` }
-    : null
+  const result =
+    qc.state === 'running'
+      ? { tone: 'bg-[#EAF2FD] text-[#1849A9]', text: 'Đang kiểm… job sẽ sang QC1 nếu không có lỗi.' }
+      : qc.state === 'issues'
+        ? {
+            tone: 'bg-[#FDEAF4] text-[#C11574]',
+            text: `Lần ${qc.runs} · ${[qc.errors && `${qc.errors} lỗi`, qc.warnings && `${qc.warnings} cảnh báo`].filter(Boolean).join(' · ')} — sửa trên CVAT rồi nộp lại`,
+          }
+        : qc.state === 'passed'
+          ? { tone: 'bg-[#ECFDF3] text-[#067647]', text: `Sạch lỗi (lần ${qc.runs}) · đã chuyển QC1` }
+          : qc.state === 'skipped'
+            ? { tone: 'bg-[#F4F3F4] text-[#525252]', text: 'Không có rule nào áp dụng cho job này · đã chuyển QC1' }
+            : qc.state === 'failed'
+              ? {
+                  tone: 'bg-[#FEF0E7] text-[#B93815]',
+                  text: `Tool không chạy được${qc.message ? ` (${qc.message})` : ''} · đã chuyển QC1`,
+                }
+              : null
 
   return (
     <div className="mt-4 rounded-2xl border border-[#ECEBEC] px-4 py-3">
       <div className="flex items-center gap-3">
         <span className="min-w-0 flex-1">
           <b className="block">Auto QC</b>
-          <span className="text-xs text-[#6B6B6B]">Tool kiểm lỗi trước khi sang QC1 · chỉ để hỗ trợ bạn, không tính vào báo cáo</span>
+          <span className="text-xs text-[#6B6B6B]">
+            Tool kiểm lỗi trước khi sang QC1 · chỉ để hỗ trợ bạn, không tính vào báo cáo
+          </span>
         </span>
-        <Toggle checked={qc.enabled} disabled={!qc.can_toggle || pending} onChange={toggle} label="Dùng Auto QC khi nộp" />
+        <Toggle
+          checked={qc.enabled}
+          disabled={!qc.can_toggle || pending}
+          onChange={toggle}
+          label="Dùng Auto QC khi nộp"
+        />
       </div>
       {result && (
-        <button type="button" disabled={issues.length === 0} onClick={() => setOpen(true)}
-                className={cx('mt-3 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-opacity enabled:hover:opacity-85', result.tone)}>
-          {qc.state === 'running' && <span className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" />}
+        <button
+          type="button"
+          disabled={issues.length === 0}
+          onClick={() => setOpen(true)}
+          className={cx(
+            'mt-3 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-sm transition-opacity enabled:hover:opacity-85',
+            result.tone,
+          )}>
+          {qc.state === 'running' && (
+            <span className="size-3.5 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent" />
+          )}
           <span className="min-w-0 flex-1">{result.text}</span>
-          {issues.length > 0 && <span className="shrink-0 text-xs font-semibold">{pendingIssues ? `${pendingIssues} chưa sửa` : 'đã sửa hết'} ›</span>}
+          {issues.length > 0 && (
+            <span className="shrink-0 text-xs font-semibold">
+              {pendingIssues ? `${pendingIssues} chưa sửa` : 'đã sửa hết'} ›
+            </span>
+          )}
         </button>
       )}
-      {open && <IssueListModal title={`Lỗi Auto QC · ${job.code}`} issues={issues} cvatUrl={job.cvat_url} onClose={() => setOpen(false)} />}
+      {open && (
+        <IssueListModal
+          title={`Lỗi Auto QC · ${job.code}`}
+          issues={issues}
+          cvatUrl={job.cvat_url}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </div>
   )
 }
@@ -146,8 +249,11 @@ function ReturnBox({ ret, cvatUrl }: { ret: LastReturn; cvatUrl: string | null }
   const title = `${ret.stage} trả về${ret.by ? ` · ${ret.by.full_name}` : ''}`
   return (
     <>
-      <button type="button" onClick={() => setOpen(true)} disabled={issues.length === 0}
-              className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-[#FDEAF4] px-4 py-3 text-left transition-colors enabled:hover:bg-[#FBD9EC]">
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        disabled={issues.length === 0}
+        className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-[#FDEAF4] px-4 py-3 text-left transition-colors enabled:hover:bg-[#FBD9EC]">
         <span className="min-w-0 flex-1">
           <span className="block font-semibold text-[#C11574]">{title}</span>
           <span className="mt-1 block whitespace-pre-line text-sm text-[#141414]">
@@ -164,31 +270,53 @@ function ReturnBox({ ret, cvatUrl }: { ret: LastReturn; cvatUrl: string | null }
 }
 
 /** Hộp thoại giữa màn hình: các issue QC ghi trên CVAT (số issue, frame, ghi chú, link mở CVAT đúng frame). */
-export function IssueListModal({ title, issues, cvatUrl, onClose }: {
-  title: string; issues: JobIssue[]; cvatUrl: string | null; onClose: () => void
+export function IssueListModal({
+  title,
+  issues,
+  cvatUrl,
+  onClose,
+}: {
+  title: string
+  issues: JobIssue[]
+  cvatUrl: string | null
+  onClose: () => void
 }) {
   const pending = issues.filter((i) => !i.resolved).length
   return (
-    <Modal title={title} subtitle={`${issues.length} issue · ${pending} chưa sửa · ${issues.length - pending} đã sửa`}
-           width="max-w-[600px]" onClose={onClose}>
+    <Modal
+      title={title}
+      subtitle={`${issues.length} issue · ${pending} chưa sửa · ${issues.length - pending} đã sửa`}
+      width="max-w-[600px]"
+      onClose={onClose}>
       <ul className="space-y-2.5">
         {issues.map((issue) => (
           <li key={issue.id} className="rounded-2xl border border-[#ECEBEC] px-4 py-3 text-sm">
             <div className="flex items-center gap-2">
               <b className="text-[15px]">Issue #{issue.id}</b>
               <span className="text-[#6B6B6B]">· frame {issue.frame}</span>
-              <span className={cx('ml-auto rounded-full px-2.5 py-0.5 text-xs font-semibold',
-                issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]')}>
+              <span
+                className={cx(
+                  'ml-auto rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                  issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
+                )}>
                 {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
               </span>
             </div>
-            <p className="mt-1.5 whitespace-pre-line text-[#141414]">{issue.message || <span className="text-[#A3A3A3]">Không có ghi chú</span>}</p>
+            <p className="mt-1.5 whitespace-pre-line text-[#141414]">
+              {issue.message || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
+            </p>
             <div className="mt-2 flex items-center gap-2 text-xs text-[#6B6B6B]">
-              <span>{issue.by ?? 'QC'} · {dayMonth(issue.created_at)}</span>
+              <span>
+                {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
+              </span>
               {cvatUrl && (
-                <a href={`${cvatUrl}?frame=${issue.frame}`} target="_blank" rel="noreferrer"
-                   className="ml-auto inline-flex items-center gap-1 font-semibold text-[#1570EF]! hover:underline">
-                  Mở frame {issue.frame} trên CVAT<LinkExternal01 className="size-3.5" />
+                <a
+                  href={`${cvatUrl}?frame=${issue.frame}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="ml-auto inline-flex items-center gap-1 font-semibold text-[#1570EF]! hover:underline">
+                  Mở frame {issue.frame} trên CVAT
+                  <LinkExternal01 className="size-3.5" />
                 </a>
               )}
             </div>

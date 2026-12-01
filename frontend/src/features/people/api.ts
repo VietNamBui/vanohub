@@ -9,14 +9,21 @@ export const listOrgMembers = async (orgId: number) => (await apiClient.get<OrgM
 
 /** Tìm tài khoản VanoHub chưa thuộc organization (theo tên, tài khoản, email). */
 export const searchUsers = async (orgId: number, q: string) =>
-  (await apiClient.get<(UserBrief & { email: string; is_member?: boolean })[]>(p(orgId, 'user-search/'), { params: { q } })).data
+  (
+    await apiClient.get<(UserBrief & { email: string; is_member?: boolean })[]>(p(orgId, 'user-search/'), {
+      params: { q },
+    })
+  ).data
 
 /** Thêm tài khoản có sẵn vào organization. */
 export const addExistingMember = async (orgId: number, data: { user: number; roles: Role[]; team: number | null }) =>
   (await apiClient.post<OrgMember & { cvat_membership?: CvatMembershipResult }>(p(orgId, 'members/'), data)).data
 
 /** Kết quả tự thêm vào CVAT organization tương ứng: ai vừa được thêm, cảnh báo nếu không thêm được. */
-export interface CvatMembershipResult { added: string[]; warnings: string[] }
+export interface CvatMembershipResult {
+  added: string[]
+  warnings: string[]
+}
 
 /** "Đổi vị trí": đặt lại vị trí (Anno / QC1 / QC2) và team. */
 export const updateOrgMember = async (orgId: number, userId: number, data: { roles?: Role[]; team?: number | null }) =>

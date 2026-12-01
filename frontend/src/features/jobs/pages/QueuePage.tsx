@@ -17,7 +17,9 @@ import type { JobStatus } from '../types'
 export default function QueuePage() {
   const { projectId } = useProject()
   const [batch, setBatch] = useState<number>()
-  const { data, error, isLoading, retry } = useRequest(`queue:${projectId}:${batch ?? ''}`, () => getJobQueue(projectId, batch))
+  const { data, error, isLoading, retry } = useRequest(`queue:${projectId}:${batch ?? ''}`, () =>
+    getJobQueue(projectId, batch),
+  )
   const { data: batches } = useRequest(`batches:${projectId}`, () => listBatches(projectId))
 
   return (
@@ -28,16 +30,24 @@ export default function QueuePage() {
           <p>Backlog theo từng stage. Bấm số liệu để mở danh sách job tương ứng.</p>
         </div>
         <Select
-          allowClear placeholder="Tất cả task" style={{ width: 200 }} value={batch} onChange={setBatch}
+          allowClear
+          placeholder="Tất cả task"
+          style={{ width: 200 }}
+          value={batch}
+          onChange={setBatch}
           options={batches?.map((b) => ({ value: b.id, label: b.name }))}
         />
       </div>
       <Alert
-        type="info" showIcon style={{ marginBottom: 16 }}
+        type="info"
+        showIcon
+        style={{ marginBottom: 16 }}
         title="Quy tắc phân phối tự động (ưu tiên rework, giới hạn job theo người) chưa có đặc tả — hiện PM giao việc thủ công ở trang Jobs / Tải công việc."
       />
       {isLoading && <StateView kind="loading" />}
-      {error != null && <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />}
+      {error != null && (
+        <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />
+      )}
       {data && (
         <>
           <Row gutter={[16, 16]}>
@@ -47,22 +57,29 @@ export default function QueuePage() {
                   <Statistic title="Job đang ở stage" value={stage.total} />
                   <Descriptions column={1} size="small" style={{ marginTop: 16 }}>
                     {stage.stage !== 'qc2' && (
-                      <Descriptions.Item label={stage.stage === 'annotation' ? 'Chưa có annotator' : 'Chưa có người QC1'}>
+                      <Descriptions.Item
+                        label={stage.stage === 'annotation' ? 'Chưa có annotator' : 'Chưa có người QC1'}>
                         {stage.unassigned}
                       </Descriptions.Item>
                     )}
-                    {stage.stage === 'annotation' && <Descriptions.Item label="Rework">{stage.rework}</Descriptions.Item>}
+                    {stage.stage === 'annotation' && (
+                      <Descriptions.Item label="Rework">{stage.rework}</Descriptions.Item>
+                    )}
                     <Descriptions.Item label="Escalated">{stage.escalated}</Descriptions.Item>
                     <Descriptions.Item label="Quá hạn">{stage.overdue}</Descriptions.Item>
                     <Descriptions.Item label="Đang khoá">{stage.locked}</Descriptions.Item>
                   </Descriptions>
                   <div style={{ marginTop: 12 }}>
                     {Object.entries(stage.by_status).map(([status, n]) => (
-                      <Tag key={status}>{JOB_STATUS_LABELS[status as JobStatus]}: {n}</Tag>
+                      <Tag key={status}>
+                        {JOB_STATUS_LABELS[status as JobStatus]}: {n}
+                      </Tag>
                     ))}
                   </div>
                   <div style={{ marginTop: 12 }}>
-                    <Link to={`../jobs${batch ? `?batch=${batch}` : ''}`} relative="path">Xem danh sách job →</Link>
+                    <Link to={`../jobs${batch ? `?batch=${batch}` : ''}`} relative="path">
+                      Xem danh sách job →
+                    </Link>
                   </div>
                 </Card>
               </Col>

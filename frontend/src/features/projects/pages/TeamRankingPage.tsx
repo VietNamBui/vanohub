@@ -15,7 +15,13 @@ export default function TeamRankingPage() {
   const maxObjects = Math.max(1, ...(ranking.data?.rows.map((r) => r.objects_done) ?? [1]))
 
   if (ranking.error != null) {
-    return <StateView kind="error" description={getErrorMessage(ranking.error)} action={{ label: 'Thử lại', onClick: ranking.retry }} />
+    return (
+      <StateView
+        kind="error"
+        description={getErrorMessage(ranking.error)}
+        action={{ label: 'Thử lại', onClick: ranking.retry }}
+      />
+    )
   }
 
   return (
@@ -26,7 +32,9 @@ export default function TeamRankingPage() {
           <p>So sánh năng suất và chất lượng giữa các team.</p>
         </div>
       </div>
-      {ranking.data && <Alert type="info" showIcon style={{ marginBottom: 16 }} title={`KPI tạm tính — ${ranking.data.formula}`} />}
+      {ranking.data && (
+        <Alert type="info" showIcon style={{ marginBottom: 16 }} title={`KPI tạm tính — ${ranking.data.formula}`} />
+      )}
       <Row gutter={[16, 16]}>
         <Col xs={24} xl={14}>
           <Card title="Bảng xếp hạng team">

@@ -5,7 +5,13 @@ import { cx } from '@/utils/cx'
 const MASK = '••••••••'
 
 /** Mật khẩu mặc định ẩn; bấm con mắt để hiện, có nút copy. */
-export default function PasswordText({ password, defaultVisible = false }: { password: string; defaultVisible?: boolean }) {
+export default function PasswordText({
+  password,
+  defaultVisible = false,
+}: {
+  password: string
+  defaultVisible?: boolean
+}) {
   const [visible, setVisible] = useState(defaultVisible)
   const [copied, setCopied] = useState(false)
 
@@ -22,7 +28,8 @@ export default function PasswordText({ password, defaultVisible = false }: { pas
 
   return (
     <span className="inline-flex items-center gap-1">
-      <span className={cx('min-w-[6.5rem] font-mono text-sm', visible ? 'text-primary' : 'tracking-widest text-tertiary')}>
+      <span
+        className={cx('min-w-[6.5rem] font-mono text-sm', visible ? 'text-primary' : 'tracking-widest text-tertiary')}>
         {visible ? password : MASK}
       </span>
       <IconButton label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} onClick={() => setVisible((v) => !v)}>
@@ -35,7 +42,12 @@ export default function PasswordText({ password, defaultVisible = false }: { pas
   )
 }
 
-export function IconButton({ label, onClick, children, disabled }: {
+export function IconButton({
+  label,
+  onClick,
+  children,
+  disabled,
+}: {
   label: string
   onClick: () => void
   children: React.ReactNode
@@ -51,8 +63,7 @@ export function IconButton({ label, onClick, children, disabled }: {
         event.stopPropagation()
         onClick()
       }}
-      className="rounded-md p-1 text-fg-quaternary outline-focus-ring hover:bg-primary_hover hover:text-fg-quaternary_hover focus-visible:outline-2 disabled:cursor-wait disabled:opacity-50"
-    >
+      className="rounded-md p-1 text-fg-quaternary outline-focus-ring hover:bg-primary_hover hover:text-fg-quaternary_hover focus-visible:outline-2 disabled:cursor-wait disabled:opacity-50">
       {children}
     </button>
   )

@@ -35,7 +35,10 @@ export function useRequest<T>(key: string, request: () => Promise<T>, options?: 
     let ignore = false
     const refresh = () => {
       if (document.visibilityState !== 'visible') return
-      run().then((data) => !ignore && setResult({ key: requestKey, data, error: null }), () => {})
+      run().then(
+        (data) => !ignore && setResult({ key: requestKey, data, error: null }),
+        () => {},
+      )
     }
     const timer = window.setInterval(refresh, refreshMs)
     document.addEventListener('visibilitychange', refresh)

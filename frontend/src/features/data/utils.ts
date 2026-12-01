@@ -2,7 +2,9 @@ import type { Job } from '../jobs/types'
 
 /** Những người đã / đang phụ trách job: Anno → QC1 → QC2. */
 export function jobPeople(job: Job) {
-  return [job.annotator?.full_name, job.qc1_reviewer?.full_name, job.qc2?.auditor?.full_name].filter(Boolean) as string[]
+  return [job.annotator?.full_name, job.qc1_reviewer?.full_name, job.qc2?.auditor?.full_name].filter(
+    Boolean,
+  ) as string[]
 }
 
 export const PRIORITY_LABEL = { low: 'Thấp', normal: 'Thường', high: 'Cao' } as const

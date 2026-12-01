@@ -45,10 +45,12 @@ export default function AssignModal({ open, projectId, title, initial, confirmLo
       onOk={handleOk}
       onCancel={onCancel}
       confirmLoading={confirmLoading}
-      destroyOnHidden
-    >
+      destroyOnHidden>
       <Form form={form} layout="vertical" initialValues={initial} preserve={false}>
-        <Form.Item name="annotator" label="Annotator" extra="Chỉ hiện người có vai trò Annotator. Số job là số job đang giữ.">
+        <Form.Item
+          name="annotator"
+          label="Annotator"
+          extra="Chỉ hiện người có vai trò Annotator. Số job là số job đang giữ.">
           <MemberSelect projectId={projectId} role="annotator" />
         </Form.Item>
         <Form.Item name="qc1_reviewer" label="Người QC1" extra="Luật bốn mắt: không được trùng annotator.">

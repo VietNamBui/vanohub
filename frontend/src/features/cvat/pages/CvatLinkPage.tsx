@@ -44,9 +44,13 @@ export default function CvatLinkPage() {
       </header>
 
       {error != null && !state ? (
-        <SectionCard><PageState kind="error" description={getErrorMessage(error)} onRetry={retry} /></SectionCard>
+        <SectionCard>
+          <PageState kind="error" description={getErrorMessage(error)} onRetry={retry} />
+        </SectionCard>
       ) : isLoading && !state ? (
-        <SectionCard><PageState kind="loading" /></SectionCard>
+        <SectionCard>
+          <PageState kind="loading" />
+        </SectionCard>
       ) : state ? (
         <>
           <StatusCard state={state} username={user?.username ?? ''} onChanged={changed} />
@@ -66,8 +70,8 @@ export default function CvatLinkPage() {
         <div className="mt-5 flex gap-3 rounded-xl bg-secondary p-4">
           <FeaturedIcon icon={Shield01} color="gray" theme="modern" size="sm" />
           <p className="text-sm text-tertiary">
-            VanoHub không lưu mật khẩu hay token CVAT của bạn — chỉ lưu tên tài khoản CVAT để biết giao job cho ai.
-            Sau khi liên kết, bạn có thể xoá token trong CVAT. Huỷ liên kết bất cứ lúc nào.
+            VanoHub không lưu mật khẩu hay token CVAT của bạn — chỉ lưu tên tài khoản CVAT để biết giao job cho ai. Sau
+            khi liên kết, bạn có thể xoá token trong CVAT. Huỷ liên kết bất cứ lúc nào.
           </p>
         </div>
       </SectionCard>
@@ -75,7 +79,15 @@ export default function CvatLinkPage() {
   )
 }
 
-function StatusCard({ state, username, onChanged }: { state: CvatLinkState; username: string; onChanged: (s: CvatLinkState) => void }) {
+function StatusCard({
+  state,
+  username,
+  onChanged,
+}: {
+  state: CvatLinkState
+  username: string
+  onChanged: (s: CvatLinkState) => void
+}) {
   const [confirm, setConfirm] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -98,7 +110,11 @@ function StatusCard({ state, username, onChanged }: { state: CvatLinkState; user
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
         <div className="flex items-center gap-3">
           <AccountMark label="VH" className="bg-brand-solid" />
-          <div className={cx('flex w-10 items-center justify-center', state.linked ? 'text-fg-success-primary' : 'text-fg-quaternary')}>
+          <div
+            className={cx(
+              'flex w-10 items-center justify-center',
+              state.linked ? 'text-fg-success-primary' : 'text-fg-quaternary',
+            )}>
             {state.linked ? <Link01 className="size-5" /> : <LinkBroken01 className="size-5" />}
           </div>
           <AccountMark label="CVAT" className="bg-primary-solid text-xs" />
@@ -107,9 +123,15 @@ function StatusCard({ state, username, onChanged }: { state: CvatLinkState; user
         <div className="flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-md font-semibold text-primary">Tài khoản CVAT</h2>
-            {state.linked
-              ? <Badge type="pill-color" size="sm" color="success">Đã liên kết</Badge>
-              : <Badge type="pill-color" size="sm" color="gray">Chưa liên kết</Badge>}
+            {state.linked ? (
+              <Badge type="pill-color" size="sm" color="success">
+                Đã liên kết
+              </Badge>
+            ) : (
+              <Badge type="pill-color" size="sm" color="gray">
+                Chưa liên kết
+              </Badge>
+            )}
           </div>
           <p className="mt-1 text-sm text-tertiary">
             {state.linked ? (
@@ -119,13 +141,18 @@ function StatusCard({ state, username, onChanged }: { state: CvatLinkState; user
                 {state.linked_at && <span className="text-quaternary"> · từ {formatDateTime(state.linked_at)}</span>}
               </>
             ) : (
-              <>Tài khoản VanoHub <span className="font-medium text-secondary">{username}</span> chưa được liên kết với tài khoản CVAT nào.</>
+              <>
+                Tài khoản VanoHub <span className="font-medium text-secondary">{username}</span> chưa được liên kết với
+                tài khoản CVAT nào.
+              </>
             )}
           </p>
         </div>
 
         {state.linked && (
-          <Button color="secondary-destructive" size="md" iconLeading={LinkBroken01} onPress={() => setConfirm(true)}>Huỷ liên kết</Button>
+          <Button color="secondary-destructive" size="md" iconLeading={LinkBroken01} onPress={() => setConfirm(true)}>
+            Huỷ liên kết
+          </Button>
         )}
       </div>
 
@@ -136,14 +163,15 @@ function StatusCard({ state, username, onChanged }: { state: CvatLinkState; user
           isOpen
           destructive
           title="Huỷ liên kết CVAT?"
-          description={state.jobs_held
-            ? `Bạn đang giữ ${state.jobs_held} job. Sau khi huỷ, các job này sẽ không còn giao cho bạn trên CVAT cho đến khi bạn liên kết lại.`
-            : 'Bạn có thể liên kết lại bất cứ lúc nào.'}
+          description={
+            state.jobs_held
+              ? `Bạn đang giữ ${state.jobs_held} job. Sau khi huỷ, các job này sẽ không còn giao cho bạn trên CVAT cho đến khi bạn liên kết lại.`
+              : 'Bạn có thể liên kết lại bất cứ lúc nào.'
+          }
           submitLabel="Huỷ liên kết"
           onClose={() => setConfirm(false)}
           onSubmit={unlink}
-          pending={pending}
-        >
+          pending={pending}>
           {error && <p className="text-sm text-error-primary">{error}</p>}
         </FormDialog>
       )}
@@ -155,7 +183,11 @@ function StatusCard({ state, username, onChanged }: { state: CvatLinkState; user
 function SyncNotice({ state }: { state: CvatLinkState }) {
   if (!state.sync) {
     if (state.linked && state.jobs_held) {
-      return <p className="mt-4 text-sm text-tertiary">Bạn đang giữ {state.jobs_held} job — mở tab <b>Jobs</b> trong CVAT để làm.</p>
+      return (
+        <p className="mt-4 text-sm text-tertiary">
+          Bạn đang giữ {state.jobs_held} job — mở tab <b>Jobs</b> trong CVAT để làm.
+        </p>
+      )
     }
     return null
   }
@@ -163,16 +195,25 @@ function SyncNotice({ state }: { state: CvatLinkState }) {
     return (
       <div role="alert" className="mt-5 rounded-xl bg-primary p-4 text-sm ring-1 ring-yellow-200 ring-inset">
         <p className="font-semibold text-warning-primary">Đã liên kết, nhưng chưa đồng bộ được job sang CVAT</p>
-        <p className="mt-0.5 text-tertiary">{state.sync.error} — VanoHub sẽ thử lại ở lần đồng bộ batch tiếp theo. Báo PM nếu lỗi kéo dài.</p>
+        <p className="mt-0.5 text-tertiary">
+          {state.sync.error} — VanoHub sẽ thử lại ở lần đồng bộ batch tiếp theo. Báo PM nếu lỗi kéo dài.
+        </p>
       </div>
     )
   }
   if (!state.linked) return null
   return (
     <div role="status" className="mt-5 rounded-xl bg-secondary p-4 text-sm text-tertiary">
-      {state.sync.pushed
-        ? <>Đã giao <b className="text-secondary">{state.sync.pushed} job</b> cho bạn trên CVAT. Mở tab <b>Jobs</b> trong CVAT để làm.</>
-        : state.jobs_held ? <>Các job bạn đang giữ đã có sẵn trên CVAT.</> : <>Hiện bạn chưa giữ job nào.</>}
+      {state.sync.pushed ? (
+        <>
+          Đã giao <b className="text-secondary">{state.sync.pushed} job</b> cho bạn trên CVAT. Mở tab <b>Jobs</b> trong
+          CVAT để làm.
+        </>
+      ) : state.jobs_held ? (
+        <>Các job bạn đang giữ đã có sẵn trên CVAT.</>
+      ) : (
+        <>Hiện bạn chưa giữ job nào.</>
+      )}
     </div>
   )
 }
@@ -203,17 +244,36 @@ function LinkForm({ cvatUrl, onLinked }: { cvatUrl: string; onLinked: (s: CvatLi
 
   const steps = [
     { title: 'Đăng nhập CVAT', note: 'Dùng đúng tài khoản bạn làm việc hằng ngày trên CVAT.' },
-    { title: 'Tạo API Token', note: 'Bấm tên tài khoản (góc trên bên phải) → Profile → tab Security → Create API Token. Bật “Read-only” là đủ, nên đặt ngày hết hạn (Expires) ngắn. Copy token ngay vì CVAT chỉ hiện một lần.' },
+    {
+      title: 'Tạo API Token',
+      note: 'Bấm tên tài khoản (góc trên bên phải) → Profile → tab Security → Create API Token. Bật “Read-only” là đủ, nên đặt ngày hết hạn (Expires) ngắn. Copy token ngay vì CVAT chỉ hiện một lần.',
+    },
     { title: 'Dán token vào ô bên dưới', note: 'VanoHub kiểm tra token thuộc tài khoản CVAT nào rồi bỏ token đi.' },
   ]
 
   return (
-    <SectionCard title="Liên kết tài khoản" description="Liên kết bằng Access Token của CVAT — không cần nhập mật khẩu CVAT."
-      actions={base && <Button size="sm" color="secondary" iconTrailing={LinkExternal01} href={base} target="_blank" rel="noreferrer">Mở CVAT</Button>}>
+    <SectionCard
+      title="Liên kết tài khoản"
+      description="Liên kết bằng Access Token của CVAT — không cần nhập mật khẩu CVAT."
+      actions={
+        base && (
+          <Button
+            size="sm"
+            color="secondary"
+            iconTrailing={LinkExternal01}
+            href={base}
+            target="_blank"
+            rel="noreferrer">
+            Mở CVAT
+          </Button>
+        )
+      }>
       <ol className="flex flex-col">
         {steps.map((step, index) => (
           <li key={step.title} className="relative flex gap-4 pb-5 last:pb-0">
-            {index < steps.length - 1 && <span aria-hidden className="absolute top-9 bottom-1 left-4 w-px bg-border-secondary" />}
+            {index < steps.length - 1 && (
+              <span aria-hidden className="absolute top-9 bottom-1 left-4 w-px bg-border-secondary" />
+            )}
             <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-brand-secondary text-sm font-semibold text-brand-secondary ring-1 ring-brand ring-inset">
               {index + 1}
             </span>
@@ -225,7 +285,12 @@ function LinkForm({ cvatUrl, onLinked }: { cvatUrl: string; onLinked: (s: CvatLi
         ))}
       </ol>
 
-      <form className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-start" onSubmit={(e) => { e.preventDefault(); submit() }}>
+      <form
+        className="mt-6 flex flex-col gap-3 sm:flex-row sm:items-start"
+        onSubmit={(e) => {
+          e.preventDefault()
+          submit()
+        }}>
         <div className="relative flex-1">
           <Input
             aria-label="CVAT Access Token"
@@ -237,12 +302,17 @@ function LinkForm({ cvatUrl, onLinked }: { cvatUrl: string; onLinked: (s: CvatLi
             isInvalid={error != null}
             hint={error ?? undefined}
           />
-          <button type="button" onClick={() => setShow((s) => !s)} aria-label={show ? 'Ẩn token' : 'Hiện token'}
+          <button
+            type="button"
+            onClick={() => setShow((s) => !s)}
+            aria-label={show ? 'Ẩn token' : 'Hiện token'}
             className="absolute top-2.5 right-3 text-fg-quaternary hover:text-fg-quaternary_hover">
             {show ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
           </button>
         </div>
-        <Button type="submit" size="md" iconLeading={Link01} isLoading={pending}>Liên kết</Button>
+        <Button type="submit" size="md" iconLeading={Link01} isLoading={pending}>
+          Liên kết
+        </Button>
       </form>
     </SectionCard>
   )
@@ -250,7 +320,8 @@ function LinkForm({ cvatUrl, onLinked }: { cvatUrl: string; onLinked: (s: CvatLi
 
 function AccountMark({ label, className }: { label: string; className?: string }) {
   return (
-    <span className={`flex size-12 items-center justify-center rounded-xl text-sm font-bold text-white shadow-xs ${className ?? ''}`}>
+    <span
+      className={`flex size-12 items-center justify-center rounded-xl text-sm font-bold text-white shadow-xs ${className ?? ''}`}>
       {label}
     </span>
   )

@@ -25,7 +25,11 @@ export default function MetricCard({ title, metric, suffix }: { title: string; m
         suffix={!pending && metric.value != null ? suffix : undefined}
       />
       {pending && <Tag style={{ marginTop: 8 }}>Chưa chốt công thức</Tag>}
-      {metric.status === 'provisional' && <Tag color="blue" style={{ marginTop: 8 }}>Tạm tính</Tag>}
+      {metric.status === 'provisional' && (
+        <Tag color="blue" style={{ marginTop: 8 }}>
+          Tạm tính
+        </Tag>
+      )}
     </Card>
   )
 }

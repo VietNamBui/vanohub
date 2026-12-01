@@ -9,9 +9,7 @@ import type { CurrentUser } from './types'
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<CurrentUser | null>(null)
   // Có token đã lưu → cần hỏi backend xem token còn dùng được không.
-  const [status, setStatus] = useState<AuthStatus>(() =>
-    tokenStorage.getAccess() ? 'checking' : 'anonymous',
-  )
+  const [status, setStatus] = useState<AuthStatus>(() => (tokenStorage.getAccess() ? 'checking' : 'anonymous'))
 
   useEffect(() => {
     // Khi refresh token cũng hết hạn, axios client gọi hàm này.
@@ -54,7 +52,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /** Tải lại thông tin người dùng (sau khi tự sửa hồ sơ). */
   const refreshUser = useCallback(async () => setUser(await fetchCurrentUser()), [])
 
-  const value = useMemo(() => ({ status, user, login, logout, refreshUser }), [status, user, login, logout, refreshUser])
+  const value = useMemo(
+    () => ({ status, user, login, logout, refreshUser }),
+    [status, user, login, logout, refreshUser],
+  )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }

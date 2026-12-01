@@ -50,18 +50,28 @@ export const setDatasetLock = async (id: number, datasetId: number, lock: boolea
 /** "Task" (CVAT task) của organization. */
 export const listBatches = async (id: number, params: { dataset?: number; status?: string; search?: string } = {}) =>
   (await apiClient.get<Batch[]>(p(id, 'batches/'), { params: cleanParams(params) })).data
-export const updateBatch = async (id: number, batchId: number, data: { deadline?: string | null; team?: number | null }) =>
-  (await apiClient.patch<Batch>(p(id, `batches/${batchId}/`), data)).data
+export const updateBatch = async (
+  id: number,
+  batchId: number,
+  data: { deadline?: string | null; team?: number | null },
+) => (await apiClient.patch<Batch>(p(id, `batches/${batchId}/`), data)).data
 export const setBatchLock = async (id: number, batchId: number, lock: boolean) =>
   (await apiClient.post<Batch>(p(id, `batches/${batchId}/${lock ? 'lock' : 'unlock'}/`))).data
 
 // --- Đồng bộ CVAT (Organization → Project → Task → Job) ---
 /** Kéo project / task / job của organization từ CVAT về. */
 export const syncProjectWithCvat = async (id: number, countObjects = false) =>
-  (await apiClient.post<ProjectSyncResult>(p(id, 'cvat-sync/'), { count_objects: countObjects }, { timeout: 120_000 })).data
+  (await apiClient.post<ProjectSyncResult>(p(id, 'cvat-sync/'), { count_objects: countObjects }, { timeout: 120_000 }))
+    .data
 /** Làm mới các batch có job của người gọi (Annotator / QC1 / QC2) từ CVAT. */
 export const syncMyJobsWithCvat = async (id: number, countObjects = false) =>
-  (await apiClient.post<MyCvatSyncResult>(p(id, 'my/cvat-sync/'), { count_objects: countObjects }, { timeout: 120_000 })).data
+  (
+    await apiClient.post<MyCvatSyncResult>(
+      p(id, 'my/cvat-sync/'),
+      { count_objects: countObjects },
+      { timeout: 120_000 },
+    )
+  ).data
 /** Kéo CVAT organization (và vai trò thành viên) về VanoHub. */
 export const syncOrganizationsFromCvat = async () =>
   (await apiClient.post<ProjectsSyncResult>('/cvat/sync-organizations/', {}, { timeout: 120_000 })).data

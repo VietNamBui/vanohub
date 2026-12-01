@@ -10,5 +10,9 @@ const LABELS: Record<DataStatus, { label: string; color: 'brand' | 'gray' | 'suc
 /** Trạng thái dataset / batch (bản Untitled UI của DataStatusTag). */
 export default function DataStatusBadge({ status }: { status: DataStatus }) {
   const { label, color } = LABELS[status]
-  return <Badge type="pill-color" size="sm" color={color}>{label}</Badge>
+  return (
+    <Badge type="pill-color" size="sm" color={color}>
+      {label}
+    </Badge>
+  )
 }
