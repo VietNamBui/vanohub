@@ -1,5 +1,3 @@
-import { App as AntApp, ConfigProvider } from 'antd'
-import viVN from 'antd/locale/vi_VN'
 import dayjs from 'dayjs'
 import 'dayjs/locale/vi'
 import { StrictMode } from 'react'
@@ -13,12 +11,7 @@ dayjs.locale('vi')
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <ConfigProvider locale={viVN} theme={{ token: { colorPrimary: '#1677ff', borderRadius: 6 } }}>
-      {/* AntApp cung cấp message / modal / notification qua App.useApp() */}
-      <AntApp>
-        <App />
-        <Toaster />
-      </AntApp>
-    </ConfigProvider>
+    <App />
+    <Toaster />
   </StrictMode>,
 )

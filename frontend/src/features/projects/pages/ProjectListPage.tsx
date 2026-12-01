@@ -1,11 +1,11 @@
 import { RefreshCw01 } from '@untitledui/icons'
-import { Card, Col, Row, Typography } from 'antd'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { Button } from '@/components/base/buttons/button'
 import { getErrorMessage } from '../../../shared/api/errors'
 import StateView from '../../../shared/components/StateView'
 import { useRequest } from '../../../shared/hooks/useRequest'
+import { Card } from '../../../shared/ui/primitives'
 import { listProjects, syncOrganizationsFromCvat } from '../api'
 import type { ProjectsSyncResult } from '../types'
 
@@ -34,7 +34,7 @@ export default function ProjectListPage() {
   }
 
   return (
-    <div className="page" style={{ maxWidth: 1200, margin: '0 auto' }}>
+    <div className="page mx-auto max-w-300">
       <div className="page-header">
         <div>
           <h1>Organization của bạn</h1>
@@ -63,19 +63,18 @@ export default function ProjectListPage() {
           description="Được thêm vào CVAT organization (PM: vai trò Owner / Maintainer) → liên kết tài khoản CVAT → bấm “Đồng bộ từ CVAT”."
         />
       )}
-      <Row gutter={[16, 16]}>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {projects?.map((project) => (
-          <Col xs={24} md={12} xl={8} key={project.id}>
-            <Link to={`/projects/${project.id}`}>
-              <Card hoverable title={project.name} style={{ height: '100%' }}>
-                <Typography.Paragraph type="secondary" ellipsis={{ rows: 2 }}>
-                  {project.description || 'Không có mô tả'}
-                </Typography.Paragraph>
-              </Card>
-            </Link>
-          </Col>
+          <Link key={project.id} to={`/projects/${project.id}`} className="block h-full">
+            <Card
+              title={project.name}
+              className="h-full transition hover:border-[#D0D5DD] hover:shadow-sm"
+              bodyClassName="pt-2">
+              <p className="line-clamp-2 text-sm text-[#6B6B6B]">{project.description || 'Không có mô tả'}</p>
+            </Card>
+          </Link>
         ))}
-      </Row>
+      </div>
     </div>
   )
 }

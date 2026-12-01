@@ -1,7 +1,7 @@
-import { Card, List, Space, Tag, Typography } from 'antd'
 import { getErrorMessage } from '../../../shared/api/errors'
 import StateView from '../../../shared/components/StateView'
 import { useRequest } from '../../../shared/hooks/useRequest'
+import { Badge, Card, Loading } from '../../../shared/ui/primitives'
 import { ROLE_LABELS } from '../../../shared/types/roles'
 import { formatDateTime } from '../../../shared/utils/format'
 import { listAnnouncements } from '../api'
@@ -23,33 +23,32 @@ export default function AnnouncementsPage() {
       <Card title="Lịch sử thông báo">
         {error != null ? (
           <StateView kind="error" description={getErrorMessage(error)} action={{ label: 'Thử lại', onClick: retry }} />
+        ) : isLoading ? (
+          <Loading />
+        ) : !data || data.length === 0 ? (
+          <p className="py-8 text-center text-sm text-[#6B6B6B]">Chưa có thông báo</p>
         ) : (
-          <List
-            loading={isLoading}
-            dataSource={data ?? []}
-            locale={{ emptyText: 'Chưa có thông báo' }}
-            renderItem={(a) => (
-              <List.Item>
-                <List.Item.Meta
-                  title={
-                    <Space wrap>
-                      <span>{a.sender?.full_name}</span>
-                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                        {formatDateTime(a.created_at)}
-                      </Typography.Text>
-                      {a.target_roles.length === 0 ? (
-                        <Tag>Mọi vai trò</Tag>
-                      ) : (
-                        a.target_roles.map((r) => <Tag key={r}>{ROLE_LABELS[r]}</Tag>)
-                      )}
-                      {a.target_team_name && <Tag color="blue">{a.target_team_name}</Tag>}
-                    </Space>
-                  }
-                  description={<span style={{ whiteSpace: 'pre-wrap', color: 'inherit' }}>{a.content}</span>}
-                />
-              </List.Item>
-            )}
-          />
+          <ul className="divide-y divide-[#ECEBEC]">
+            {data.map((a) => (
+              <li key={a.id} className="py-3.5 first:pt-0 last:pb-0">
+                <div className="mb-1 flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-semibold text-[#141414]">{a.sender?.full_name}</span>
+                  <span className="text-xs text-[#6B6B6B]">{formatDateTime(a.created_at)}</span>
+                  {a.target_roles.length === 0 ? (
+                    <Badge tone="gray">Mọi vai trò</Badge>
+                  ) : (
+                    a.target_roles.map((r) => (
+                      <Badge key={r} tone="gray">
+                        {ROLE_LABELS[r]}
+                      </Badge>
+                    ))
+                  )}
+                  {a.target_team_name && <Badge tone="blue">{a.target_team_name}</Badge>}
+                </div>
+                <p className="whitespace-pre-wrap text-sm text-[#3D3D3D]">{a.content}</p>
+              </li>
+            ))}
+          </ul>
         )}
       </Card>
     </div>

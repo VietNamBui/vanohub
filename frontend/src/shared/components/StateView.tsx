@@ -1,4 +1,5 @@
-import { Button, Empty, Result, Spin } from 'antd'
+import { AlertCircle, File04, Shield01 } from '@untitledui/icons'
+import { Button, Loading } from '../ui/primitives'
 
 /** Bốn trạng thái màn hình dùng chung theo wireframe CMN-04. */
 type Kind = 'loading' | 'empty' | 'error' | 'forbidden'
@@ -11,35 +12,29 @@ interface Props {
 }
 
 export default function StateView({ kind, title, description, action }: Props) {
-  const extra = action && (
-    <Button type={kind === 'empty' ? 'primary' : 'default'} onClick={action.onClick}>
-      {action.label}
-    </Button>
-  )
-
   if (kind === 'loading') {
-    return (
-      <div style={{ padding: 64, textAlign: 'center' }}>
-        <Spin size="large" tip={title ?? 'Đang tải…'}>
-          <div style={{ minHeight: 48 }} />
-        </Spin>
-      </div>
-    )
+    return <Loading label={title ?? 'Đang tải'} />
   }
-  if (kind === 'empty') {
-    return (
-      <Empty style={{ padding: 48 }} description={title ?? 'Chưa có dữ liệu'}>
-        {description && <p style={{ color: 'rgba(0,0,0,.45)' }}>{description}</p>}
-        {extra}
-      </Empty>
-    )
-  }
+
+  const isEmpty = kind === 'empty'
+  const isForbidden = kind === 'forbidden'
+  const heading =
+    title ?? (isEmpty ? 'Chưa có dữ liệu' : isForbidden ? 'Bạn không có quyền xem trang này' : 'Không tải được dữ liệu')
+  const Icon = isEmpty ? File04 : isForbidden ? Shield01 : AlertCircle
+  const tone = isEmpty ? 'bg-[#F5F5F5] text-[#6B6B6B]' : 'bg-[#FDF2F8] text-[#C11574]'
+
   return (
-    <Result
-      status={kind === 'forbidden' ? '403' : 'error'}
-      title={title ?? (kind === 'forbidden' ? 'Bạn không có quyền xem trang này' : 'Không tải được dữ liệu')}
-      subTitle={description}
-      extra={extra}
-    />
+    <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+      <div className={`mb-3 flex size-12 items-center justify-center rounded-full ${tone}`}>
+        <Icon className="size-6" />
+      </div>
+      <p className="text-base font-semibold text-[#141414]">{heading}</p>
+      {description && <p className="mt-1 max-w-md text-sm text-[#6B6B6B]">{description}</p>}
+      {action && (
+        <Button variant={isEmpty ? 'primary' : 'secondary'} className="mt-4" onClick={action.onClick}>
+          {action.label}
+        </Button>
+      )}
+    </div>
   )
 }

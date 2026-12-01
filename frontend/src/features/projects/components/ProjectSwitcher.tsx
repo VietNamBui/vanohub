@@ -1,5 +1,5 @@
-import { Select } from 'antd'
 import { useNavigate } from 'react-router'
+import SearchableSelect from '../../../shared/components/ui/SearchableSelect'
 import { useRequest } from '../../../shared/hooks/useRequest'
 import { listProjects } from '../api'
 
@@ -9,15 +9,18 @@ export default function ProjectSwitcher({ currentProjectId }: { currentProjectId
   const { data: projects, isLoading } = useRequest('projects', listProjects)
 
   return (
-    <Select
-      style={{ width: 280 }}
-      aria-label="Dự án đang chọn"
-      loading={isLoading}
-      value={projects ? currentProjectId : undefined}
+    <SearchableSelect
+      className="w-70"
+      ariaLabel="Dự án đang chọn"
       placeholder="Organization đang chọn"
-      onChange={(id) => navigate(`/projects/${id}`)}
-      options={projects?.map((p) => ({ value: p.id, label: p.name }))}
-      showSearch={{ optionFilterProp: 'label' }}
+      searchPlaceholder="Tìm organization…"
+      size="sm"
+      isDisabled={isLoading}
+      selectedKey={projects ? currentProjectId : null}
+      items={(projects ?? []).map((p) => ({ id: p.id, label: p.name }))}
+      onSelectionChange={(key) => {
+        if (key != null) navigate(`/projects/${key}`)
+      }}
     />
   )
 }
