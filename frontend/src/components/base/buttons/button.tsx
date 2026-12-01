@@ -169,10 +169,9 @@ interface LinkProps extends CommonProps, Omit<AriaLinkProps, "children" | "class
 /** Union type of button and link props */
 export type Props = ButtonProps | LinkProps;
 
-export const Button: {
-    (props: LinkProps): ReactElement<LinkProps>;
-    (props: ButtonProps): ReactElement<ButtonProps>;
-} = ({
+export function Button(props: LinkProps): ReactElement;
+export function Button(props: ButtonProps): ReactElement;
+export function Button({
     size = "sm",
     color = "primary",
     children,
@@ -184,7 +183,7 @@ export const Button: {
     isLoading: loading,
     showTextWhileLoading,
     ...props
-}) => {
+}: Props): ReactElement {
     const href = "href" in props ? props.href : undefined;
 
     const isIcon = (IconLeading || IconTrailing) && !children;
@@ -233,10 +232,9 @@ export const Button: {
         </>
     );
 
-    const commonProps = {
+    const baseProps = {
         "data-loading": loading ? true : undefined,
         "data-icon-only": isIcon ? true : undefined,
-        ...props,
         isDisabled: disabled,
         className: cx(
             styles.common.root,
@@ -251,9 +249,9 @@ export const Button: {
         children: commonChildren,
     };
 
-    if ("href" in commonProps) {
-        return <AriaLink {...commonProps} href={disabled ? undefined : href} />;
+    if ("href" in props) {
+        return <AriaLink {...props} {...baseProps} href={disabled ? undefined : href} />;
     }
 
-    return <AriaButton {...commonProps} type={commonProps.type || "button"} isPending={loading} />;
-};
+    return <AriaButton {...props} {...baseProps} type={props.type || "button"} isPending={loading} />;
+}

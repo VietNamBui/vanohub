@@ -61,6 +61,13 @@ export const InputNumberBase = ({
     orientation = "vertical",
     // Omit this prop to avoid invalid HTML attribute warning
     isRequired: _isRequired,
+    onChange: _onChange,
+    value: _value,
+    defaultValue: _defaultValue,
+    render: _render,
+    children: _children,
+    style: _style,
+    className: _className,
     ...inputProps
 }: Omit<InputNumberBaseProps, "label" | "hint">) => {
     // If the input is inside a `TextFieldContext`, use its context to simplify applying styles
