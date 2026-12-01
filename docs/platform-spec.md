@@ -2,6 +2,8 @@
 
 > **Mô hình tổ chức phẳng — 4 vai trò:** `PM` (Project Manager), `QC2` (QC Level 2 / Auditor), `QC1` (QC Level 1 / Reviewer), `Annotator`.  
 > Đã loại bỏ hoàn toàn tầng `Director` và `Team Leader`; đồng bộ theo thực tế codebase hiện tại và đánh dấu rõ các hạng mục còn chờ chốt / chưa triển khai.
+>
+> **Ranh giới thực thi CVAT ↔ VanoHub trên `main`:** Trên giao diện vận hành hiện tại (`AnnoJobDrawer`, `Qc1JobDrawer`, `Qc2AuditPage`), **CVAT là nơi tạo/bình luận/đánh dấu đã sửa issue (`CvatIssue`) và kết luận hoàn thành/trả về (`completed` / `rejected`)**. VanoHub đọc một chiều `CvatIssue`, đồng bộ trạng thái & `ObjectCountLog`, tự chuyển `stage` kế tiếp + đẩy `assignee` trên CVAT, quản lý lấy mẫu QC2/rework/escalation/FPY/KPI, và hiển thị quyết định + danh sách issue cho các vai trò (các endpoint `ReviewError` / `Qc1DecisionView` / `AuditSampleViewSet.{pass_,reject}` ở backend vẫn được giữ nguyên cho tương thích API & kiểm thử).
 
 - **Stakeholder**
   - PM: Anh Duyệt, anh An, anh Tú
