@@ -260,9 +260,16 @@ cmd_start() {
     info "Frontend already running (pid $(read_pid frontend))."
   else
     port_in_use "$FRONTEND_PORT" && { cleanup_on_fail; die "Port ${FRONTEND_PORT} is already in use by another process."; }
-    info "Starting Vite frontend on ${FRONTEND_HOST}:${FRONTEND_PORT}..."
+    info "Building frontend production bundle..."
+    local build_log
+    if ! build_log="$(cd "${ROOT_DIR}/frontend" && npm run build 2>&1)"; then
+      printf '%s\n' "$build_log" >&2
+      cleanup_on_fail
+      die "Frontend production build failed."
+    fi
+    info "Starting Vite preview on ${FRONTEND_HOST}:${FRONTEND_PORT}..."
     start_bg_service frontend "${ROOT_DIR}/frontend" \
-      npm run dev -- --host "$FRONTEND_HOST" --port "$FRONTEND_PORT" --strictPort
+      npm run preview -- --host "$FRONTEND_HOST" --port "$FRONTEND_PORT" --strictPort
     started_services+=(frontend)
   fi
 

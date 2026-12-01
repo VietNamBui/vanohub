@@ -10,4 +10,19 @@ export default defineConfig({
     // "@/components/..." → src/components/... (component Untitled UI import theo kiểu này)
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  build: {
+    sourcemap: false,
+    rolldownOptions: {
+      output: {
+        minify: {
+          compress: {
+            dropConsole: true,
+            dropDebugger: true,
+          },
+          mangle: true,
+          codegen: true,
+        },
+      },
+    },
+  },
 })
