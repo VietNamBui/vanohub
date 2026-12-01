@@ -70,7 +70,14 @@ class CvatClient:
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         try:
             response = self.session.request(
-                method, url, params=params, json=json, data=data, files=files, timeout=timeout or self.timeout
+                method,
+                url,
+                params=params,
+                json=json,
+                data=data,
+                files=files,
+                timeout=timeout or self.timeout,
+                allow_redirects=False,
             )
         except requests.RequestException as exc:
             raise CvatError(f"Không kết nối được CVAT tại {self.base_url}: {exc}") from exc

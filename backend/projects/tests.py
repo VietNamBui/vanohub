@@ -997,11 +997,13 @@ class AutoQcTests(_LinkedOrgFixture, TestCase):
         self.tool = {"accepted": True, "status": {}}
         from unittest import mock
 
-        def post(url, data=None, headers=None, timeout=None):
+        def post(url, data=None, headers=None, timeout=None, allow_redirects=None):
+            assert allow_redirects is False
             self.sent = (url, headers)
             return mock.Mock(ok=True, json=lambda: {"accepted": self.tool["accepted"]})
 
-        def get(url, params=None, timeout=None):
+        def get(url, params=None, timeout=None, allow_redirects=None):
+            assert allow_redirects is False
             response = mock.Mock()
             response.raise_for_status = lambda: None
             response.json = lambda: {"jobs": self.tool["status"]}

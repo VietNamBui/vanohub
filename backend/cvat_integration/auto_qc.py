@@ -56,7 +56,7 @@ def trigger(job, now=None):
         digest = hmac.new(settings.AUTO_QC_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
         headers["X-Signature-256"] = f"sha256={digest}"
     try:
-        response = requests.post(_url("/webhook"), data=body, headers=headers, timeout=10)
+        response = requests.post(_url("/webhook"), data=body, headers=headers, timeout=10, allow_redirects=False)
         accepted = response.ok and response.json().get("accepted")
     except (requests.RequestException, ValueError) as exc:
         logger.warning("Auto QC: không gửi được job %s: %s", job.cvat_job_id, exc)
@@ -72,7 +72,12 @@ def trigger(job, now=None):
 
 def _tool_status(cvat_job_ids):
     try:
-        response = requests.get(_url("/qc-api/status"), params={"jobs": ",".join(map(str, cvat_job_ids))}, timeout=10)
+        response = requests.get(
+            _url("/qc-api/status"),
+            params={"jobs": ",".join(map(str, cvat_job_ids))},
+            timeout=10,
+            allow_redirects=False,
+        )
         response.raise_for_status()
         return response.json().get("jobs") or {}
     except (requests.RequestException, ValueError) as exc:
