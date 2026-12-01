@@ -39,7 +39,7 @@ def change_password(request):
     try:
         validate_password(new, user)
     except DjangoValidationError as exc:
-        raise ValidationError({"new_password": list(exc.messages)})
+        raise ValidationError({"new_password": list(exc.messages)}) from exc
     user.set_password(new)
     user.initial_password_encrypted = ""
     user.save(update_fields=["password", "initial_password_encrypted"])

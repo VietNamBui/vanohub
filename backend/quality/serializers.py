@@ -7,7 +7,7 @@ from .models import Audit, AuditSample, ErrorCategory, ReviewError, Severity
 
 
 class ErrorCategorySerializer(serializers.ModelSerializer):
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = ErrorCategory
         fields = ["id", "name", "description", "severity", "applies_to", "is_active", "weight", "auto_return"]
 
@@ -24,7 +24,7 @@ class ReviewErrorSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
     reported_by = UserBriefSerializer(read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = ReviewError
         fields = [
             "id",
@@ -49,7 +49,7 @@ class SampleJobSerializer(serializers.ModelSerializer):
     code = serializers.SerializerMethodField()
     is_overdue = serializers.BooleanField(read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Job
         fields = [
             "id",
@@ -81,10 +81,10 @@ class AuditSampleSerializer(serializers.ModelSerializer):
     job = SampleJobSerializer(read_only=True)
     auditor = UserBriefSerializer(read_only=True)
     reviewed_by = UserBriefSerializer(read_only=True)
-    errors = ReviewErrorSerializer(many=True, read_only=True)
+    errors = ReviewErrorSerializer(many=True, read_only=True)  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]  # DRF metaclass moves declared fields into _declared_fields, so Serializer.errors stays intact at runtime; "errors" is the JSON API field name
     audit_status = serializers.CharField(source="audit.status", read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = AuditSample
         fields = [
             "id",
@@ -119,7 +119,7 @@ class AuditSerializer(serializers.ModelSerializer):
     conclusion = serializers.SerializerMethodField()
     deadline = serializers.DateTimeField(source="batch.deadline", read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Audit
         fields = [
             "id",
@@ -213,7 +213,7 @@ class ErrorInputSerializer(serializers.Serializer):
 
 
 class RejectSerializer(serializers.Serializer):
-    errors = ErrorInputSerializer(many=True, allow_empty=False)
+    errors = ErrorInputSerializer(many=True, allow_empty=False)  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]  # DRF metaclass moves declared fields into _declared_fields, so Serializer.errors stays intact at runtime; "errors" is the JSON API field name
     comment = serializers.CharField(required=False, allow_blank=True, default="")
     # Trả về cho: "anno" — Anno sửa nhãn rồi đi lại QC1; "qc1" — QC1 kiểm lại (job về bước QC1).
     to = serializers.ChoiceField(choices=["anno", "qc1"], required=False, default="anno")

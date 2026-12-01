@@ -152,10 +152,11 @@ def job_steps(job):
                     label = "Giao job" if role == "Anno" else "Giao QC1"
                     steps.append({"label": label, "sub": None, "at": log.created_at, "who": who(new), "state": "done"})
                 elif new:
+                    prev = who(old)
                     steps.append(
                         {
                             "label": f"Giao lại {role}",
-                            "sub": f"thay {who(old)['full_name'] if who(old) else '—'}",
+                            "sub": f"thay {prev['full_name'] if prev else '—'}",
                             "at": log.created_at,
                             "who": who(new),
                             "state": "done",

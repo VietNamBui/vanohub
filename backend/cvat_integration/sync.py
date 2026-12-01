@@ -16,6 +16,7 @@ Trạng thái job đi theo stage/state của CVAT và VanoHub tự chuyển stag
 
 import contextlib
 import threading
+from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
@@ -206,7 +207,7 @@ def sync_organization(project, actor, client=None, count_objects=False):
     client = client or CvatClient()
     linked = _linked_users()
     now = timezone.now()
-    summary = {
+    summary: dict[str, Any] = {
         "projects": 0,
         "projects_created": 0,
         "tasks": 0,

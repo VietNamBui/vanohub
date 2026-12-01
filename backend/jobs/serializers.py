@@ -1,3 +1,5 @@
+from typing import Any, cast
+
 from rest_framework import serializers
 
 from accounts.models import Role, User
@@ -21,7 +23,7 @@ class JobSerializer(serializers.ModelSerializer):
     code = serializers.SerializerMethodField()
     participants = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Job
         fields = [
             "id",
@@ -101,7 +103,8 @@ class JobSerializer(serializers.ModelSerializer):
             if past.auditor_id:
                 seen.setdefault((past.auditor_id, "QC2"), None)
 
-        cache = self.context.setdefault("_participant_users", {})
+        # context là dict lúc chạy (stub DRF khai báo Mapping) → cache dùng chung giữa các dòng của list.
+        cache = cast("dict[str, Any]", self.context).setdefault("_participant_users", {})
         missing = {uid for uid, _ in seen if uid not in cache}
         if missing:
             cache.update({u.pk: u for u in User.objects.filter(pk__in=missing)})
@@ -154,7 +157,9 @@ class JobDetailSerializer(JobSerializer):
     timeline = serializers.SerializerMethodField()
     history = serializers.SerializerMethodField()
     steps = serializers.SerializerMethodField()
-    errors = serializers.SerializerMethodField()
+    # Trường API "errors" (giữ hợp đồng JSON); SerializerMetaclass chuyển Field vào _declared_fields nên
+    # property Serializer.errors không bị che lúc chạy.
+    errors = serializers.SerializerMethodField()  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
     fpy = serializers.SerializerMethodField()
 
     class Meta(JobSerializer.Meta):

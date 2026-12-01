@@ -11,6 +11,7 @@ Cấu hình qua biến môi trường (backend/.env):
 """
 
 import re
+from typing import Any
 
 import requests
 from django.conf import settings
@@ -63,7 +64,9 @@ class CvatClient:
     def __exit__(self, exc_type, exc, tb):
         self.close()
 
-    def _request(self, method, path, params=None, json=None, data=None, files=None, timeout=None):
+    def _request(self, method, path, params=None, json=None, data=None, files=None, timeout=None) -> Any:
+        # Payload JSON của CVAT không có schema tĩnh; None chỉ xảy ra khi body rỗng (vd. 204), các endpoint
+        # GET/POST mà caller đọc kết quả luôn trả body → khai báo Any thay vì `Any | None`.
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         try:
             response = self.session.request(

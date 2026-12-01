@@ -63,7 +63,7 @@ class Command(BaseCommand):
     def _create(self):
         now = timezone.now()
         users = {}
-        for username, roles in USERS.items():
+        for username in USERS:
             user, _ = User.objects.get_or_create(
                 username=username, defaults={"first_name": username.split("_")[0].upper()}
             )

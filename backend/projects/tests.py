@@ -1,7 +1,9 @@
+from typing import Any
+
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APITestCase
 
 from accounts.models import Role, RoleAssignment, User
 from accounts.testing import ProjectFixture
@@ -11,7 +13,7 @@ from jobs.models import Job, JobStatus
 from .models import ActivityLog, Dataset, Project
 
 
-class ProjectApiTests(TestCase):
+class ProjectApiTests(APITestCase):
     """Kiểm tra phân quyền theo phạm vi dự án của /api/projects/."""
 
     def setUp(self):
@@ -354,6 +356,7 @@ class CvatSyncTests(TestCase):
         self._linked_fixture()
         job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=204, frame_count=10)
         sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        assert sample is not None
         sync.sync_organization(
             self.f.project, self.f.pm, client=FakeCvat([{"id": 204, "stage": "acceptance", "state": "completed"}])
         )
@@ -921,6 +924,7 @@ class Qc2OnValidationStageTests(_LinkedOrgFixture, TestCase):
 
         job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=603, frame_count=10)
         sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        assert sample is not None
         cvat = self._sync(603, "completed")
         job.refresh_from_db()
         sample.refresh_from_db()
@@ -932,6 +936,7 @@ class Qc2OnValidationStageTests(_LinkedOrgFixture, TestCase):
 
         job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=604, frame_count=10)
         sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        assert sample is not None
         self._sync(604, "rejected")
         job.refresh_from_db()
         sample.refresh_from_db()
@@ -964,6 +969,7 @@ class QcMovesStageToAcceptanceTests(_LinkedOrgFixture, TestCase):
 
         job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=612, frame_count=10)
         sample = ensure_qc2_sample(job, auditor=self.f.qc2)
+        assert sample is not None
         cvat = self._sync_acceptance(612, "new")
         job.refresh_from_db()
         sample.refresh_from_db()
@@ -977,6 +983,8 @@ class QcMovesStageToAcceptanceTests(_LinkedOrgFixture, TestCase):
 class AutoQcTests(_LinkedOrgFixture, TestCase):
     """Auto QC 2D: chỉ hỗ trợ Anno — job bật Auto QC chưa giao QC1 khi nộp, có lỗi / cảnh báo thì trả lại Anno
     (không tính rework), sạch thì giao QC1."""
+
+    sent: tuple[str, Any]  # (url, headers) captured by the patched requests.post
 
     def setUp(self):
         super().setUp()

@@ -8,11 +8,23 @@ Vì PM kéo theo QC2 (expand_roles), capability dành cho QC2 tự động có �
 nhưng capability dành cho PM KHÔNG có ở người chỉ có QC2.
 """
 
+from typing import TYPE_CHECKING, Any, cast
+
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import NotFound
 from rest_framework.permissions import BasePermission
 
 from .models import Role, RoleAssignment, expand_roles
+
+if TYPE_CHECKING:
+    from rest_framework.generics import GenericAPIView
+
+    from projects.models import Project
+
+    # Chỉ cho type checker: mixin luôn được trộn trước một APIView/GenericAPIView của DRF.
+    _ScopedViewBase = GenericAPIView
+else:
+    _ScopedViewBase = object
 
 ALL_PROJECT_ROLES = set(Role)
 
@@ -67,7 +79,25 @@ def get_project_capabilities(user, project):
     return capabilities_for_roles(roles)
 
 
-class ProjectScopedViewMixin:
+class HasProjectCapability(BasePermission):
+    """Permission class của DRF: chặn với 403 nếu thiếu capability cần cho thao tác."""
+
+    message = "Bạn không có quyền thực hiện thao tác này trong dự án."
+
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+        view = cast("ProjectScopedViewMixin", view)  # chỉ gắn cho view dùng ProjectScopedViewMixin
+        view.get_project()
+        required = view.get_required_capability()
+        if required is None:
+            return True
+        if isinstance(required, (list, tuple, set)):  # chỉ cần một trong các capability
+            return any(cap in view.capabilities for cap in required)
+        return required in view.capabilities
+
+
+class ProjectScopedViewMixin(_ScopedViewBase):
     """Dùng cho mọi view nằm dưới /api/projects/<project_id>/...
 
     - self.project: dự án lấy từ URL (404 nếu user không thuộc dự án).
@@ -76,13 +106,18 @@ class ProjectScopedViewMixin:
     """
 
     required_capabilities = {"*": Cap.VIEW_PROJECT}
+    # Thuộc tính lớp (không phải property): mixin đứng trước APIView trong MRO nên ghi đè mặc định của DRF.
+    permission_classes = [HasProjectCapability]
 
-    @property
-    def permission_classes(self):
-        return [HasProjectCapability]
+    # Gán trong get_project() (chỉ khai báo kiểu, không tạo thuộc tính → hasattr(self, "_project") giữ nguyên).
+    # Đặt trong TYPE_CHECKING để __annotations__ lúc runtime không tham chiếu Project (chỉ import khi type-check).
+    if TYPE_CHECKING:
+        capabilities: set[str]
+        _project: Project
 
     def get_serializer_context(self):
-        context = super().get_serializer_context()
+        # Stub DRF khai báo Mapping; GenericAPIView.get_serializer_context() thực tế trả dict mới mỗi lần gọi.
+        context = cast("dict[str, Any]", super().get_serializer_context())
         context["project"] = self.get_project()
         return context
 
@@ -101,26 +136,10 @@ class ProjectScopedViewMixin:
         return self.get_project()
 
     def get_required_capability(self):
-        key = getattr(self, "action", None) or self.request.method.lower()
+        # request.method luôn có giá trị với request HTTP thật (stub Django khai báo str | None).
+        key = getattr(self, "action", None) or cast(str, self.request.method).lower()
         return self.required_capabilities.get(key, self.required_capabilities.get("*"))
 
     def has_cap(self, capability):
         self.get_project()
         return capability in self.capabilities
-
-
-class HasProjectCapability(BasePermission):
-    """Permission class của DRF: chặn với 403 nếu thiếu capability cần cho thao tác."""
-
-    message = "Bạn không có quyền thực hiện thao tác này trong dự án."
-
-    def has_permission(self, request, view):
-        if not request.user or not request.user.is_authenticated:
-            return False
-        view.get_project()
-        required = view.get_required_capability()
-        if required is None:
-            return True
-        if isinstance(required, (list, tuple, set)):  # chỉ cần một trong các capability
-            return any(cap in view.capabilities for cap in required)
-        return required in view.capabilities

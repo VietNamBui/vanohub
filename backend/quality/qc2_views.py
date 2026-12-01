@@ -6,6 +6,7 @@
 """
 
 from datetime import timedelta
+from typing import TYPE_CHECKING, cast
 
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -16,6 +17,15 @@ from accounts.permissions import Cap, ProjectScopedViewMixin
 from jobs.serializers import JobSerializer
 
 from .models import Audit, AuditSample, ReviewError, ReviewStage
+
+if TYPE_CHECKING:
+    from django.db.models import QuerySet
+
+    class _AuditWithProgress(Audit):
+        """Audit kèm các alias `.annotate()` của dashboard QC2 (chỉ dùng để khai báo kiểu)."""
+
+        mine_total: int
+        mine_done: int
 
 
 def frame_progress(samples):
@@ -54,17 +64,20 @@ class Qc2DashboardView(ProjectScopedViewMixin, APIView):
         ]
         done_today = daily[-1]["value"]
 
-        open_audits = (
-            Audit.objects.filter(project=project, status=Audit.Status.IN_PROGRESS, samples__auditor=user)
-            .distinct()
-            .select_related("batch")
-            .order_by("-created_at")
-            .annotate(
-                mine_total=Count("samples", filter=Q(samples__auditor=user)),
-                mine_done=Count(
-                    "samples", filter=Q(samples__auditor=user) & ~Q(samples__result=AuditSample.Result.PENDING)
-                ),
-            )
+        open_audits = cast(
+            "QuerySet[_AuditWithProgress]",
+            (
+                Audit.objects.filter(project=project, status=Audit.Status.IN_PROGRESS, samples__auditor=user)
+                .distinct()
+                .select_related("batch")
+                .order_by("-created_at")
+                .annotate(
+                    mine_total=Count("samples", filter=Q(samples__auditor=user)),
+                    mine_done=Count(
+                        "samples", filter=Q(samples__auditor=user) & ~Q(samples__result=AuditSample.Result.PENDING)
+                    ),
+                )
+            ),
         )
         current = None
         if open_audits:
@@ -90,7 +103,7 @@ class Qc2DashboardView(ProjectScopedViewMixin, APIView):
             .order_by("job__deadline", "id")
         )
         jobs = JobSerializer([s.job for s in pending[:5]], many=True, context={"request": request}).data
-        for row, s in zip(jobs, pending[:5]):
+        for row, s in zip(jobs, pending[:5], strict=True):
             row["sample_id"], row["audit_id"] = s.pk, s.audit_id
         return Response(
             {

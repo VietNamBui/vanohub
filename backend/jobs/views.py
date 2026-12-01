@@ -278,6 +278,8 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             raise ValidationError("Luật bốn mắt: QC2 không được là Anno / QC1 của chính job đó.")
         with transaction.atomic():
             sample = ensure_qc2_sample(job, auditor=auditor, actor=request.user)
+            if sample is None:  # chỉ xảy ra khi job không ở Chờ QC2 (đã kiểm ở trên)
+                raise ValidationError("Chỉ giao QC2 cho job đang Chờ QC2.")
             if sample.auditor_id != auditor.pk:
                 sample.auditor = auditor
                 sample.save(update_fields=["auditor"])

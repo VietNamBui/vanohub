@@ -1,11 +1,25 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.db import models
+
+if TYPE_CHECKING:
+    # Chỉ cho type checker: pyright không chạy plugin mypy của django-stubs (pk, <fk>_id, related manager).
+    from django.db.models.fields.related_descriptors import RelatedManager
+
+    from projects.models import Batch
 
 
 class Team(models.Model):
     project = models.ForeignKey("projects.Project", on_delete=models.CASCADE, related_name="teams")
     name = models.CharField(max_length=200)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        members: RelatedManager[TeamMember]
+        batches: RelatedManager[Batch]
 
     class Meta:
         ordering = ["name"]
@@ -27,6 +41,11 @@ class TeamMember(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="team_memberships")
     capacity = models.PositiveSmallIntegerField(default=5, help_text="Số job tối đa đang giữ cùng lúc")
     joined_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        team_id: int
+        user_id: int
 
     class Meta:
         ordering = ["user__username"]

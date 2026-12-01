@@ -58,7 +58,7 @@ class JobManagementTests(TestCase):
         """Mục "Lịch sử": Giao job → Anno → QC1 trả về → Anno làm lại (lần 1) → QC1 → đang Audit (QC2) → Delivery."""
         from cvat_integration.workflow import apply_cvat_job
 
-        job = self.f.job(status="pending_annotation")
+        job = self.f.job(status=JobStatus.PENDING_ANNOTATION)
         type(job).objects.filter(pk=job.pk).update(annotator=None, qc1_reviewer=None)  # job chưa giao ai
         self.pm.post(
             self.f.url(f"jobs/{job.id}/assign/"),
@@ -125,7 +125,6 @@ class JobManagementTests(TestCase):
 class JobQc2ColumnTests(TestCase):
     def test_job_list_exposes_open_audit_sample_auditor(self):
         from accounts.testing import ProjectFixture
-
         from quality.qc2 import ensure_qc2_sample
 
         f = ProjectFixture()

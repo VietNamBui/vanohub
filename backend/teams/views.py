@@ -56,12 +56,13 @@ class TeamViewSet(
         )
 
     @transaction.atomic
-    def perform_destroy(self, team):
+    def perform_destroy(self, instance):
         """Xoá team: thành viên trở thành "chưa có team" (vai trò, job giữ nguyên).
 
         Thông báo gửi riêng cho team này bị xoá theo — nếu giữ lại, target_team thành NULL
         và thông báo sẽ hiện cho cả dự án (rò rỉ ngoài nhóm nhận).
         """
+        team = instance
         ActivityLog.record(
             project=self.project,
             actor=self.request.user,

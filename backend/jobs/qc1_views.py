@@ -8,6 +8,7 @@ Chỉ thấy job mình là QC1 (job.qc1_reviewer = mình). Nhóm trong hàng đ�
 """
 
 from datetime import datetime, time, timedelta
+from typing import Any, cast
 
 from django.db import transaction
 from django.db.models import Q
@@ -166,6 +167,7 @@ class Qc1DecisionView(ProjectScopedViewMixin, APIView):
                 job.qc1_completed_at = now
             else:
                 capture_first_qc1_snapshot(job, FirstQc1Result.REJECT, client=client, actor=request.user, now=now)
+                errors = cast("dict[str, Any]", errors)  # decision == "return": validated_data đã gán ở trên
                 category = errors["category"]
                 ReviewError.objects.create(
                     job=job,

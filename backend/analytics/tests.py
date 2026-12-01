@@ -7,6 +7,7 @@ class AnnoSpeedTests(TestCase):
     """Tốc độ object/giờ: chỉ giờ làm của Anno giữ job (ClickHouse giả), object theo cách tính KPI."""
 
     def test_speed_counts_only_annotator_time(self):
+        from datetime import timedelta
         from unittest import mock
 
         from django.test import override_settings
@@ -32,7 +33,8 @@ class AnnoSpeedTests(TestCase):
             override_settings(CLICKHOUSE_URL="http://ch"),
             mock.patch("analytics.working_time.requests.post", return_value=response) as post,
         ):
-            speed = anno_speed(f.project, now.replace(hour=0, minute=0), now + timezone.timedelta(minutes=1))
+            speed = anno_speed(f.project, now.replace(hour=0, minute=0), now + timedelta(minutes=1))
+        assert speed is not None
         self.assertEqual((speed["objects"], speed["hours"], speed["per_hour"]), (30, 0.5, 60.0))
         self.assertEqual(post.call_args.kwargs["params"]["readonly"], "1")
 

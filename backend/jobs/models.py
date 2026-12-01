@@ -1,6 +1,16 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.db import models
 from django.utils import timezone
+
+if TYPE_CHECKING:
+    # Chỉ cho type checker: pyright không chạy plugin mypy của django-stubs nên không tự thấy
+    # pk ngầm định, cột <fk>_id, related manager ngược và get_<field>_display.
+    from django.db.models.fields.related_descriptors import RelatedManager
+
+    from projects.models import ActivityLog
+    from quality.models import AuditSample, ReviewError
 
 
 class JobStatus(models.TextChoices):
@@ -111,6 +121,22 @@ class Job(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        dataset_id: int
+        batch_id: int
+        annotator_id: int | None
+        qc1_reviewer_id: int | None
+        submissions: RelatedManager[AnnotationSubmission]
+        object_logs: RelatedManager[ObjectCountLog]
+        cvat_issues: RelatedManager[CvatIssue]
+        events: RelatedManager[ActivityLog]
+        audit_samples: RelatedManager[AuditSample]
+        review_errors: RelatedManager[ReviewError]
+
+        def get_status_display(self) -> str: ...
+
     class Meta:
         ordering = ["deadline", "id"]
         indexes = [
@@ -164,6 +190,11 @@ class AnnotationSubmission(models.Model):
     object_count = models.PositiveIntegerField(default=0, help_text="Số object của job lúc nộp")
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.CVAT)
 
+    if TYPE_CHECKING:
+        id: int
+        job_id: int
+        annotator_id: int | None
+
     class Meta:
         ordering = ["job", "round"]
         constraints = [models.UniqueConstraint(fields=["job", "round"], name="unique_submission_per_round")]
@@ -196,6 +227,11 @@ class ObjectCountLog(models.Model):
     counted_at = models.DateTimeField(help_text="Thời điểm có số object này (giờ lưu trên CVAT)")
     object_count = models.PositiveIntegerField()
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.WORK)
+
+    if TYPE_CHECKING:
+        id: int
+        job_id: int
+        annotator_id: int | None
 
     class Meta:
         ordering = ["job", "counted_at", "id"]
@@ -237,6 +273,12 @@ class CvatIssue(models.Model):
     resolved = models.BooleanField(default=False)
     is_auto_qc = models.BooleanField(default=False, help_text="Do tool Auto QC (tài khoản bot) ghi — chỉ Anno thấy")
     created_at = models.DateTimeField()
+
+    if TYPE_CHECKING:
+        id: int
+        job_id: int
+        owner_id: int | None
+        annotator_id: int | None
 
     class Meta:
         ordering = ["-created_at"]

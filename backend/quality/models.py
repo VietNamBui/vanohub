@@ -1,7 +1,13 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.db import models
 
 from projects.models import SamplingMethod, StratifyBy
+
+if TYPE_CHECKING:
+    # Chỉ cho type checker: pyright không chạy plugin mypy của django-stubs (pk, <fk>_id, related manager).
+    from django.db.models.fields.related_descriptors import RelatedManager
 
 
 class Severity(models.TextChoices):
@@ -32,6 +38,11 @@ class ErrorCategory(models.Model):
     weight = models.PositiveSmallIntegerField(default=1, help_text="Trọng số điểm trừ")
     # ĐỀ XUẤT: lỗi bật "Tự trả về" → QC2 ghi lỗi này thì job tự về Anno (không cần QC2 bấm Reject riêng).
     auto_return = models.BooleanField(default=False)
+
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        errors: RelatedManager[ReviewError]
 
     class Meta:
         ordering = ["name"]
@@ -79,6 +90,14 @@ class Audit(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        batch_id: int
+        auditor_id: int | None
+        created_by_id: int | None
+        samples: RelatedManager[AuditSample]
+
     class Meta:
         ordering = ["-created_at"]
 
@@ -113,6 +132,14 @@ class AuditSample(models.Model):
     # QC2 đánh dấu từng frame mẫu khi chấm: {"412": {"state": "ok" | "error", "category": id, "note": "..."}}
     frame_marks = models.JSONField(default=dict, blank=True)
 
+    if TYPE_CHECKING:
+        id: int
+        audit_id: int
+        job_id: int
+        auditor_id: int | None
+        reviewed_by_id: int | None
+        errors: RelatedManager[ReviewError]
+
     class Meta:
         ordering = ["id"]
 
@@ -134,6 +161,13 @@ class ReviewError(models.Model):
     description = models.TextField(blank=True)
     reported_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        job_id: int
+        audit_sample_id: int | None
+        category_id: int
+        reported_by_id: int | None
 
     class Meta:
         ordering = ["-created_at"]

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from accounts.models import Role, User, expand_roles
+from accounts.models import User, expand_roles
 from accounts.serializers import UserBriefSerializer
 
 from .models import Team, TeamMember
@@ -12,7 +12,7 @@ class TeamMemberSerializer(serializers.ModelSerializer):
     roles = serializers.SerializerMethodField()
     direct_roles = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = TeamMember
         fields = ["id", "user", "roles", "direct_roles", "capacity", "joined_at"]
 
@@ -32,7 +32,7 @@ class TeamMemberSerializer(serializers.ModelSerializer):
 class TeamSerializer(serializers.ModelSerializer):
     members = TeamMemberSerializer(many=True, read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Team
         fields = ["id", "name", "members", "created_at"]
 

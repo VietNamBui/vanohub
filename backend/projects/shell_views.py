@@ -1,6 +1,8 @@
 """API cho thanh trên cùng của giao diện: chuông thông báo và ô tìm kiếm."""
 
-from datetime import timedelta
+from collections.abc import Iterable
+from datetime import datetime, timedelta
+from typing import Protocol, cast
 
 from django.db.models import Count, Max, Q
 from django.utils import timezone
@@ -18,6 +20,26 @@ from .views import member_rows
 
 POSITION_LABEL = {"anno": "Anno", "qc1": "QC1", "qc2": "QC2"}
 PM_PROGRESS_ALERT_KINDS = frozenset({"overdue", "due_soon", "audit", "audit_fail"})
+
+
+class _ReadyBatchRow(Protocol):
+    """Batch đã `.annotate(total, approved, delivered, last)` trong `compute_alerts`."""
+
+    pk: int
+    name: str
+    total: int
+    approved: int
+    delivered: int
+    last: datetime | None
+
+
+class _NewTaskBatchRow(Protocol):
+    """Batch đã `.annotate(assigned)` trong `compute_alerts`."""
+
+    pk: int
+    name: str
+    created_at: datetime
+    assigned: int
 
 
 def _hours(delta):
@@ -216,7 +238,7 @@ def annotator_alerts(project, user):
     return items[:40]
 
 
-def compute_alerts(project, *, allowed_kinds=None, limit=40):
+def compute_alerts(project, *, allowed_kinds=None, limit: int | None = 40):
     """Danh sách thông báo hiện tại của organization (mới nhất trước). Dùng cho chuông và email."""
     now = timezone.now()
     items = []
@@ -278,7 +300,7 @@ def compute_alerts(project, *, allowed_kinds=None, limit=40):
                 last=Max("jobs__status_changed_at"),
             )
         )
-        for batch in ready:
+        for batch in cast("Iterable[_ReadyBatchRow]", ready):
             if batch.total and batch.approved and batch.approved + batch.delivered == batch.total:
                 items.append(
                     {
@@ -338,9 +360,10 @@ def compute_alerts(project, *, allowed_kinds=None, limit=40):
                         }
                     )
     if wants("new_task"):
-        for batch in Batch.objects.filter(project=project, created_at__gte=now - timedelta(days=3)).annotate(
+        new_batches = Batch.objects.filter(project=project, created_at__gte=now - timedelta(days=3)).annotate(
             assigned=Count("jobs", filter=Q(jobs__annotator__isnull=False))
-        ):
+        )
+        for batch in cast("Iterable[_NewTaskBatchRow]", new_batches):
             if batch.assigned == 0:
                 items.append(
                     {

@@ -8,6 +8,13 @@ from .models import Audit, AuditSample, ReviewError
 from .qc2 import ensure_qc2_sample, pick_frames
 
 
+def _sample(job, **kwargs) -> AuditSample:
+    """ensure_qc2_sample cho job đang Chờ QC2 — test yêu cầu có lượt QC2."""
+    sample = ensure_qc2_sample(job, **kwargs)
+    assert sample is not None
+    return sample
+
+
 class FrameSamplingTests(TestCase):
     """QC2 kiểm MỌI job qua QC1, mỗi job sampling_rate % số frame (làm tròn lên, ít nhất 1)."""
 
@@ -35,14 +42,16 @@ class FrameSamplingTests(TestCase):
             ensure_qc2_sample(job)  # gọi lại không tạo trùng
         self.assertEqual(AuditSample.objects.count(), 3)
         self.assertEqual(Audit.objects.filter(batch=self.f.batch).count(), 1)
-        self.assertEqual(AuditSample.objects.first().auditor, self.f.qc2)  # tự giao QC2 chuyên trách
+        first = AuditSample.objects.first()
+        assert first is not None
+        self.assertEqual(first.auditor, self.f.qc2)  # tự giao QC2 chuyên trách
 
     def test_jobs_not_waiting_for_qc2_get_no_sample(self):
         self.assertIsNone(ensure_qc2_sample(self.f.job(status=JobStatus.PENDING_QC1)))
 
     def test_auto_assign_respects_four_eyes(self):
         job = self.f.job(annotator=self.f.qc2, frame_count=5)
-        self.assertIsNone(ensure_qc2_sample(job).auditor)  # QC2 duy nhất đã annotate → để trống cho PM phân
+        self.assertIsNone(_sample(job).auditor)  # QC2 duy nhất đã annotate → để trống cho PM phân
 
 
 class Qc2ReviewTests(TestCase):
@@ -51,7 +60,7 @@ class Qc2ReviewTests(TestCase):
         self.pm = self.f.client(self.f.pm)
         self.qc2 = self.f.client(self.f.qc2)
         self.job = self.f.job(frame_count=10)
-        self.sample = ensure_qc2_sample(self.job)
+        self.sample = _sample(self.job)
 
     def test_only_pm_creates_audits(self):
         body = {"scope": "task", "tasks": [self.f.batch.id], "rate": 30, "auditor": self.f.qc2.id}
@@ -97,7 +106,7 @@ class Qc2ReviewTests(TestCase):
         # Sửa xong, qua QC1 lại → vào Chờ QC2 → lượt QC2 mới
         job.status = JobStatus.PENDING_QC2
         job.save()
-        second = ensure_qc2_sample(job)
+        second = _sample(job)
         self.assertNotEqual(second.pk, self.sample.pk)
         self.assertEqual(second.rework_round, 1)
 
@@ -153,7 +162,7 @@ class Qc2ScreensTests(TestCase):
     def setUp(self):
         self.f = ProjectFixture()
         self.jobs = [self.f.job(frame_count=10) for _ in range(3)]
-        self.samples = [ensure_qc2_sample(job) for job in self.jobs]
+        self.samples = [_sample(job) for job in self.jobs]
         self.pm = self.f.client(self.f.pm)
         self.qc2 = self.f.client(self.f.qc2)
 
@@ -188,7 +197,7 @@ class Qc2WorkScreenTests(TestCase):
         self.f = ProjectFixture()
         self.qc2 = self.f.client(self.f.qc2)
         self.job = self.f.job(frame_count=10)
-        self.sample = ensure_qc2_sample(self.job, auditor=self.f.qc2)
+        self.sample = _sample(self.job, auditor=self.f.qc2)
 
     def test_mark_frames_ok_error_and_clear(self):
         frame = self.sample.frames[0]

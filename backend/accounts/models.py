@@ -1,6 +1,17 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+
+if TYPE_CHECKING:
+    # Chỉ cho type checker: pyright không chạy plugin mypy của django-stubs nên không tự thấy
+    # pk ngầm định, cột <fk>_id, related manager ngược và get_<field>_display.
+    from django.db.models.fields.related_descriptors import RelatedManager
+
+    from cvat_integration.models import CvatAccount
+    from jobs.models import ObjectCountLog
+    from quality.models import AuditSample
 
 
 class Role(models.TextChoices):
@@ -42,6 +53,13 @@ class User(AbstractUser):
     # Cài đặt › Thông báo của riêng người dùng: {"progress": bool, "email_digest": bool}.
     notify_prefs = models.JSONField(default=dict, blank=True)
 
+    if TYPE_CHECKING:
+        id: int
+        role_assignments: RelatedManager[RoleAssignment]
+        cvat_account: CvatAccount
+        object_logs: RelatedManager[ObjectCountLog]
+        audit_samples: RelatedManager[AuditSample]
+
     def get_project_roles(self, project):
         """Vai trò có hiệu lực của user trong một dự án (đã tính vai trò kéo theo)."""
         direct = self.role_assignments.filter(project=project).values_list("role", flat=True)
@@ -75,6 +93,14 @@ class RoleAssignment(models.Model):
         related_name="+",
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        user_id: int
+        project_id: int
+        granted_by_id: int | None
+
+        def get_role_display(self) -> str: ...
 
     class Meta:
         constraints = [

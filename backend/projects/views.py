@@ -1,4 +1,6 @@
 from collections import defaultdict
+from collections.abc import Iterable
+from typing import Protocol, cast
 
 from django.db import transaction
 from django.db.models import Count, Max, Prefetch, Q
@@ -37,6 +39,16 @@ from .serializers import (
     ProjectListSerializer,
     ProjectSettingsSerializer,
 )
+
+
+class _DeliveryCandidateRow(Protocol):
+    """Batch đã `.annotate(job_count, approved_count, open_audits)` trong `DeliveryViewSet.candidates`."""
+
+    id: int
+    name: str
+    job_count: int
+    approved_count: int
+    open_audits: int
 
 
 class StandardPagination(PageNumberPagination):
@@ -790,8 +802,10 @@ class BatchViewSet(
         return queryset
 
     def perform_update(self, serializer):
-        before_deadline = serializer.instance.deadline
-        before_team = serializer.instance.team
+        # UpdateModelMixin.update luôn tạo serializer với instance = get_object().
+        instance = cast(Batch, serializer.instance)
+        before_deadline = instance.deadline
+        before_team = instance.team
         extra = {}
         data = serializer.validated_data
         if "team" in data and data["team"] != before_team:
@@ -873,7 +887,7 @@ class DeliveryViewSet(
                     "open_audits": b.open_audits,
                     "ready": b.job_count > 0 and b.approved_count == b.job_count and b.open_audits == 0,
                 }
-                for b in batches
+                for b in cast("Iterable[_DeliveryCandidateRow]", batches)
             ]
         )
 
@@ -937,7 +951,7 @@ class AnnouncementViewSet(
     serializer_class = AnnouncementSerializer
     required_capabilities = {"list": Cap.VIEW_PROJECT, "*": Cap.SEND_ANNOUNCEMENT}
 
-    def get_queryset(self):
+    def get_queryset(self):  # pyright: ignore[reportIncompatibleMethodOverride]  # non-PM branch returns a role/team-filtered list (target_roles is a JSON list); ListModelMixin only iterates/paginates it
         queryset = Announcement.objects.filter(project=self.project).select_related("sender", "target_team")
         if self.has_cap(Cap.SEND_ANNOUNCEMENT):
             return queryset

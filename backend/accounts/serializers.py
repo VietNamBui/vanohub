@@ -8,7 +8,7 @@ class UserBriefSerializer(serializers.ModelSerializer):
 
     full_name = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = User
         fields = ["id", "username", "full_name"]
 
@@ -19,7 +19,7 @@ class UserBriefSerializer(serializers.ModelSerializer):
 class RoleAssignmentSerializer(serializers.ModelSerializer):
     project_name = serializers.CharField(source="project.name", default=None, read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = RoleAssignment
         fields = ["id", "role", "project", "project_name"]
 
@@ -29,7 +29,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
 
     role_assignments = RoleAssignmentSerializer(many=True, read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = User
         fields = ["id", "username", "first_name", "last_name", "email", "notify_prefs", "role_assignments"]
 
@@ -37,7 +37,7 @@ class CurrentUserSerializer(serializers.ModelSerializer):
 class ProfileSerializer(serializers.ModelSerializer):
     """Người dùng tự sửa hồ sơ (không đổi được tên tài khoản)."""
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = User
         fields = ["first_name", "last_name", "email", "notify_prefs"]
 

@@ -1,6 +1,17 @@
+from typing import TYPE_CHECKING
+
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+
+if TYPE_CHECKING:
+    # Chỉ cho type checker: pyright không chạy plugin mypy của django-stubs nên không tự thấy
+    # pk ngầm định, cột <fk>_id và related manager ngược.
+    from django.db.models.fields.related_descriptors import RelatedManager
+
+    from accounts.models import RoleAssignment
+    from jobs.models import Job
+    from quality.models import Audit
 
 
 class SamplingMethod(models.TextChoices):
@@ -80,6 +91,15 @@ class Project(models.Model):
     # Khoá các thông báo đã gửi email (lệnh send_alert_emails) — không gửi lặp.
     emailed_alert_keys = models.JSONField(default=list, blank=True)
 
+    if TYPE_CHECKING:
+        id: int
+        created_by_id: int | None
+        role_assignments: RelatedManager[RoleAssignment]
+        datasets: RelatedManager[Dataset]
+        batches: RelatedManager[Batch]
+        jobs: RelatedManager[Job]
+        audits: RelatedManager[Audit]
+
     class Meta:
         ordering = ["-created_at"]
 
@@ -111,6 +131,13 @@ class Dataset(models.Model):
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        created_by_id: int | None
+        batches: RelatedManager[Batch]
+        jobs: RelatedManager[Job]
 
     class Meta:
         # Không ràng buộc trùng tên: tên lấy từ CVAT, CVAT cho phép trùng.
@@ -146,6 +173,15 @@ class Batch(models.Model):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        dataset_id: int
+        team_id: int | None
+        created_by_id: int | None
+        jobs: RelatedManager[Job]
+        audits: RelatedManager[Audit]
+
     class Meta:
         # Không ràng buộc trùng tên: tên lấy từ CVAT task.
         ordering = ["-created_at"]
@@ -163,6 +199,12 @@ class Delivery(models.Model):
     client_feedback = models.TextField(blank=True)
     delivered_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     delivered_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        batch_id: int
+        delivered_by_id: int | None
 
     class Meta:
         ordering = ["-delivered_at"]
@@ -182,6 +224,12 @@ class ActivityLog(models.Model):
     after = models.JSONField(null=True, blank=True)
     note = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        actor_id: int | None
+        job_id: int | None
 
     class Meta:
         ordering = ["-created_at", "-id"]
@@ -213,6 +261,12 @@ class Announcement(models.Model):
     content = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
 
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        sender_id: int | None
+        target_team_id: int | None
+
     class Meta:
         ordering = ["-created_at"]
 
@@ -226,6 +280,11 @@ class Guideline(models.Model):
     content = models.TextField(help_text="Markdown")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
+
+    if TYPE_CHECKING:
+        id: int
+        project_id: int
+        created_by_id: int | None
 
     class Meta:
         ordering = ["-version"]

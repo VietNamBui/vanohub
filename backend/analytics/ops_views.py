@@ -1,6 +1,7 @@
 """API cho Dashboard, Chất lượng (Tổng quan · Theo người) và chi tiết nhân sự — thiết kế uxui.pdf."""
 
 from datetime import timedelta
+from typing import Protocol, cast
 
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -19,6 +20,14 @@ from projects.views import _member_row
 from . import metrics, production, working_time
 
 DONE = [JobStatus.APPROVED, JobStatus.DELIVERED]
+
+
+class _BatchJobCounts(Protocol):
+    """Alias `.annotate(total=..., done=..., late=...)` trên Batch trong DashboardView."""
+
+    total: int
+    done: int
+    late: int
 
 
 def _days(request, default=7):
@@ -73,11 +82,12 @@ class DashboardView(ProjectScopedViewMixin, APIView):
             )
             .order_by("deadline", "name")
         ):
+            counts = cast(_BatchJobCounts, batch)
             if batch.status == DataStatus.LOCKED:
                 state = "paused"
-            elif batch.total and batch.done == batch.total:
+            elif counts.total and counts.done == counts.total:
                 state = "done"
-            elif batch.late or (batch.deadline and batch.deadline < now):
+            elif counts.late or (batch.deadline and batch.deadline < now):
                 state = "overdue"
             else:
                 state = "in_progress"
@@ -85,8 +95,8 @@ class DashboardView(ProjectScopedViewMixin, APIView):
                 {
                     "id": batch.id,
                     "name": batch.name,
-                    "done": batch.done,
-                    "total": batch.total,
+                    "done": counts.done,
+                    "total": counts.total,
                     "deadline": batch.deadline,
                     "state": state,
                 }

@@ -26,7 +26,7 @@ class ProjectListSerializer(serializers.ModelSerializer):
     my_roles = serializers.SerializerMethodField()
     member_count = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Project
         fields = ["id", "name", "description", "data_type", "created_at", "my_roles", "member_count"]
 
@@ -105,7 +105,7 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
 
     notifications = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Project
         fields = [
             "name",
@@ -190,7 +190,7 @@ class DatasetSerializer(ProjectScopedSerializer):
     progress = serializers.SerializerMethodField()
     is_delivered = serializers.SerializerMethodField()
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Dataset
         fields = [
             "id",
@@ -233,7 +233,7 @@ class BatchSerializer(ProjectScopedSerializer):
     team_name = serializers.CharField(source="team.name", read_only=True, default=None)
     dataset_deadline = serializers.DateTimeField(source="dataset.deadline", read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Batch
         fields = [
             "id",
@@ -288,7 +288,7 @@ class DeliverySerializer(ProjectScopedSerializer):
     delivered_by = UserBriefSerializer(read_only=True)
     job_count = serializers.IntegerField(source="batch.jobs.count", read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Delivery
         fields = ["id", "batch", "batch_name", "note", "client_feedback", "delivered_by", "delivered_at", "job_count"]
 
@@ -301,7 +301,7 @@ class DeliverySerializer(ProjectScopedSerializer):
 class ActivityLogSerializer(serializers.ModelSerializer):
     actor = UserBriefSerializer(read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = ActivityLog
         fields = [
             "id",
@@ -322,7 +322,7 @@ class AnnouncementSerializer(ProjectScopedSerializer):
     sender = UserBriefSerializer(read_only=True)
     target_team_name = serializers.CharField(source="target_team.name", read_only=True, default=None)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Announcement
         fields = ["id", "sender", "target_roles", "target_team", "target_team_name", "content", "created_at"]
 
@@ -342,7 +342,7 @@ class AnnouncementSerializer(ProjectScopedSerializer):
 class GuidelineSerializer(serializers.ModelSerializer):
     created_by = UserBriefSerializer(read_only=True)
 
-    class Meta:
+    class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Guideline
         fields = ["id", "version", "title", "content", "created_by", "created_at"]
         read_only_fields = ["version"]

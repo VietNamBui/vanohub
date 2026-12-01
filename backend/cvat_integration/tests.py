@@ -1,6 +1,7 @@
 from unittest import mock
 
 from django.test import TestCase
+from rest_framework.test import APITestCase
 
 from accounts.testing import ProjectFixture
 from jobs.models import JobStatus
@@ -32,7 +33,7 @@ class FakeCvatClient:
 
 @mock.patch("cvat_integration.assignee.CvatClient", FakeCvatClient)
 @mock.patch("cvat_integration.views.CvatClient", FakeCvatClient)
-class CvatLinkTests(TestCase):
+class CvatLinkTests(APITestCase):
     def setUp(self):
         FakeCvatClient.pushed = []
         self.f = ProjectFixture()
@@ -126,11 +127,13 @@ class AssigneePushTests(TestCase):
 
     def test_assignment_succeeds_even_if_cvat_is_down(self):
         job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=8)
-        with mock.patch.object(FakeCvatClient, "set_job_assignee", side_effect=CvatError("down")):
-            with self.captureOnCommitCallbacks(execute=True):
-                response = self.f.client(self.f.pm).post(
-                    self.f.url(f"jobs/{job.id}/assign/"), {"annotator": self.f.ann1.id}, format="json"
-                )
+        with (
+            mock.patch.object(FakeCvatClient, "set_job_assignee", side_effect=CvatError("down")),
+            self.captureOnCommitCallbacks(execute=True),
+        ):
+            response = self.f.client(self.f.pm).post(
+                self.f.url(f"jobs/{job.id}/assign/"), {"annotator": self.f.ann1.id}, format="json"
+            )
         self.assertEqual(response.status_code, 200)
         job.refresh_from_db()
         self.assertEqual((job.annotator, job.cvat_assignee_id), (self.f.ann1, None))

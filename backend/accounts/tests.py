@@ -1,7 +1,7 @@
 from django.db import IntegrityError
 from django.test import TestCase
 from django.urls import reverse
-from rest_framework.test import APIClient
+from rest_framework.test import APIClient, APITestCase
 
 from projects.models import Project
 
@@ -34,7 +34,7 @@ class RoleAssignmentConstraintTests(TestCase):
             RoleAssignment.objects.create(user=self.user, role=Role.QC2, project=self.project)
 
 
-class AuthApiTests(TestCase):
+class AuthApiTests(APITestCase):
     def setUp(self):
         self.client = APIClient()
         self.user = User.objects.create_user("bob", password="secret-pw")

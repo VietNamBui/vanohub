@@ -10,7 +10,7 @@ ClickHouse không cấu hình / lỗi → trả None (dashboard hiện "—"), k
 
 import logging
 from collections import defaultdict
-from datetime import timezone as dt_timezone
+from datetime import UTC
 
 import requests
 from django.conf import settings
@@ -37,7 +37,7 @@ def available():
 
 
 def _utc(dt):
-    return dt.astimezone(dt_timezone.utc).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
+    return dt.astimezone(UTC).strftime("%Y-%m-%d %H:%M:%S.%f")[:-3]
 
 
 def _working_ms(cvat_job_ids, start, end):

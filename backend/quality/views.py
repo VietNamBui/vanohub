@@ -44,7 +44,8 @@ class ErrorCategoryViewSet(
     Xoá: lỗi chưa từng được ghi → xoá hẳn; đã có lỗi ghi theo loại này → chỉ ẩn (is_active=false) để giữ lịch sử.
     """
 
-    def perform_destroy(self, category):
+    def perform_destroy(self, instance):
+        category = instance
         if category.errors.exists():
             category.is_active = False
             category.save(update_fields=["is_active"])
@@ -277,9 +278,9 @@ class AuditSampleViewSet(
             raise ValidationError("Task đã bàn giao, đợt QC2 đã chốt.")
         if sample.result != AuditSample.Result.PENDING:
             raise ValidationError("Mẫu này đã có kết quả.")
-        if sample.auditor_id and sample.auditor_id != user.id and not self.has_cap(Cap.MANAGE_AUDITS):
+        if sample.auditor_id and sample.auditor_id != user.pk and not self.has_cap(Cap.MANAGE_AUDITS):
             raise PermissionDenied("Mẫu này được giao cho auditor khác.")
-        if user.id in _four_eyes_conflicts(sample.job):
+        if user.pk in _four_eyes_conflicts(sample.job):
             raise PermissionDenied("Luật bốn mắt: bạn đã annotate hoặc QC1 job này.")
         if sample.job.status != JobStatus.PENDING_QC2:
             raise ValidationError("Job không còn ở trạng thái Chờ QC2.")

@@ -9,10 +9,13 @@ class ErrorCategoryAdmin(admin.ModelAdmin):
     list_filter = ["project", "applies_to", "is_active"]
 
 
+_AUDIT_SAMPLE_INLINE_FIELDS = ("job", "stratum", "auditor", "result", "reviewed_by", "reviewed_at")
+
+
 class AuditSampleInline(admin.TabularInline):
     model = AuditSample
-    fields = ["job", "stratum", "auditor", "result", "reviewed_by", "reviewed_at"]
-    readonly_fields = fields
+    fields = _AUDIT_SAMPLE_INLINE_FIELDS
+    readonly_fields = _AUDIT_SAMPLE_INLINE_FIELDS
     extra = 0
 
 
