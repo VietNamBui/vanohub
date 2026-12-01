@@ -7,11 +7,12 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.pagination import StandardPagination
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.sync import sync_if_stale
 from projects.models import ActivityLog, Batch, DataStatus, Delivery
-from projects.views import StandardPagination, member_rows
+from projects.queries import member_rows
 from quality.models import Audit, AuditSample
 from quality.qc2 import ensure_qc2_sample, qc2_candidates
 

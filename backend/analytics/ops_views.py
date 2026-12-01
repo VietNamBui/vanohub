@@ -15,7 +15,7 @@ from jobs.models import OPEN_STATUSES, Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.submissions import credited_objects
 from projects.models import Batch, DataStatus
-from projects.views import _member_row
+from projects.queries import _member_row
 
 from . import metrics, production, working_time
 
