@@ -1,0 +1,12 @@
+# Build output, dependencies, and generated files.
+dist
+dist-ssr
+coverage
+node_modules
+package-lock.json
+
+# Untitled UI components are copied in by the Untitled UI CLI and kept close to
+# upstream so later CLI updates diff/merge cleanly. Reformatting them would
+# rewrite every file (they use double quotes + semicolons) and bury real
+# upstream changes. eslint.config.js likewise relaxes rules for this folder.
+src/components/
