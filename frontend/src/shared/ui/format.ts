@@ -82,8 +82,8 @@ export function fromDateInput(value: string) {
   return new Date(y, m - 1, d, 23, 59, 0).toISOString()
 }
 
-export function formatNumber(value: number) {
-  return value.toLocaleString('vi-VN')
+export function formatNumber(value: number | null | undefined) {
+  return value == null || !Number.isFinite(value) ? '—' : value.toLocaleString('vi-VN')
 }
 
 export function percent(part: number, whole: number) {
