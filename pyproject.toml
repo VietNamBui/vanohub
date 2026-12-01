@@ -20,8 +20,8 @@ dependencies = [
 dev = [
     "ruff>=0.15",
     "pyright>=1.1",
-    "django-stubs>=6.0",
-    "djangorestframework-stubs>=3.16",
+    "django-stubs[compatible-mypy]>=6.1.2",
+    "djangorestframework-stubs[compatible-mypy,requests]>=3.18.2",
     "pytest>=9.0",
     "pytest-django>=4.11",
     "pytest-xdist>=3.8",
@@ -101,3 +101,17 @@ omit = [
 [tool.coverage.report]
 skip_covered = true
 show_missing = true
+
+[tool.mypy]
+python_version = "3.14"
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+mypy_path = ["backend"]
+explicit_package_bases = true
+exclude = ["(^|/)migrations/"]
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+show_error_codes = true
+
+[tool.django-stubs]
+django_settings_module = "config.settings"
