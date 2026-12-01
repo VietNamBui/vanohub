@@ -112,7 +112,7 @@ export default function AssignJobsDialog({
     <Modal
       title={onPick ? 'Chọn người phụ trách' : 'Giao job'}
       subtitle={`${taskName} · ${jobs.length} job đã chọn · ${formatNumber(frames)} frame`}
-      width="max-w-[820px]"
+      width="max-w-205"
       onClose={onClose}
       footer={
         <>
@@ -246,7 +246,7 @@ export function CandidateColumn({
           )}
         </label>
       )}
-      <div className="max-h-[360px] space-y-2.5 overflow-y-auto pr-1">
+      <div className="max-h-90 space-y-2.5 overflow-y-auto pr-1">
         {items.length === 0 && <p className="text-sm text-[#6B6B6B]">{empty ?? `Chưa có ai ở vị trí ${label}.`}</p>}
         {items.length > 0 && shown.length === 0 && (
           <p className="py-4 text-center text-sm text-[#6B6B6B]">Không tìm thấy "{query.trim()}".</p>

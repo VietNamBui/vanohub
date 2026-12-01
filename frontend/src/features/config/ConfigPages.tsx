@@ -676,7 +676,7 @@ function AddErrorDialog({ onClose, onDone }: { onClose: () => void; onDone: () =
     <Modal
       title="Thêm lỗi"
       onClose={onClose}
-      width="max-w-[520px]"
+      width="max-w-130"
       footer={
         <>
           <CancelButton />
@@ -786,7 +786,7 @@ export function CvatIntegrationPage() {
           title="Liên kết tài khoản thành viên"
           extra={
             <>
-              <Segmented
+              <Segmented<'all' | 'unlinked'>
                 value={filter}
                 onChange={setFilter}
                 options={[

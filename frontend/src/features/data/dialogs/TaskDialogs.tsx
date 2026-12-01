@@ -60,7 +60,7 @@ export function TaskEditDialog({
       title="Sửa task"
       subtitle={task.name}
       onClose={onClose}
-      width="max-w-[560px]"
+      width="max-w-140"
       footer={
         <>
           <CancelButton />

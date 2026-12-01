@@ -47,7 +47,7 @@ export function MetricCard({
         {unit && <span className="text-base font-normal text-[#6B6B6B]">{unit}</span>}
       </p>
       <p className="text-sm text-[#6B6B6B]">{sub}</p>
-      <div className={cx('mt-3 flex-1', compact && 'xl:mt-2 xl:[&_svg]:max-h-[72px]')}>{children}</div>
+      <div className={cx('mt-3 flex-1', compact && 'xl:mt-2 xl:[&_svg]:max-h-18')}>{children}</div>
     </section>
   )
 }

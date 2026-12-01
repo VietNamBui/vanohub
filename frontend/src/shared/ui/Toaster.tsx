@@ -11,7 +11,7 @@ export default function Toaster() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed right-4 top-4 z-[100] flex w-[360px] max-w-[calc(100vw-32px)] flex-col gap-2">
+      className="pointer-events-none fixed right-4 top-4 z-100 flex w-90 max-w-[calc(100vw-32px)] flex-col gap-2">
       {items.map((t) => (
         <div
           key={t.id}

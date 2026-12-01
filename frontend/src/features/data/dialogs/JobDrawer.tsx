@@ -413,7 +413,7 @@ export function Steps({ steps }: { steps: JobStep[] }) {
             {i < steps.length - 1 && (
               <span
                 className={cx(
-                  'absolute left-[7px] top-5 h-[calc(100%-12px)] w-0.5',
+                  'absolute left-1.75 top-5 h-[calc(100%-12px)] w-0.5',
                   reached(i + 1) ? 'bg-[#1570EF]' : 'bg-[#E3E2E3]',
                 )}
               />

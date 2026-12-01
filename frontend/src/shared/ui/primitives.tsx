@@ -524,7 +524,7 @@ export function Toggle({
       <span
         className={cx(
           'absolute top-0.5 size-5 rounded-full bg-white shadow transition-all',
-          checked ? 'left-[22px]' : 'left-0.5',
+          checked ? 'left-5.5' : 'left-0.5',
         )}
       />
     </button>
@@ -593,7 +593,7 @@ export function Modal({
   onClose,
   footer,
   children,
-  width = 'max-w-[560px]',
+  width = 'max-w-140',
   canClose,
   bodyClassName,
 }: {
@@ -664,7 +664,7 @@ export function Drawer({
         className={cx('fixed inset-0 z-50 flex justify-end bg-black/30 p-3', DRAWER_OVERLAY_ANIM)}>
         <AriaModal
           className={cx(
-            'h-full w-full max-w-[460px]',
+            'h-full w-full max-w-115',
             'entering:animate-[drawer-in_300ms_cubic-bezier(0.32,0.72,0,1)]',
             'exiting:animate-[drawer-out_200ms_cubic-bezier(0.4,0,1,1)_forwards]',
           )}>
@@ -713,7 +713,7 @@ export function ActionMenu({
       <Popover
         placement="bottom end"
         className={cx(
-          'min-w-[240px] rounded-2xl border border-[#ECEBEC] bg-white p-1.5 shadow-lg outline-none',
+          'min-w-60 rounded-2xl border border-[#ECEBEC] bg-white p-1.5 shadow-lg outline-none',
           POPOVER_ANIM,
         )}>
         <Menu className="outline-none" onAction={(key) => items.find((i) => i.key === key)?.onAction()}>
@@ -722,7 +722,7 @@ export function ActionMenu({
               key={item.key}
               id={item.key}
               className={cx(
-                'flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm outline-none data-[focused]:bg-[#F5F5F5]',
+                'flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm outline-none data-focused:bg-[#F5F5F5]',
                 item.danger ? 'text-[#C11574]' : 'text-[#141414]',
               )}>
               {item.icon}

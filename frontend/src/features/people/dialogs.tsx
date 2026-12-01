@@ -167,7 +167,7 @@ export function AddMemberDialog({ onClose, onDone }: { onClose: () => void; onDo
           </Button>
         </>
       }>
-      <div className="flex min-h-0 flex-auto flex-col gap-4 [&>*]:shrink-0">
+      <div className="flex min-h-0 flex-auto flex-col gap-4 *:shrink-0">
         <Segmented<'existing' | 'new'>
           value={creating ? 'new' : 'existing'}
           onChange={(v) => {
@@ -205,7 +205,7 @@ export function AddMemberDialog({ onClose, onDone }: { onClose: () => void; onDo
                 {picked.length ? `Tài khoản · Đã chọn ${picked.length}` : 'Tài khoản · Có thể chọn nhiều'}
               </span>
               {picked.length > 0 && (
-                <div className="mb-2 flex max-h-[68px] flex-wrap gap-1.5 overflow-y-auto">
+                <div className="mb-2 flex max-h-17 flex-wrap gap-1.5 overflow-y-auto">
                   {picked.map((u) => (
                     <span
                       key={u.id}
@@ -235,7 +235,7 @@ export function AddMemberDialog({ onClose, onDone }: { onClose: () => void; onDo
               />
             </div>
             {/* Phần duy nhất co giãn: chiếm chỗ còn lại của hộp thoại, tối thiểu 120px, cuộn bên trong. */}
-            <div className="-mt-2 min-h-[120px] flex-auto shrink! overflow-y-auto rounded-xl border border-[#ECEBEC]">
+            <div className="-mt-2 min-h-30 flex-auto shrink! overflow-y-auto rounded-xl border border-[#ECEBEC]">
               {results.map((u) =>
                 u.is_member ? (
                   // Đã thuộc organization: tích sẵn, làm mờ, không chọn lại được.
@@ -372,7 +372,7 @@ export function ChangePositionDialog({
       title="Sửa nhân sự"
       subtitle={`${member.user.full_name} · @${member.user.username}`}
       onClose={onClose}
-      width="max-w-[560px]"
+      width="max-w-140"
       footer={
         <>
           {onRemove && !isPm && (
@@ -500,7 +500,7 @@ export function RemoveMemberDialog({
       title="Xoá nhân sự"
       subtitle={project.name}
       onClose={onClose}
-      width="max-w-[520px]"
+      width="max-w-130"
       footer={
         <>
           <CancelButton />
@@ -561,7 +561,7 @@ export function CredentialDialog({ member, onClose }: { member: OrgMember; onClo
       title="Tài khoản"
       subtitle={member.user.full_name}
       onClose={onClose}
-      width="max-w-[480px]"
+      width="max-w-120"
       footer={
         <>
           {!isPm && (

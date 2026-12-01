@@ -135,7 +135,7 @@ export default function NotificationBell({ projects }: { projects: ProjectSummar
                 {unread > 0 && <span className="text-xs font-medium text-brand-secondary">{unread} chưa đọc</span>}
               </div>
 
-              <div className="max-h-[420px] overflow-y-auto">
+              <div className="max-h-105 overflow-y-auto">
                 {error != null && items.length === 0 ? (
                   <p className="px-4 py-10 text-center text-sm text-error-primary">Không tải được thông báo.</p>
                 ) : isLoading && items.length === 0 ? (

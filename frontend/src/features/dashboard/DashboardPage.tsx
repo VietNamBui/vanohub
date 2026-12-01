@@ -103,7 +103,7 @@ export default function DashboardPage() {
           <AnalysisCard />
         </div>
         {/* Task cần xử lý: cao đúng bằng cột trái (thẻ số liệu + Phân tích), danh sách dài thì cuộn bên trong. */}
-        <div className="relative min-h-[420px] xl:min-h-0">
+        <div className="relative min-h-105 xl:min-h-0">
           <div className="xl:absolute xl:inset-0">
             <TaskPanel tasks={data.tasks} />
           </div>
@@ -193,17 +193,17 @@ function Dropdown<T extends string | number>({
         className={cx(
           'inline-flex h-9 items-center gap-1.5 rounded-full border border-[#E3E2E3] bg-white pl-3 pr-2.5 text-sm text-[#141414] outline-none',
           'transition-colors hover:bg-[#F7F7F7] focus-visible:ring-2 focus-visible:ring-[#1570EF] pressed:bg-[#F1F0F1]',
-          '[[data-open]_&]:border-[#1570EF] [[data-open]_&]:bg-[#EAF2FD] [[data-open]_&]:text-[#1570EF]',
+          'in-data-open:border-[#1570EF] in-data-open:bg-[#EAF2FD] in-data-open:text-[#1570EF]',
         )}>
         {icon && <span className="text-[#6B6B6B] [&>svg]:size-4">{icon}</span>}
         <SelectValue className="flex items-center font-semibold leading-5" />
-        <ChevronDown className="size-4 shrink-0 text-[#6B6B6B] transition-transform duration-200 [[data-open]_&]:rotate-180" />
+        <ChevronDown className="size-4 shrink-0 text-[#6B6B6B] transition-transform duration-200 in-data-open:rotate-180" />
       </AriaButton>
       <Popover
         placement="bottom end"
         offset={6}
         className={cx(
-          'min-w-[var(--trigger-width)] rounded-2xl border border-[#ECEBEC] bg-white p-1.5 shadow-lg outline-none',
+          'min-w-(--trigger-width) rounded-2xl border border-[#ECEBEC] bg-white p-1.5 shadow-lg outline-none',
           POPOVER_ANIM,
         )}>
         <ListBox className="outline-none">
@@ -246,8 +246,14 @@ function AnalysisCard() {
       title="Phân tích"
       extra={
         <>
-          <Dropdown label="Chỉ số" icon={<LineChartUp01 />} value={metric} options={METRICS} onChange={setMetric} />
-          <Dropdown
+          <Dropdown<Metric>
+            label="Chỉ số"
+            icon={<LineChartUp01 />}
+            value={metric}
+            options={METRICS}
+            onChange={setMetric}
+          />
+          <Dropdown<number>
             label="Khoảng thời gian"
             icon={<Calendar />}
             value={days}
@@ -271,7 +277,7 @@ function AnalysisCard() {
           <div className="space-y-3 text-sm">
             <Legend metric={metric} />
           </div>
-          <div ref={box} className="min-h-[220px] min-w-0 xl:min-h-0">
+          <div ref={box} className="min-h-55 min-w-0 xl:min-h-0">
             {metric === 'output' && size && (
               <KpiBarChart
                 rows={data.rows.map((r) => ({ date: r.date!, value: r.value ?? 0 }))}

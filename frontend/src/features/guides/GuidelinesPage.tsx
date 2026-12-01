@@ -261,7 +261,7 @@ function EditDialog({ current, onClose, onDone }: { current?: Guideline; onClose
     <Modal
       title={current ? 'Soạn phiên bản mới' : 'Tạo hướng dẫn'}
       subtitle="Mỗi lần lưu tạo một phiên bản mới; phiên bản cũ được giữ lại."
-      width="max-w-[760px]"
+      width="max-w-190"
       onClose={onClose}
       footer={
         <>

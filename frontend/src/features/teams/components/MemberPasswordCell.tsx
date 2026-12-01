@@ -64,7 +64,7 @@ export default function MemberPasswordCell({
   } else if (status === 'initial') {
     content = (
       <span className="inline-flex items-center gap-1">
-        <span className="min-w-[6.5rem] font-mono text-sm tracking-widest text-tertiary">{MASK}</span>
+        <span className="min-w-26 font-mono text-sm tracking-widest text-tertiary">{MASK}</span>
         <IconButton label="Hiện mật khẩu" onClick={reveal} disabled={loading}>
           <Eye className="size-4" />
         </IconButton>

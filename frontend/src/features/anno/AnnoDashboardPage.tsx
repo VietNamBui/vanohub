@@ -41,7 +41,7 @@ export default function AnnoDashboardPage() {
     <div className="xl:flex xl:h-full xl:flex-col">
       <PageHeader title="Dashboard Anno" />
       <div className="space-y-3 xl:flex xl:min-h-0 xl:flex-1 xl:flex-col xl:gap-3 xl:space-y-0">
-        <div className="grid gap-3 xl:min-h-[170px] xl:flex-[3] xl:grid-cols-[minmax(0,1fr)_400px] xl:grid-rows-[minmax(0,1fr)]">
+        <div className="grid gap-3 xl:min-h-42.5 xl:flex-3 xl:grid-cols-[minmax(0,1fr)_400px] xl:grid-rows-[minmax(0,1fr)]">
           <Card
             className="flex min-h-0 flex-col"
             bodyClassName="flex min-h-0 flex-1 flex-col pt-3"
@@ -51,7 +51,7 @@ export default function AnnoDashboardPage() {
                 Chỉ tiêu {formatNumber(d.target)} {unit}
               </span>
             }>
-            <div ref={chartBox} className="min-h-[200px] min-w-0 xl:min-h-[80px] xl:flex-1">
+            <div ref={chartBox} className="min-h-50 min-w-0 xl:min-h-20 xl:flex-1">
               {chartSize && (
                 <KpiBarChart rows={d.daily} kpi={d.target} unit={unit} width={chartSize.w} height={chartSize.h} />
               )}
@@ -75,7 +75,7 @@ export default function AnnoDashboardPage() {
         </div>
 
         <Card
-          className="flex min-h-0 flex-col xl:min-h-[184px] xl:flex-[2]"
+          className="flex min-h-0 flex-col xl:min-h-46 xl:flex-2"
           bodyClassName="flex min-h-0 flex-1 flex-col pt-2"
           title="Việc của tôi"
           extra={<Button onClick={() => navigate(`/projects/${orgId}/anno/jobs`)}>Xem tất cả</Button>}>

@@ -70,7 +70,7 @@ export default function TeamEditDialog({
       title="Sửa team"
       subtitle={team.name}
       onClose={onClose}
-      width="max-w-[960px]"
+      width="max-w-240"
       footer={
         <>
           <Button variant="danger" onClick={onDelete}>
@@ -92,7 +92,7 @@ export default function TeamEditDialog({
         </Field>
         <div className="grid gap-5 md:grid-cols-2">
           <div className="flex min-w-0 flex-col">
-            <span className="mb-1.5 flex h-[21px] items-baseline justify-between text-sm font-semibold">
+            <span className="mb-1.5 flex h-5.25 items-baseline justify-between text-sm font-semibold">
               Thành viên <span className="font-normal text-[#6B6B6B]">{inTeam.length} người</span>
             </span>
             <div className="h-[clamp(140px,calc(90vh-345px),420px)] overflow-y-auto rounded-xl border border-[#ECEBEC]">
@@ -147,7 +147,7 @@ function MemberPicker({ options, onPick }: { options: OrgMember[]; onPick: (user
 
   return (
     <div className="flex min-w-0 flex-col">
-      <span className="mb-1.5 block h-[21px] text-sm font-semibold">Thêm thành viên</span>
+      <span className="mb-1.5 block h-5.25 text-sm font-semibold">Thêm thành viên</span>
       <div className="relative">
         <SearchLg className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[#A3A3A3]" />
         <Input

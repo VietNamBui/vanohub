@@ -28,8 +28,7 @@ export default function PasswordText({
 
   return (
     <span className="inline-flex items-center gap-1">
-      <span
-        className={cx('min-w-[6.5rem] font-mono text-sm', visible ? 'text-primary' : 'tracking-widest text-tertiary')}>
+      <span className={cx('min-w-26 font-mono text-sm', visible ? 'text-primary' : 'tracking-widest text-tertiary')}>
         {visible ? password : MASK}
       </span>
       <IconButton label={visible ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'} onClick={() => setVisible((v) => !v)}>

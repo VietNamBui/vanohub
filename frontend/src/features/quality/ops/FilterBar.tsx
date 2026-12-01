@@ -18,7 +18,7 @@ function Box({
   children: ReactNode
 }) {
   return (
-    <label className="relative flex h-12 min-w-[140px] flex-col justify-center rounded-xl border border-[#E3E2E3] bg-white px-3 pr-8">
+    <label className="relative flex h-12 min-w-35 flex-col justify-center rounded-xl border border-[#E3E2E3] bg-white px-3 pr-8">
       <span className="text-[11px] text-[#6B6B6B]">{label}</span>
       <select
         value={value}

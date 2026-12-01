@@ -153,7 +153,7 @@ export default function MembersPage() {
                       {m.kpi.unit === 'object' ? 'object' : 'job'}
                     </div>
                     <Progress
-                      className="mt-1.5 max-w-[150px]"
+                      className="mt-1.5 max-w-37.5"
                       value={m.kpi.percent}
                       tone={m.kpi.percent >= 100 ? 'green' : 'blue'}
                     />

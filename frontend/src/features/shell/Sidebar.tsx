@@ -195,7 +195,7 @@ export default function Sidebar({
     <aside
       className={cx(
         'flex h-full shrink-0 flex-col overflow-hidden rounded-2xl border border-[#ECEBEC] bg-white p-3 transition-all',
-        collapsed ? 'w-[72px]' : 'w-[232px]',
+        collapsed ? 'w-18' : 'w-58',
       )}>
       <div className="mb-6 flex items-center justify-between gap-2 px-1 pt-1">
         <span className="flex items-center gap-2.5">
@@ -257,7 +257,7 @@ export default function Sidebar({
                 {!collapsed && (expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />)}
               </button>
               {expanded && (
-                <div className="ml-[22px] mt-1 flex flex-col border-l border-[#E3E2E3] pb-1 animate-in fade-in slide-in-from-top-1 duration-200">
+                <div className="ml-5.5 mt-1 flex flex-col border-l border-[#E3E2E3] pb-1 animate-in fade-in slide-in-from-top-1 duration-200">
                   {group.items!.map((item) => (
                     <NavLink
                       key={item.to}

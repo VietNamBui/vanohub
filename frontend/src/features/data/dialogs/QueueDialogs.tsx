@@ -191,7 +191,7 @@ export function DeliverDialog({
       <p className="mb-4 text-[15px] text-[#3D3D3D]">
         Job sẽ chuyển sang Đã bàn giao và tính vào tiến độ bàn giao khách. Không hoàn tác được.
       </p>
-      <div className="max-h-[320px] overflow-y-auto rounded-2xl bg-[#F4F3F4] px-5 py-2">
+      <div className="max-h-80 overflow-y-auto rounded-2xl bg-[#F4F3F4] px-5 py-2">
         {jobs.map((job) => (
           <div key={job.id} className="flex items-center gap-4 border-b border-[#E3E2E3] py-3 last:border-0">
             <span className="w-20 font-bold">{job.code}</span>

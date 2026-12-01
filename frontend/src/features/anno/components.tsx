@@ -286,7 +286,7 @@ export function IssueListModal({
     <Modal
       title={title}
       subtitle={`${issues.length} issue · ${pending} chưa sửa · ${issues.length - pending} đã sửa`}
-      width="max-w-[600px]"
+      width="max-w-150"
       onClose={onClose}>
       <ul className="space-y-2.5">
         {issues.map((issue) => (

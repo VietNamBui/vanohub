@@ -319,7 +319,7 @@ function FrameDialog({
     <Modal
       title={`Frame #${frame}`}
       subtitle={`${sample.job.code} · ${sample.job.batch_name}`}
-      width="max-w-[480px]"
+      width="max-w-120"
       onClose={onClose}
       footer={
         readOnly ? (

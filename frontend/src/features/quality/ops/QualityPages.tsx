@@ -300,7 +300,7 @@ export function QualityOverviewPage() {
                             <span className="text-xs text-[#A3A3A3]">Chưa đo</span>
                           )}
                         </Td>
-                        <Td className="min-w-[160px]">
+                        <Td className="min-w-40">
                           {row.track_fpy.denominator > 0 ? (
                             <FpyPartitionBar
                               passPct={row.track_fpy.value}

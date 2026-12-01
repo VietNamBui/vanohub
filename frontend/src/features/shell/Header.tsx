@@ -50,10 +50,10 @@ export function OrgSwitcher({ current }: { current: ProjectDetail }) {
         <span className="flex size-6 items-center justify-center rounded-md bg-[#1570EF] text-white">
           <Cube01 className="size-4" />
         </span>
-        <span className="max-w-[220px] truncate">Org: {current.name}</span>
+        <span className="max-w-55 truncate">Org: {current.name}</span>
         <ChevronDown className="size-4" />
       </AriaButton>
-      <Popover placement="bottom start" className={cx(POPOVER, 'w-[340px] p-2')}>
+      <Popover placement="bottom start" className={cx(POPOVER, 'w-85 p-2')}>
         <Dialog className="outline-none" aria-label="Chọn Organization">
           {({ close }) => (
             <>
@@ -124,7 +124,7 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
 
   return (
     <div className="relative hidden md:block">
-      <div className="flex h-11 w-[260px] items-center gap-2 rounded-full border border-[#ECEBEC] bg-white px-4 lg:w-[300px]">
+      <div className="flex h-11 w-65 items-center gap-2 rounded-full border border-[#ECEBEC] bg-white px-4 lg:w-75">
         <input
           value={term}
           onChange={(e) => {
@@ -145,7 +145,7 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
         <div
           className={cx(
             POPOVER,
-            'absolute right-0 top-12 z-40 w-[340px] p-2 animate-in fade-in slide-in-from-top-1 duration-150',
+            'absolute right-0 top-12 z-40 w-85 p-2 animate-in fade-in slide-in-from-top-1 duration-150',
           )}>
           {empty && <p className="p-3 text-sm text-[#6B6B6B]">Không tìm thấy kết quả.</p>}
           <SearchGroup title="Project">
@@ -301,7 +301,7 @@ export function AlertsBell({ orgId }: { orgId: number }) {
           <span className="absolute right-2.5 top-2.5 size-2 rounded-full bg-[#C11574] ring-2 ring-white" />
         )}
       </AriaButton>
-      <Popover placement="bottom end" className={cx(POPOVER, 'w-[420px] max-w-[calc(100vw-24px)]')}>
+      <Popover placement="bottom end" className={cx(POPOVER, 'w-105 max-w-[calc(100vw-24px)]')}>
         <Dialog className="outline-none" aria-label="Thông báo">
           {({ close }) => (
             <>
@@ -335,7 +335,7 @@ export function AlertsBell({ orgId }: { orgId: number }) {
                   </button>
                 ))}
               </div>
-              <div className="max-h-[440px] overflow-y-auto">
+              <div className="max-h-110 overflow-y-auto">
                 {shown.length === 0 && <p className="p-6 text-center text-sm text-[#6B6B6B]">Không có thông báo.</p>}
                 {shown.map((alert) => (
                   <button
@@ -398,7 +398,7 @@ export function UserMenu({ project, onChangePassword }: { project: ProjectDetail
         {badge}
         <span className="absolute bottom-0.5 right-0.5 size-2.5 rounded-full bg-[#17B26A] ring-2 ring-white" />
       </AriaButton>
-      <Popover placement="bottom end" className={cx(POPOVER, 'w-[260px] p-2')}>
+      <Popover placement="bottom end" className={cx(POPOVER, 'w-65 p-2')}>
         <Dialog className="outline-none" aria-label="Tài khoản">
           {({ close }) => (
             <>

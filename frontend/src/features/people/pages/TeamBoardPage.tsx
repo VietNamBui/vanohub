@@ -142,7 +142,7 @@ export default function TeamBoardPage() {
                         {formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)} {m.kpi.unit} · {m.kpi.percent}%
                       </div>
                       <Progress
-                        className="mt-1.5 max-w-[150px]"
+                        className="mt-1.5 max-w-37.5"
                         value={m.kpi.percent}
                         tone={m.kpi.percent >= 100 ? 'green' : 'blue'}
                       />
@@ -262,7 +262,7 @@ function TeamNameDialog({
     <Modal
       title={team ? 'Đổi tên team' : 'Tạo team'}
       onClose={onClose}
-      width="max-w-[440px]"
+      width="max-w-110"
       footer={
         <>
           <CancelButton />
