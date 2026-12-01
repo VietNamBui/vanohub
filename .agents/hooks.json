@@ -1,0 +1,24 @@
+{
+  "auto-fix-problems": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|replace_file_content|multi_replace_file_content|write_to_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ./hooks/auto_fix_check.py --record",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 ./hooks/auto_fix_check.py",
+        "timeout": 45
+      }
+    ]
+  }
+}
