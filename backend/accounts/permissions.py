@@ -8,6 +8,7 @@ Vì PM kéo theo QC2 (expand_roles), capability dành cho QC2 tự động có �
 nhưng capability dành cho PM KHÔNG có ở người chỉ có QC2.
 """
 
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 from django.shortcuts import get_object_or_404
@@ -105,7 +106,7 @@ class ProjectScopedViewMixin(_ScopedViewBase):
     - required_capabilities: {action hoặc HTTP method: capability}. Khoá "*" là mặc định.
     """
 
-    required_capabilities = {"*": Cap.VIEW_PROJECT}
+    required_capabilities: Mapping[str, str | Sequence[str]] = {"*": Cap.VIEW_PROJECT}
     # Thuộc tính lớp (không phải property): mixin đứng trước APIView trong MRO nên ghi đè mặc định của DRF.
     permission_classes = [HasProjectCapability]
 

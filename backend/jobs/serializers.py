@@ -159,7 +159,7 @@ class JobDetailSerializer(JobSerializer):
     steps = serializers.SerializerMethodField()
     # Trường API "errors" (giữ hợp đồng JSON); SerializerMetaclass chuyển Field vào _declared_fields nên
     # property Serializer.errors không bị che lúc chạy.
-    errors = serializers.SerializerMethodField()  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
+    errors = serializers.SerializerMethodField()  # type: ignore[assignment]  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
     fpy = serializers.SerializerMethodField()
 
     class Meta(JobSerializer.Meta):

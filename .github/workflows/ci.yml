@@ -60,6 +60,9 @@ jobs:
       - name: Type check (Pyright)
         run: uv run pyright
 
+      - name: Type check (Mypy)
+        run: uv run mypy backend
+
       - name: Django system & migration checks
         run: |
           uv run python backend/manage.py check

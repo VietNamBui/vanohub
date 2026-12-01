@@ -17,7 +17,7 @@ class FakeCvatClient:
     """Thay CvatClient thật: ghi lại các lần đặt assignee, trả user CVAT theo token."""
 
     users = {"tok-ann1": {"id": 11, "username": "cvat_ann1"}, "tok-other": {"id": 99, "username": "cvat_other"}}
-    pushed = []
+    pushed: list[tuple[int, int | None]] = []
 
     def __init__(self, token=None, **kwargs):
         self.token = token

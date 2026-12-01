@@ -580,6 +580,7 @@ class MainConfigCrossModuleInteractionTests(TestCase):
         self.assertEqual(reassign.status_code, 200, reassign.data)
         assign_log = ActivityLog.objects.filter(job=job1, action="qc2.assign_auditor").order_by("-id").first()
         assert assign_log is not None
+        assert isinstance(assign_log.after, dict)
         self.assertEqual(assign_log.after["auditor_id"], qc2_alt.id)
 
         job_detail = self.pm.get(self.f.url(f"jobs/{job1.id}/")).data

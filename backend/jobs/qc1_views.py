@@ -224,7 +224,7 @@ class Qc1DashboardView(ProjectScopedViewMixin, APIView):
         project, user = self.project, request.user
         now = timezone.localtime()
         today = now.date()
-        target = project.kpi_qc1_target
+        target = project.kpi_qc1_target or 0
         first_day = today - timedelta(days=13)
         logs = list(
             decision_logs(

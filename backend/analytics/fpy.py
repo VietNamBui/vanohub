@@ -137,13 +137,13 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
                 missing_fallback += 1
             continue
 
-        tid = issue.get("track_id")
-        sid = issue.get("shape_id")
+        raw_tid = issue.get("track_id")
+        raw_sid = issue.get("shape_id")
         key: tuple[str, int] | None = None
-        if isinstance(tid, int) and not isinstance(tid, bool):
-            key = ("track", tid)
-        elif isinstance(sid, int) and not isinstance(sid, bool):
-            key = ("shape", sid)
+        if isinstance(raw_tid, int) and not isinstance(raw_tid, bool):
+            key = ("track", raw_tid)
+        elif isinstance(raw_sid, int) and not isinstance(raw_sid, bool):
+            key = ("shape", raw_sid)
 
         if key is None or key not in entities:
             unmapped_issues += 1

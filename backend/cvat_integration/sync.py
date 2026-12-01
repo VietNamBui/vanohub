@@ -16,6 +16,7 @@ Trạng thái job đi theo stage/state của CVAT và VanoHub tự chuyển stag
 
 import contextlib
 import threading
+from datetime import datetime
 from typing import Any
 
 from django.db import transaction
@@ -321,9 +322,9 @@ SYNC_MIN_INTERVAL_SECONDS = 120
 QUICK_SYNC_MIN_INTERVAL_SECONDS = 3
 
 
-_sync_locks = {}
+_sync_locks: dict[int, threading.Lock] = {}
 _sync_locks_guard = threading.Lock()
-_quick_synced_at = {}  # project.pk → lần đồng bộ nhanh gần nhất (trong tiến trình)
+_quick_synced_at: dict[int, datetime] = {}  # project.pk → lần đồng bộ nhanh gần nhất (trong tiến trình)
 
 
 def sync_job_states(project, actor=None, client=None):

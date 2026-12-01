@@ -35,7 +35,7 @@ SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS: list[str] = []
 
 
 # Application definition
@@ -145,7 +145,7 @@ STATIC_URL = "static/"
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
+MAILERS: dict[str, Any] = {
     "default": {
         "BACKEND": "django.core.mail.backends.console.EmailBackend",
     },
@@ -311,7 +311,7 @@ class RedactingFormatter(logging.Formatter):
 
 _LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "INFO")
 
-LOGGING = {
+LOGGING: dict[str, Any] = {
     "version": 1,
     "disable_existing_loggers": False,
     "filters": {

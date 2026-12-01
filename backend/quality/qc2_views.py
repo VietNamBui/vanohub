@@ -52,7 +52,7 @@ class Qc2DashboardView(ProjectScopedViewMixin, APIView):
         project, user = self.project, request.user
         today = timezone.localtime().date()
         first_day = today - timedelta(days=13)
-        target = project.kpi_qc2_target
+        target = project.kpi_qc2_target or 0
         mine = AuditSample.objects.filter(audit__project=project, auditor=user)
         reviewed = list(mine.filter(reviewed_at__date__gte=first_day).values_list("reviewed_at", flat=True))
         daily = [

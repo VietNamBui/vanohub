@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 from datetime import datetime, timedelta
-from typing import Protocol, cast
+from typing import Protocol, TypedDict, cast
 
 from django.db.models import Count, Max, Q
 from django.utils import timezone
@@ -40,6 +40,15 @@ class _NewTaskBatchRow(Protocol):
     name: str
     created_at: datetime
     assigned: int
+
+
+class _AlertItem(TypedDict):
+    key: str
+    kind: str
+    title: str
+    subtitle: str
+    at: datetime
+    link: dict[str, object]
 
 
 def _hours(delta):
@@ -241,12 +250,14 @@ def annotator_alerts(project, user):
 def compute_alerts(project, *, allowed_kinds=None, limit: int | None = 40):
     """Danh sách thông báo hiện tại của organization (mới nhất trước). Dùng cho chuông và email."""
     now = timezone.now()
-    items = []
+    items: list[_AlertItem] = []
     wants = (lambda kind: True) if allowed_kinds is None else (lambda kind: kind in allowed_kinds)
     jobs = Job.objects.filter(project=project).select_related("batch")
 
     if wants("overdue"):
         for job in jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("-deadline")[:20]:
+            if job.deadline is None:
+                continue
             code = f"J-{job.cvat_job_id or job.pk}"
             items.append(
                 {
@@ -262,6 +273,8 @@ def compute_alerts(project, *, allowed_kinds=None, limit: int | None = 40):
         for job in jobs.filter(
             deadline__gte=now, deadline__lt=now + timedelta(hours=24), status__in=OPEN_STATUSES
         ).order_by("deadline")[:20]:
+            if job.deadline is None:
+                continue
             code = f"J-{job.cvat_job_id or job.pk}"
             items.append(
                 {
@@ -325,7 +338,7 @@ def compute_alerts(project, *, allowed_kinds=None, limit: int | None = 40):
                         "kind": kind,
                         "title": f"Audit QC2 {audit.batch.name}",
                         "subtitle": "Không đạt — cân nhắc tăng % mẫu" if failed else "Đã đóng audit",
-                        "at": audit.completed_at,
+                        "at": audit.completed_at or now,
                         "link": {"type": "audit", "id": audit.pk},
                     }
                 )
@@ -363,16 +376,16 @@ def compute_alerts(project, *, allowed_kinds=None, limit: int | None = 40):
         new_batches = Batch.objects.filter(project=project, created_at__gte=now - timedelta(days=3)).annotate(
             assigned=Count("jobs", filter=Q(jobs__annotator__isnull=False))
         )
-        for batch in cast("Iterable[_NewTaskBatchRow]", new_batches):
-            if batch.assigned == 0:
+        for new_batch in cast("Iterable[_NewTaskBatchRow]", new_batches):
+            if new_batch.assigned == 0:
                 items.append(
                     {
-                        "key": f"new_task:{batch.pk}",
+                        "key": f"new_task:{new_batch.pk}",
                         "kind": "new_task",
-                        "title": f"{batch.name} vừa tạo",
+                        "title": f"{new_batch.name} vừa tạo",
                         "subtitle": "Chờ phân công Job",
-                        "at": batch.created_at,
-                        "link": {"type": "task", "id": batch.pk},
+                        "at": new_batch.created_at,
+                        "link": {"type": "task", "id": new_batch.pk},
                     }
                 )
     items.sort(key=lambda item: item["at"], reverse=True)
