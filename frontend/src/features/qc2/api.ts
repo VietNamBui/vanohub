@@ -2,7 +2,7 @@ import { apiClient } from '../../shared/api/client'
 import type { UserBrief } from '../../shared/api/types'
 import type { KpiLine } from '../anno/api'
 import type { Job } from '../jobs/types'
-import type { AuditSample, ErrorInput, SampleJob } from '../quality/types'
+import type { AuditSample, SampleJob } from '../quality/types'
 
 /** Đánh dấu của QC2 trên một frame mẫu (chưa kết luận job). */
 export interface FrameMark {
@@ -89,13 +89,6 @@ export const markFrame = async (
   sampleId: number,
   data: { frame: number; state: 'ok' | 'error' | 'none'; category?: number | null; note?: string },
 ) => (await apiClient.post<Qc2Sample>(p(orgId, `audit-samples/${sampleId}/mark/`), data)).data
-export const passSample = async (orgId: number, sampleId: number) =>
-  (await apiClient.post<Qc2Sample>(p(orgId, `audit-samples/${sampleId}/pass/`), { comment: '' })).data
-export const rejectSample = async (
-  orgId: number,
-  sampleId: number,
-  data: { errors: ErrorInput[]; comment: string; to: 'anno' | 'qc1' },
-) => (await apiClient.post<Qc2Sample>(p(orgId, `audit-samples/${sampleId}/reject/`), data)).data
 export const startSample = async (orgId: number, sampleId: number) =>
   (await apiClient.post<{ cvat_state: string; status: string }>(p(orgId, `audit-samples/${sampleId}/start/`))).data
 export const getQc2Dashboard = async (orgId: number) =>
