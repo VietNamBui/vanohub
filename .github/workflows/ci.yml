@@ -1,7 +1,8 @@
 name: CI
 
 # CI cho main (code của feature/project-manager + phần độc lập của annotator-qclv1).
-# Các bước Ruff, Pyright, OpenAPI drift, pytest coverage, Semgrep, E2E Playwright của annotator-qclv1
+# Đã bật: Ruff (lint + format), Pyright (standard), Prettier, ESLint --max-warnings=0.
+# Các bước OpenAPI drift, pytest coverage, Semgrep, E2E Playwright của annotator-qclv1
 # được tách ra làm sau (xem docs/deferred-annotator-qclv1.md) — bật lại khi code trên main đáp ứng.
 
 on:
@@ -50,6 +51,15 @@ jobs:
       - name: Install backend dependencies
         run: uv sync --locked --group dev
 
+      - name: Lint (Ruff)
+        run: uv run ruff check backend e2e
+
+      - name: Format check (Ruff)
+        run: uv run ruff format --check backend e2e
+
+      - name: Type check (Pyright)
+        run: uv run pyright
+
       - name: Django system & migration checks
         run: |
           uv run python backend/manage.py check
@@ -79,7 +89,10 @@ jobs:
       - name: TypeScript check
         run: npx tsc -b --noEmit
 
-      - name: Lint (ESLint)
+      - name: Format check (Prettier)
+        run: npm run format:check
+
+      - name: Lint (ESLint, zero warnings)
         run: npm run lint
 
       - name: Unit tests (Vitest)

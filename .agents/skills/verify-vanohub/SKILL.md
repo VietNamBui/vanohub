@@ -24,7 +24,7 @@ When capabilities, roles, or routes changed, verify exact alignment between:
 Ensure PostgreSQL 17 is up (`docker compose up -d db`), then run from the repository root (`uv run`; or `cd backend && pipenv run ...` if `.venv` is still Pipenv-managed):
 
 ```bash
-uv run ruff check backend && uv run pyright && uv run python backend/manage.py check && uv run python backend/manage.py makemigrations --check --dry-run && uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75
+uv run ruff check backend e2e && uv run ruff format --check backend e2e && uv run pyright && uv run python backend/manage.py check && uv run python backend/manage.py makemigrations --check --dry-run && uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75
 ```
 
 All 5 steps must exit `0` with zero pending migrations and zero test failures.
@@ -34,7 +34,7 @@ All 5 steps must exit `0` with zero pending migrations and zero test failures.
 Run from `frontend/`:
 
 ```bash
-cd frontend && npm test && npx tsc -b --noEmit && npm run lint && npm run build
+cd frontend && npm test && npx tsc -b --noEmit && npm run format:check && npm run lint && npm run build
 ```
 
 ## 4. Playwright 4-Role E2E & Live Browser Verification

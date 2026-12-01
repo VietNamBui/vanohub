@@ -70,11 +70,11 @@ npm run dev
 Mirror [.github/workflows/ci.yml](./.github/workflows/ci.yml) before concluding any task (or invoke `/verify-vanohub`):
 
 - **Backend (PostgreSQL 17 running):**
-  - `uv run ruff check backend && uv run pyright`
+  - `uv run ruff check backend && uv run mypy backend && uv run pyright`
   - `uv run python backend/manage.py check && uv run python backend/manage.py makemigrations --check --dry-run`
   - `uv run pytest -n auto --cov=quality --cov=cvat_integration --cov=jobs --cov-branch --cov-report=term-missing --cov-fail-under=75`
 - **Frontend (`frontend/`):**
-  - `npm test && npx tsc -b --noEmit && npm run lint && npm run build`
+  - `npm test && npx tsc -b --noEmit && npm run format:check && npm run lint && npm run build` (`lint` = `eslint . --max-warnings=0`)
 - **Playwright E2E (`e2e/`):**
   - `uv sync --group dev --group e2e && uv run pytest e2e -n 0 -v` (covers 4-role capability guards, `404` isolation, `confirm-qc2`, and QC2 pass; run `/browser` for additional ad-hoc UI checks).
 
