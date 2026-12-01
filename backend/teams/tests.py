@@ -19,7 +19,9 @@ class TeamTests(TestCase):
         self.assertEqual(self.pm.post(url, {"user": self.f.ann1.id}, format="json").status_code, 201)
         again = self.pm.post(self.f.url(f"teams/{self.team_b.id}/add-member/"), {"user": self.f.ann1.id}, format="json")
         self.assertEqual(again.status_code, 400)
-        moved = self.pm.post(self.f.url("teams/transfer/"), {"user": self.f.ann1.id, "to_team": self.team_b.id}, format="json")
+        moved = self.pm.post(
+            self.f.url("teams/transfer/"), {"user": self.f.ann1.id, "to_team": self.team_b.id}, format="json"
+        )
         self.assertEqual(moved.status_code, 400)
         member = self.f.url(f"members/{self.f.ann1.id}/")
         self.assertEqual(self.pm.patch(member, {"team": self.team_b.id}, format="json").status_code, 400)

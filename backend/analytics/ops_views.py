@@ -63,10 +63,16 @@ class DashboardView(ProjectScopedViewMixin, APIView):
         speed_yesterday = working_time.anno_speed(project, yesterday, today) if speed_today else None
 
         tasks = []
-        for batch in (Batch.objects.filter(project=project).exclude(status=DataStatus.DELIVERED)
-                      .annotate(total=Count("jobs"), done=Count("jobs", filter=Q(jobs__status__in=DONE)),
-                                late=Count("jobs", filter=Q(jobs__deadline__lt=now, jobs__status__in=OPEN_STATUSES)))
-                      .order_by("deadline", "name")):
+        for batch in (
+            Batch.objects.filter(project=project)
+            .exclude(status=DataStatus.DELIVERED)
+            .annotate(
+                total=Count("jobs"),
+                done=Count("jobs", filter=Q(jobs__status__in=DONE)),
+                late=Count("jobs", filter=Q(jobs__deadline__lt=now, jobs__status__in=OPEN_STATUSES)),
+            )
+            .order_by("deadline", "name")
+        ):
             if batch.status == DataStatus.LOCKED:
                 state = "paused"
             elif batch.total and batch.done == batch.total:
@@ -75,34 +81,59 @@ class DashboardView(ProjectScopedViewMixin, APIView):
                 state = "overdue"
             else:
                 state = "in_progress"
-            tasks.append({"id": batch.id, "name": batch.name, "done": batch.done, "total": batch.total,
-                          "deadline": batch.deadline, "state": state})
+            tasks.append(
+                {
+                    "id": batch.id,
+                    "name": batch.name,
+                    "done": batch.done,
+                    "total": batch.total,
+                    "deadline": batch.deadline,
+                    "state": state,
+                }
+            )
 
         from quality.models import AuditSample
+
         assigned = AuditSample.objects.filter(result="pending", auditor__isnull=False).values("job_id")
-        queue = jobs.filter(status=JobStatus.PENDING_QC2).exclude(pk__in=assigned).select_related(
-            "batch", "dataset", "annotator", "qc1_reviewer", "project").order_by("status_changed_at", "id")
-        return Response({
-            "jobs_done": done.count(),
-            "jobs_total": jobs.count(),
-            "done_today": done.filter(status_changed_at__gte=today).count(),
-            "overdue": overdue.count(),
-            "overdue_today": overdue.filter(deadline__gte=today).count(),
-            "output_today": out_today,
-            "output_change": metrics.pct(out_today - out_yesterday, out_yesterday) if out_yesterday else None,
-            # Tốc độ Anno hôm nay (object / giờ làm thực tế, ClickHouse của CVAT); None = chưa cấu hình ClickHouse.
-            "speed_today": speed_today,
-            "speed_change": (metrics.pct(speed_today["per_hour"] - speed_yesterday["per_hour"], speed_yesterday["per_hour"])
-                             if speed_today and speed_yesterday and speed_today["per_hour"] is not None
-                             and speed_yesterday["per_hour"] else None),
-            "team_kpi": _team_kpi(project),
-            "kpi_person": project.kpi_annotation_target,
-            "tasks": tasks,
-            "qc2_queue": JobSerializer(queue[:5], many=True, context={"project": project}).data,
-            "qc2_queue_count": queue.count(),
-            "overdue_jobs": JobSerializer(overdue.select_related("batch", "dataset", "annotator", "qc1_reviewer", "project")
-                                          .order_by("deadline")[:50], many=True, context={"project": project}).data,
-        })
+        queue = (
+            jobs.filter(status=JobStatus.PENDING_QC2)
+            .exclude(pk__in=assigned)
+            .select_related("batch", "dataset", "annotator", "qc1_reviewer", "project")
+            .order_by("status_changed_at", "id")
+        )
+        return Response(
+            {
+                "jobs_done": done.count(),
+                "jobs_total": jobs.count(),
+                "done_today": done.filter(status_changed_at__gte=today).count(),
+                "overdue": overdue.count(),
+                "overdue_today": overdue.filter(deadline__gte=today).count(),
+                "output_today": out_today,
+                "output_change": metrics.pct(out_today - out_yesterday, out_yesterday) if out_yesterday else None,
+                # Tốc độ Anno hôm nay (object / giờ làm thực tế, ClickHouse của CVAT); None = chưa cấu hình ClickHouse.
+                "speed_today": speed_today,
+                "speed_change": (
+                    metrics.pct(speed_today["per_hour"] - speed_yesterday["per_hour"], speed_yesterday["per_hour"])
+                    if speed_today
+                    and speed_yesterday
+                    and speed_today["per_hour"] is not None
+                    and speed_yesterday["per_hour"]
+                    else None
+                ),
+                "team_kpi": _team_kpi(project),
+                "kpi_person": project.kpi_annotation_target,
+                "tasks": tasks,
+                "qc2_queue": JobSerializer(queue[:5], many=True, context={"project": project}).data,
+                "qc2_queue_count": queue.count(),
+                "overdue_jobs": JobSerializer(
+                    overdue.select_related("batch", "dataset", "annotator", "qc1_reviewer", "project").order_by(
+                        "deadline"
+                    )[:50],
+                    many=True,
+                    context={"project": project},
+                ).data,
+            }
+        )
 
 
 class DashboardAnalysisView(ProjectScopedViewMixin, APIView):
@@ -124,27 +155,41 @@ class DashboardAnalysisView(ProjectScopedViewMixin, APIView):
             insight = None
             if rows:
                 top = rows[0]
-                insight = (f"{top['category']} chiếm {round(top['percent'] or 0)}% lỗi {days} ngày qua, "
-                           f"{round(metrics.pct(top['qc1'], top['total']) or 0)}% do QC1 trả về.")
+                insight = (
+                    f"{top['category']} chiếm {round(top['percent'] or 0)}% lỗi {days} ngày qua, "
+                    f"{round(metrics.pct(top['qc1'], top['total']) or 0)}% do QC1 trả về."
+                )
             return Response({"metric": metric, "days": days, "rows": rows[:5], "total": total, "insight": insight})
         if metric == "quality":
             rows = [{"date": r["date"], "value": r["qc1"]} for r in metrics.daily_quality(project, jobs, days)]
             kpi = 100 - project.kpi_qc1_return_max
             values = [r["value"] for r in rows if r["value"] is not None]
             avg = round(sum(values) / len(values), 1) if values else None
-            insight = (f"Tỉ lệ đạt trung bình {avg}%, {'cao' if avg >= kpi else 'thấp'} hơn KPI "
-                       f"{abs(round(avg - kpi, 1))} điểm.") if avg is not None else None
+            insight = (
+                (
+                    f"Tỉ lệ đạt trung bình {avg}%, {'cao' if avg >= kpi else 'thấp'} hơn KPI "
+                    f"{abs(round(avg - kpi, 1))} điểm."
+                )
+                if avg is not None
+                else None
+            )
             return Response({"metric": metric, "days": days, "rows": rows, "kpi": kpi, "insight": insight})
-        rows = [{"date": (start + timedelta(days=i)).date().isoformat(),
-                 "value": _objects_between(project, start + timedelta(days=i), start + timedelta(days=i + 1))}
-                for i in range(days)]
+        rows = [
+            {
+                "date": (start + timedelta(days=i)).date().isoformat(),
+                "value": _objects_between(project, start + timedelta(days=i), start + timedelta(days=i + 1)),
+            }
+            for i in range(days)
+        ]
         kpi = _team_kpi(project)
         total = sum(r["value"] for r in rows)
         insight = None
         if total:
             best = max(rows, key=lambda r: r["value"])
-            insight = (f"Sản lượng {days} ngày qua đạt {total:,} object, trung bình {round(total / days):,}/ngày, "
-                       f"đỉnh {best['value']:,} ({best['date'][8:]}/{best['date'][5:7]}).").replace(",", ".")
+            insight = (
+                f"Sản lượng {days} ngày qua đạt {total:,} object, trung bình {round(total / days):,}/ngày, "
+                f"đỉnh {best['value']:,} ({best['date'][8:]}/{best['date'][5:7]})."
+            ).replace(",", ".")
         return Response({"metric": "output", "days": days, "rows": rows, "kpi": kpi, "insight": insight})
 
 
@@ -161,16 +206,22 @@ class QualityOverviewView(ProjectScopedViewMixin, APIView):
         summary = metrics.quality_summary(project, jobs, start, include_fpy_breakdowns=True)
         fpy_by_batch = summary.pop("by_batch", [])
         fpy_by_dataset = summary.pop("by_dataset", [])
-        return Response({
-            "days": days,
-            "summary": summary,
-            "fpy_by_batch": fpy_by_batch,
-            "fpy_by_dataset": fpy_by_dataset,
-            "daily": metrics.daily_quality(project, jobs, days),
-            "severity": metrics.severity_counts(project, jobs, start),
-            "targets": {"fpy": project.kpi_fpy_target, "qc1_return_max": project.kpi_qc1_return_max,
-                        "qc2_pass_min": project.kpi_qc2_pass_min, "qc1_miss_max": project.kpi_qc1_miss_max},
-        })
+        return Response(
+            {
+                "days": days,
+                "summary": summary,
+                "fpy_by_batch": fpy_by_batch,
+                "fpy_by_dataset": fpy_by_dataset,
+                "daily": metrics.daily_quality(project, jobs, days),
+                "severity": metrics.severity_counts(project, jobs, start),
+                "targets": {
+                    "fpy": project.kpi_fpy_target,
+                    "qc1_return_max": project.kpi_qc1_return_max,
+                    "qc2_pass_min": project.kpi_qc2_pass_min,
+                    "qc1_miss_max": project.kpi_qc1_miss_max,
+                },
+            }
+        )
 
 
 class QualityPeopleView(ProjectScopedViewMixin, APIView):
@@ -182,7 +233,9 @@ class QualityPeopleView(ProjectScopedViewMixin, APIView):
         days = _days(request)
         start = metrics.period_start(days)
         jobs = metrics.filtered_jobs(self.project, **_filters(request))
-        return Response({"days": days, "rows": metrics.people_quality(self.project, jobs, start, start - timedelta(days=days))})
+        return Response(
+            {"days": days, "rows": metrics.people_quality(self.project, jobs, start, start - timedelta(days=days))}
+        )
 
 
 class MemberDetailView(ProjectScopedViewMixin, APIView):
@@ -206,22 +259,48 @@ class MemberDetailView(ProjectScopedViewMixin, APIView):
         elif key == "qc2":
             # QC2: số lượt người đó chấm "Trả về" trong 7 ngày.
             from quality.models import AuditSample as Sample
-            stat = {"label": "Đã trả về", "value": Sample.objects.filter(
-                audit__project=project, reviewed_by_id=user_id, result=Sample.Result.REJECT,
-                reviewed_at__gte=start).count(), "unit": "job"}
+
+            stat = {
+                "label": "Đã trả về",
+                "value": Sample.objects.filter(
+                    audit__project=project, reviewed_by_id=user_id, result=Sample.Result.REJECT, reviewed_at__gte=start
+                ).count(),
+                "unit": "job",
+            }
         else:
-            stat = {"label": "Đã trả về", "value": sum(
-                1 for e in metrics.status_events(project, list(jobs.filter(qc1_reviewer_id=user_id).values_list("pk", flat=True)), start)
-                if e[1] in metrics.QC1_STATES and e[2] == JobStatus.REWORK), "unit": "job"}
+            stat = {
+                "label": "Đã trả về",
+                "value": sum(
+                    1
+                    for e in metrics.status_events(
+                        project, list(jobs.filter(qc1_reviewer_id=user_id).values_list("pk", flat=True)), start
+                    )
+                    if e[1] in metrics.QC1_STATES and e[2] == JobStatus.REWORK
+                ),
+                "unit": "job",
+            }
         from quality.models import AuditSample
-        held = jobs.filter(
-            Q(annotator_id=user_id, status__in=[JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING, JobStatus.REWORK])
-            | Q(qc1_reviewer_id=user_id, status__in=list(metrics.QC1_STATES))
-            | Q(status=JobStatus.PENDING_QC2, pk__in=AuditSample.objects.filter(auditor_id=user_id, result="pending").values("job_id"))
-        ).select_related("batch", "dataset", "annotator", "qc1_reviewer", "project").order_by("deadline")
-        return Response({
-            **row,
-            "daily": [{"date": d["date"], "value": d[key]} for d in daily],
-            "stat": stat,
-            "held_jobs": JobSerializer(held, many=True, context={"project": project}).data,
-        })
+
+        held = (
+            jobs.filter(
+                Q(
+                    annotator_id=user_id,
+                    status__in=[JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING, JobStatus.REWORK],
+                )
+                | Q(qc1_reviewer_id=user_id, status__in=list(metrics.QC1_STATES))
+                | Q(
+                    status=JobStatus.PENDING_QC2,
+                    pk__in=AuditSample.objects.filter(auditor_id=user_id, result="pending").values("job_id"),
+                )
+            )
+            .select_related("batch", "dataset", "annotator", "qc1_reviewer", "project")
+            .order_by("deadline")
+        )
+        return Response(
+            {
+                **row,
+                "daily": [{"date": d["date"], "value": d[key]} for d in daily],
+                "stat": stat,
+                "held_jobs": JobSerializer(held, many=True, context={"project": project}).data,
+            }
+        )

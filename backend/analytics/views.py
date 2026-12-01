@@ -52,7 +52,9 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
         jobs = Job.objects.filter(project=project)
 
         totals = jobs.aggregate(
-            total=Count("id"), objects=Sum("object_count"), frames=Sum("frame_count"),
+            total=Count("id"),
+            objects=Sum("object_count"),
+            frames=Sum("frame_count"),
             done=Count("id", filter=Q(status__in=DONE)),
             reached_qc2=Count("id", filter=Q(status__in=REACHED_QC2)),
             first_pass=Count("id", filter=Q(status__in=REACHED_QC2, rework_round=0)),
@@ -78,73 +80,113 @@ class ProjectOverviewView(ProjectScopedViewMixin, APIView):
 
         alerts = []
         for job in jobs.filter(is_escalated=True).select_related("batch")[:10]:
-            alerts.append({"level": "error", "type": "escalated", "job": job.id,
-                           "message": f"{job.name} vượt số vòng rework ({job.rework_round})"})
+            alerts.append(
+                {
+                    "level": "error",
+                    "type": "escalated",
+                    "job": job.id,
+                    "message": f"{job.name} vượt số vòng rework ({job.rework_round})",
+                }
+            )
         for job in jobs.filter(deadline__lt=now, status__in=OPEN_STATUSES).order_by("deadline")[:10]:
-            alerts.append({"level": "warning", "type": "overdue", "job": job.id,
-                           "message": f"{job.name} quá hạn từ {timezone.localtime(job.deadline):%d/%m %H:%M}"})
-        for job in jobs.filter(deadline__gte=now, deadline__lte=now + timedelta(hours=24),
-                               status__in=OPEN_STATUSES).order_by("deadline")[:10]:
-            alerts.append({"level": "info", "type": "due_soon", "job": job.id,
-                           "message": f"{job.name} đến hạn lúc {timezone.localtime(job.deadline):%d/%m %H:%M}"})
+            alerts.append(
+                {
+                    "level": "warning",
+                    "type": "overdue",
+                    "job": job.id,
+                    "message": f"{job.name} quá hạn từ {timezone.localtime(job.deadline):%d/%m %H:%M}",
+                }
+            )
+        for job in jobs.filter(
+            deadline__gte=now, deadline__lte=now + timedelta(hours=24), status__in=OPEN_STATUSES
+        ).order_by("deadline")[:10]:
+            alerts.append(
+                {
+                    "level": "info",
+                    "type": "due_soon",
+                    "job": job.id,
+                    "message": f"{job.name} đến hạn lúc {timezone.localtime(job.deadline):%d/%m %H:%M}",
+                }
+            )
 
-        return Response({
-            "counts": {
-                "datasets": project.datasets.count(),
-                "batches": project.batches.count(),
-                "jobs": totals["total"],
-                "escalated": totals["escalated"],
-                "overdue": totals["overdue"],
-            },
-            "by_status": by_status,
-            "by_stage": by_stage,
-            "metrics": {
-                "total_objects": _metric(totals["objects"] or 0, formula="Tổng object_count đồng bộ từ CVAT"),
-                "total_frames": _metric(totals["frames"] or 0),
-                "progress": _metric(_pct(totals["done"], totals["total"]), status="provisional",
-                                    formula="Job Đã duyệt/Đã bàn giao ÷ tổng job"),
-                "delivery_readiness": _metric(_pct(by_status.get(JobStatus.APPROVED, 0) + by_status.get(JobStatus.DELIVERED, 0), totals["total"]),
-                                              status="provisional", formula="Job Đã duyệt + Đã bàn giao ÷ tổng job"),
-                "rework_rate": _metric(_pct(totals["reworked"], totals["total"]), status="provisional",
-                                       formula="Job từng bị rework ÷ tổng job"),
-                "first_pass_yield": _metric(
-                    job_fpy["value"],
-                    status="ok",
-                    formula="Job pass QC1 đầu ÷ Job có kết quả QC1 đầu × 100% (CL01) kèm Edge Deviance",
-                    edge_deviance=job_fpy["edge_deviance"],
-                    passed=job_fpy["passed"],
-                    edge_only=job_fpy["edge_only"],
-                    failed=job_fpy["failed"],
-                    total=job_fpy["total"],
-                ),
-                "track_first_pass_yield": _metric(
-                    track_fpy["value"],
-                    status="ok" if track_fpy["measured_jobs"] else "pending_definition",
-                    formula="(T_r0 - T_fail_r0 - T_edge_r0) ÷ (T_r0 + T_missing_r0) × 100% (CL14 micro-average)",
-                    edge_deviance=track_fpy["edge_deviance"],
-                    passed_tracks=track_fpy["passed_tracks"],
-                    edge_tracks=track_fpy["edge_tracks"],
-                    fail_tracks=track_fpy["fail_tracks"],
-                    missing_tracks=track_fpy["missing_tracks"],
-                    denominator=track_fpy["denominator"],
-                    unmapped_issues=track_fpy["unmapped_issues"],
-                    measured_jobs=track_fpy["measured_jobs"],
-                    total_decided_jobs=track_fpy["total_decided_jobs"],
-                ),
-                "qc2_pass_rate": _metric(_pct(qc2["passed"], qc2["decided"]), status="provisional",
-                                         formula="Mẫu QC2 Pass ÷ mẫu đã audit"),
-                "quality_cl": _metric(None, status="pending_definition",
-                                      formula="(Object Pass + Object Edge) ÷ Object đã check — chưa chốt cách phân loại"),
-                "defect_error_rate": _metric(None, status="pending_definition", formula="Chưa chốt"),
-                "estimated_completion": _metric(None, status="pending_definition", formula="Chưa chốt cách ước tính"),
-                "submitted_in_period": _metric(submitted, formula="Số lần job chuyển sang Chờ QC1 trong kỳ"),
-                "active_members": _metric(active_members, formula="Người đang giữ ít nhất 1 job chưa xong"),
-            },
-            "thresholds": {
-                "quality_cl": project.quality_cl_threshold, "defect_error_rate": project.defect_rate_threshold,
-            },
-            "alerts": alerts,
-        })
+        return Response(
+            {
+                "counts": {
+                    "datasets": project.datasets.count(),
+                    "batches": project.batches.count(),
+                    "jobs": totals["total"],
+                    "escalated": totals["escalated"],
+                    "overdue": totals["overdue"],
+                },
+                "by_status": by_status,
+                "by_stage": by_stage,
+                "metrics": {
+                    "total_objects": _metric(totals["objects"] or 0, formula="Tổng object_count đồng bộ từ CVAT"),
+                    "total_frames": _metric(totals["frames"] or 0),
+                    "progress": _metric(
+                        _pct(totals["done"], totals["total"]),
+                        status="provisional",
+                        formula="Job Đã duyệt/Đã bàn giao ÷ tổng job",
+                    ),
+                    "delivery_readiness": _metric(
+                        _pct(
+                            by_status.get(JobStatus.APPROVED, 0) + by_status.get(JobStatus.DELIVERED, 0),
+                            totals["total"],
+                        ),
+                        status="provisional",
+                        formula="Job Đã duyệt + Đã bàn giao ÷ tổng job",
+                    ),
+                    "rework_rate": _metric(
+                        _pct(totals["reworked"], totals["total"]),
+                        status="provisional",
+                        formula="Job từng bị rework ÷ tổng job",
+                    ),
+                    "first_pass_yield": _metric(
+                        job_fpy["value"],
+                        status="ok",
+                        formula="Job pass QC1 đầu ÷ Job có kết quả QC1 đầu × 100% (CL01) kèm Edge Deviance",
+                        edge_deviance=job_fpy["edge_deviance"],
+                        passed=job_fpy["passed"],
+                        edge_only=job_fpy["edge_only"],
+                        failed=job_fpy["failed"],
+                        total=job_fpy["total"],
+                    ),
+                    "track_first_pass_yield": _metric(
+                        track_fpy["value"],
+                        status="ok" if track_fpy["measured_jobs"] else "pending_definition",
+                        formula="(T_r0 - T_fail_r0 - T_edge_r0) ÷ (T_r0 + T_missing_r0) × 100% (CL14 micro-average)",
+                        edge_deviance=track_fpy["edge_deviance"],
+                        passed_tracks=track_fpy["passed_tracks"],
+                        edge_tracks=track_fpy["edge_tracks"],
+                        fail_tracks=track_fpy["fail_tracks"],
+                        missing_tracks=track_fpy["missing_tracks"],
+                        denominator=track_fpy["denominator"],
+                        unmapped_issues=track_fpy["unmapped_issues"],
+                        measured_jobs=track_fpy["measured_jobs"],
+                        total_decided_jobs=track_fpy["total_decided_jobs"],
+                    ),
+                    "qc2_pass_rate": _metric(
+                        _pct(qc2["passed"], qc2["decided"]), status="provisional", formula="Mẫu QC2 Pass ÷ mẫu đã audit"
+                    ),
+                    "quality_cl": _metric(
+                        None,
+                        status="pending_definition",
+                        formula="(Object Pass + Object Edge) ÷ Object đã check — chưa chốt cách phân loại",
+                    ),
+                    "defect_error_rate": _metric(None, status="pending_definition", formula="Chưa chốt"),
+                    "estimated_completion": _metric(
+                        None, status="pending_definition", formula="Chưa chốt cách ước tính"
+                    ),
+                    "submitted_in_period": _metric(submitted, formula="Số lần job chuyển sang Chờ QC1 trong kỳ"),
+                    "active_members": _metric(active_members, formula="Người đang giữ ít nhất 1 job chưa xong"),
+                },
+                "thresholds": {
+                    "quality_cl": project.quality_cl_threshold,
+                    "defect_error_rate": project.defect_rate_threshold,
+                },
+                "alerts": alerts,
+            }
+        )
 
 
 class TeamRankingView(ProjectScopedViewMixin, APIView):
@@ -158,19 +200,25 @@ class TeamRankingView(ProjectScopedViewMixin, APIView):
             member_ids = [m.user_id for m in team.members.all()]
             jobs = Job.objects.filter(project=self.project, annotator_id__in=member_ids)
             s = jobs.aggregate(
-                total=Count("id"), done=Count("id", filter=Q(status__in=DONE)),
+                total=Count("id"),
+                done=Count("id", filter=Q(status__in=DONE)),
                 objects=Sum("object_count", filter=Q(status__in=DONE)),
                 reworked=Count("id", filter=Q(rework_round__gt=0)),
                 escalated=Count("id", filter=Q(is_escalated=True)),
             )
             qc2_errors = ReviewError.objects.filter(job__in=jobs, stage=ReviewStage.QC2).count()
-            rows.append({
-                "team": {"id": team.id, "name": team.name},
-                "members": len(member_ids),
-                "jobs": s["total"], "done": s["done"], "objects_done": s["objects"] or 0,
-                "rework_rate": _pct(s["reworked"], s["total"]),
-                "escalated": s["escalated"], "qc2_errors": qc2_errors,
-            })
+            rows.append(
+                {
+                    "team": {"id": team.id, "name": team.name},
+                    "members": len(member_ids),
+                    "jobs": s["total"],
+                    "done": s["done"],
+                    "objects_done": s["objects"] or 0,
+                    "rework_rate": _pct(s["reworked"], s["total"]),
+                    "escalated": s["escalated"],
+                    "qc2_errors": qc2_errors,
+                }
+            )
         # Xếp hạng tạm: nhiều object hoàn thành hơn trước, rework thấp hơn trước.
         rows.sort(key=lambda r: (-r["objects_done"], r["rework_rate"] or 0))
         for rank, row in enumerate(rows, 1):
@@ -199,55 +247,77 @@ class Qc2SummaryView(ProjectScopedViewMixin, APIView):
         errors = ReviewError.objects.filter(audit_sample__in=samples)
         by_category = list(errors.values("category__name").annotate(n=Count("id")).order_by("-n")[:10])
         by_batch = list(
-            samples.values("audit__batch__name").annotate(
-                total=Count("id"), done=Count("id", filter=~Q(result=AuditSample.Result.PENDING))
-            ).order_by("audit__batch__name")
+            samples.values("audit__batch__name")
+            .annotate(total=Count("id"), done=Count("id", filter=~Q(result=AuditSample.Result.PENDING)))
+            .order_by("audit__batch__name")
         )
         reworked_after_audit = samples.filter(result=AuditSample.Result.REJECT).values("job").distinct().count()
 
         # Bảng KPI: kỳ này so với kỳ trước (cùng độ dài), tính theo thời điểm audit.
         now = timezone.now()
         length = now - since
-        kpi = {"current": self._window(samples, errors, since, now),
-               "previous": self._window(samples, errors, since - length, since)}
+        kpi = {
+            "current": self._window(samples, errors, since, now),
+            "previous": self._window(samples, errors, since - length, since),
+        }
 
         # Xu hướng theo ngày: số job bị reject (trả rework) và số lỗi ghi nhận.
         trend_days = 30 if length.days >= 30 else 7
         start = (now - timedelta(days=trend_days - 1)).date()
         tz = timezone.get_current_timezone()
         daily = {
-            r["day"]: r for r in samples.filter(reviewed_at__date__gte=start)
-            .annotate(day=TruncDate("reviewed_at", tzinfo=tz)).values("day")
+            r["day"]: r
+            for r in samples.filter(reviewed_at__date__gte=start)
+            .annotate(day=TruncDate("reviewed_at", tzinfo=tz))
+            .values("day")
             .annotate(audited=Count("id"), rejected=Count("id", filter=Q(result=AuditSample.Result.REJECT)))
         }
         daily_errors = dict(
-            errors.filter(created_at__date__gte=start).annotate(day=TruncDate("created_at", tzinfo=tz))
-            .values("day").annotate(n=Count("id")).values_list("day", "n")
+            errors.filter(created_at__date__gte=start)
+            .annotate(day=TruncDate("created_at", tzinfo=tz))
+            .values("day")
+            .annotate(n=Count("id"))
+            .values_list("day", "n")
         )
         trend = []
         for i in range(trend_days):
             day = start + timedelta(days=i)
             row = daily.get(day, {})
-            trend.append({"date": day.isoformat(), "audited": row.get("audited", 0),
-                          "rejected": row.get("rejected", 0), "errors": daily_errors.get(day, 0)})
+            trend.append(
+                {
+                    "date": day.isoformat(),
+                    "audited": row.get("audited", 0),
+                    "rejected": row.get("rejected", 0),
+                    "errors": daily_errors.get(day, 0),
+                }
+            )
 
-        return Response({
-            "kpi": kpi,
-            "trend": trend,
-            # Chưa có công thức / dữ liệu → trả rõ trạng thái để giao diện không bịa số.
-            "error_percent_in_job": {"value": None, "status": "pending_definition",
-                                     "formula": "Chưa chốt: % lỗi tính trên object, frame hay job?"},
-            "audit_speed": {"value": None, "status": "pending_definition",
-                            "formula": "Chưa có dữ liệu thời gian bắt đầu / kết thúc audit từng job."},
-            "scope": scope,
-            "stats": stats,
-            "pass_rate": _pct(stats["passed"], stats["passed"] + stats["rejected"]),
-            "qc1_missed_errors": errors.count(),  # mọi lỗi QC2 tìm thấy đều là lỗi QC1 đã bỏ sót
-            "reworked_after_audit": reworked_after_audit,
-            "errors_by_category": [{"category": r["category__name"], "count": r["n"]} for r in by_category],
-            "progress_by_batch": [{"batch": r["audit__batch__name"], "total": r["total"], "done": r["done"]} for r in by_batch],
-        })
-
+        return Response(
+            {
+                "kpi": kpi,
+                "trend": trend,
+                # Chưa có công thức / dữ liệu → trả rõ trạng thái để giao diện không bịa số.
+                "error_percent_in_job": {
+                    "value": None,
+                    "status": "pending_definition",
+                    "formula": "Chưa chốt: % lỗi tính trên object, frame hay job?",
+                },
+                "audit_speed": {
+                    "value": None,
+                    "status": "pending_definition",
+                    "formula": "Chưa có dữ liệu thời gian bắt đầu / kết thúc audit từng job.",
+                },
+                "scope": scope,
+                "stats": stats,
+                "pass_rate": _pct(stats["passed"], stats["passed"] + stats["rejected"]),
+                "qc1_missed_errors": errors.count(),  # mọi lỗi QC2 tìm thấy đều là lỗi QC1 đã bỏ sót
+                "reworked_after_audit": reworked_after_audit,
+                "errors_by_category": [{"category": r["category__name"], "count": r["n"]} for r in by_category],
+                "progress_by_batch": [
+                    {"batch": r["audit__batch__name"], "total": r["total"], "done": r["done"]} for r in by_batch
+                ],
+            }
+        )
 
     @staticmethod
     def _window(samples, errors, start, end):
@@ -271,17 +341,22 @@ class MemberPerformanceView(ProjectScopedViewMixin, APIView):
             Job.objects.filter(project=self.project, annotator__isnull=False)
             .values("annotator")
             .annotate(
-                total=Count("id"), done=Count("id", filter=Q(status__in=DONE)),
+                total=Count("id"),
+                done=Count("id", filter=Q(status__in=DONE)),
                 objects_done=Sum("object_count", filter=Q(status__in=DONE)),
                 reworked=Count("id", filter=Q(rework_round__gt=0)),
             )
         )
-        users ={u.id: u for u in User.objects.filter(pk__in=[r["annotator"] for r in rows])}
-        return Response([
-            {
-                "user": UserBriefSerializer(users[r["annotator"]]).data,
-                "jobs": r["total"], "done": r["done"], "objects_done": r["objects_done"] or 0,
-                "rework_rate": _pct(r["reworked"], r["total"]),
-            }
-            for r in sorted(rows, key=lambda r: -(r["objects_done"] or 0))
-        ])
+        users = {u.id: u for u in User.objects.filter(pk__in=[r["annotator"] for r in rows])}
+        return Response(
+            [
+                {
+                    "user": UserBriefSerializer(users[r["annotator"]]).data,
+                    "jobs": r["total"],
+                    "done": r["done"],
+                    "objects_done": r["objects_done"] or 0,
+                    "rework_rate": _pct(r["reworked"], r["total"]),
+                }
+                for r in sorted(rows, key=lambda r: -(r["objects_done"] or 0))
+            ]
+        )

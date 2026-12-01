@@ -62,8 +62,9 @@ class Audit(models.Model):
     batch = models.ForeignKey("projects.Batch", on_delete=models.CASCADE, related_name="audits")
     scope = models.CharField(max_length=10, choices=Scope.choices, default=Scope.TASK)
     # QC2 phụ trách cả đợt (PM chọn khi tạo audit / giao QC2). Từng mẫu vẫn có auditor riêng.
-    auditor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                related_name="owned_audits")
+    auditor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_audits"
+    )
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.IN_PROGRESS)
     method = models.CharField(max_length=20, choices=SamplingMethod.choices)
     sampling_rate = models.PositiveSmallIntegerField()

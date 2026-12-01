@@ -18,9 +18,15 @@ from .models import Team, TeamMember
 from .serializers import MemberInputSerializer, TeamSerializer, TransferSerializer
 
 
-class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
-                  mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin,
-                  viewsets.GenericViewSet):
+class TeamViewSet(
+    ProjectScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
     serializer_class = TeamSerializer
     required_capabilities = {
         "list": [Cap.MANAGE_TEAM, Cap.VIEW_DASHBOARD],
@@ -30,8 +36,11 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
     }
 
     def get_queryset(self):
-        roles = Prefetch("user__role_assignments", queryset=RoleAssignment.objects.filter(project=self.project),
-                         to_attr="project_roles")
+        roles = Prefetch(
+            "user__role_assignments",
+            queryset=RoleAssignment.objects.filter(project=self.project),
+            to_attr="project_roles",
+        )
         return Team.objects.filter(project=self.project).prefetch_related(
             Prefetch("members", queryset=TeamMember.objects.select_related("user").prefetch_related(roles))
         )
@@ -42,8 +51,9 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
 
     def perform_update(self, serializer):
         team = serializer.save()
-        ActivityLog.record(project=self.project, actor=self.request.user, action="team.update", target=team,
-                           after={"name": team.name})
+        ActivityLog.record(
+            project=self.project, actor=self.request.user, action="team.update", target=team, after={"name": team.name}
+        )
 
     @transaction.atomic
     def perform_destroy(self, team):
@@ -52,8 +62,13 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
         Thông báo gửi riêng cho team này bị xoá theo — nếu giữ lại, target_team thành NULL
         và thông báo sẽ hiện cho cả dự án (rò rỉ ngoài nhóm nhận).
         """
-        ActivityLog.record(project=self.project, actor=self.request.user, action="team.delete", target=team,
-                           before={"name": team.name, "members": list(team.members.values_list("user__username", flat=True))})
+        ActivityLog.record(
+            project=self.project,
+            actor=self.request.user,
+            action="team.delete",
+            target=team,
+            before={"name": team.name, "members": list(team.members.values_list("user__username", flat=True))},
+        )
         Announcement.objects.filter(target_team=team).delete()
         team.delete()
 
@@ -72,10 +87,17 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
         with transaction.atomic():
             # Thành viên team chưa có vai trò nào trong dự án → mặc định là Annotator.
             if not user.get_project_roles(self.project):
-                RoleAssignment.objects.create(user=user, role=Role.ANNOTATOR, project=self.project, granted_by=request.user)
+                RoleAssignment.objects.create(
+                    user=user, role=Role.ANNOTATOR, project=self.project, granted_by=request.user
+                )
             TeamMember.objects.create(team=team, user=user, capacity=serializer.validated_data["capacity"])
-            ActivityLog.record(project=self.project, actor=request.user, action="team.add_member", target=team,
-                               after={"user": user.username})
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="team.add_member",
+                target=team,
+                after={"user": user.username},
+            )
         return Response(self.get_serializer(self.get_object()).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=["post"], url_path="remove-member")
@@ -84,8 +106,13 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
         deleted, _ = TeamMember.objects.filter(team=team, user_id=request.data.get("user")).delete()
         if not deleted:
             raise ValidationError("Người này không thuộc team.")
-        ActivityLog.record(project=self.project, actor=request.user, action="team.remove_member", target=team,
-                           before={"user": request.data.get("user")})
+        ActivityLog.record(
+            project=self.project,
+            actor=request.user,
+            action="team.remove_member",
+            target=team,
+            before={"user": request.data.get("user")},
+        )
         return Response(self.get_serializer(self.get_object()).data)
 
     @action(detail=True, methods=["post"], url_path="set-capacity")
@@ -112,16 +139,23 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
                 raise ValidationError("Người này đã ở team đích.")
             if current:
                 # Chốt 2026-11-28: không chuyển thẳng giữa hai team — phải rời team hiện tại trước.
-                raise ValidationError(f"{user} đang ở team {current.team}. Gỡ khỏi team đó trước rồi mới thêm vào team khác.")
+                raise ValidationError(
+                    f"{user} đang ở team {current.team}. Gỡ khỏi team đó trước rồi mới thêm vào team khác."
+                )
             if not user.get_project_roles(self.project):
                 raise ValidationError("Người này chưa có vai trò nào trong dự án.")
             capacity = current.capacity if current else 5
             if current:
                 current.delete()
             TeamMember.objects.create(team=to_team, user=user, capacity=capacity)
-            ActivityLog.record(project=self.project, actor=request.user, action="team.transfer", target=to_team,
-                               before={"team": current.team.name if current else None},
-                               after={"team": to_team.name, "user": user.username})
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="team.transfer",
+                target=to_team,
+                before={"team": current.team.name if current else None},
+                after={"team": to_team.name, "user": user.username},
+            )
         return Response({"user": user.id, "team": to_team.id})
 
     @action(detail=False)
@@ -131,7 +165,9 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
         open_jobs = Job.objects.filter(project=self.project, status__in=OPEN_STATUSES)
         stats = {
             row["annotator"]: row
-            for row in open_jobs.filter(annotator__isnull=False).values("annotator").annotate(
+            for row in open_jobs.filter(annotator__isnull=False)
+            .values("annotator")
+            .annotate(
                 holding=Count("id"),
                 due_soon=Count("id", filter=Q(deadline__lte=now + timedelta(hours=24))),
                 escalated=Count("id", filter=Q(is_escalated=True)),
@@ -147,15 +183,17 @@ class TeamViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retrieve
         data = []
         for m in members:
             s = stats.get(m.user_id, {})
-            data.append({
-                "user": UserBriefSerializer(m.user).data,
-                "team": {"id": m.team_id, "name": m.team.name},
-                "roles": sorted(m.user.get_project_roles(self.project)),
-                "capacity": m.capacity,
-                "holding": s.get("holding", 0),
-                "qc1_holding": qc1_holding.get(m.user_id, 0),
-                "due_soon": s.get("due_soon", 0),
-                "escalated": s.get("escalated", 0),
-            })
+            data.append(
+                {
+                    "user": UserBriefSerializer(m.user).data,
+                    "team": {"id": m.team_id, "name": m.team.name},
+                    "roles": sorted(m.user.get_project_roles(self.project)),
+                    "capacity": m.capacity,
+                    "holding": s.get("holding", 0),
+                    "qc1_holding": qc1_holding.get(m.user_id, 0),
+                    "due_soon": s.get("due_soon", 0),
+                    "escalated": s.get("escalated", 0),
+                }
+            )
         data.sort(key=lambda r: (r["holding"] / max(r["capacity"], 1), r["user"]["username"]))
         return Response(data)

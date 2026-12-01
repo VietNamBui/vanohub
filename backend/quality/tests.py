@@ -202,8 +202,11 @@ class Qc2WorkScreenTests(TestCase):
         self.assertEqual(marks, {})
 
     def test_return_to_qc1_for_recheck(self):
-        body = {"errors": [{"category": self.f.category.id, "location": "#3", "description": "x"}],
-                "comment": "QC1 xem lại", "to": "qc1"}
+        body = {
+            "errors": [{"category": self.f.category.id, "location": "#3", "description": "x"}],
+            "comment": "QC1 xem lại",
+            "to": "qc1",
+        }
         response = self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/reject/"), body, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         job = Job.objects.get(pk=self.job.pk)
@@ -218,8 +221,11 @@ class Qc2WorkScreenTests(TestCase):
         self.assertEqual((detail["last_return"]["stage"], detail["last_return"]["note"]), ("QC2", "QC1 xem lại"))
 
     def test_dashboard_counts_frames_and_today(self):
-        self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/mark/"),
-                      {"frame": self.sample.frames[0], "state": "ok"}, format="json")
+        self.qc2.post(
+            self.f.url(f"audit-samples/{self.sample.id}/mark/"),
+            {"frame": self.sample.frames[0], "state": "ok"},
+            format="json",
+        )
         data = self.qc2.get(self.f.url("qc2/dashboard/")).data
         self.assertEqual((data["current"]["total"], data["current"]["viewed"]), (len(self.sample.frames), 1))
         self.assertEqual(data["open_audits"]["total"], 1)

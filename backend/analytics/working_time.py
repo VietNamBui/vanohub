@@ -51,10 +51,13 @@ def _working_ms(cvat_job_ids, start, end):
         "readonly": "1",  # chỉ đọc: ClickHouse từ chối mọi câu lệnh ghi
     }
     try:
-        response = requests.post(settings.CLICKHOUSE_URL, params=params, timeout=10,
-                                 data=QUERY.format(db=settings.CLICKHOUSE_DB).encode("utf-8"),
-                                 auth=(settings.CLICKHOUSE_USER, settings.CLICKHOUSE_PASSWORD)
-                                 if settings.CLICKHOUSE_USER else None)
+        response = requests.post(
+            settings.CLICKHOUSE_URL,
+            params=params,
+            timeout=10,
+            data=QUERY.format(db=settings.CLICKHOUSE_DB).encode("utf-8"),
+            auth=(settings.CLICKHOUSE_USER, settings.CLICKHOUSE_PASSWORD) if settings.CLICKHOUSE_USER else None,
+        )
         response.raise_for_status()
         rows = response.json().get("data", [])
     except (requests.RequestException, ValueError) as exc:
@@ -69,8 +72,9 @@ def anno_speed(project, start, end):
     ClickHouse. per_hour = None khi chưa có giờ làm."""
     if not available():
         return None
-    jobs = (Job.objects.filter(project=project, cvat_job_id__isnull=False, annotator__cvat_account__isnull=False)
-            .select_related("annotator__cvat_account"))
+    jobs = Job.objects.filter(
+        project=project, cvat_job_id__isnull=False, annotator__cvat_account__isnull=False
+    ).select_related("annotator__cvat_account")
     holder = {j.cvat_job_id: (j.annotator_id, j.annotator.cvat_account.cvat_user_id) for j in jobs}
     ms = _working_ms(list(holder), start, end)
     if ms is None:
@@ -91,10 +95,14 @@ def anno_speed(project, start, end):
         hours = seconds.get(uid, 0) / 3600
         obj = objects.get(uid, 0)
         user = users.get(uid)
-        by_user.append({
-            "user": {"id": uid, "full_name": (user.get_full_name() or user.username) if user else "—"},
-            "objects": obj, "hours": round(hours, 2), "per_hour": round(obj / hours, 1) if hours >= 1 / 60 else None,
-        })
+        by_user.append(
+            {
+                "user": {"id": uid, "full_name": (user.get_full_name() or user.username) if user else "—"},
+                "objects": obj,
+                "hours": round(hours, 2),
+                "per_hour": round(obj / hours, 1) if hours >= 1 / 60 else None,
+            }
+        )
     total_hours = sum(seconds.values()) / 3600
     total_objects = sum(objects.values())
     return {

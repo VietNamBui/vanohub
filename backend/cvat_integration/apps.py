@@ -2,4 +2,4 @@ from django.apps import AppConfig
 
 
 class CvatIntegrationConfig(AppConfig):
-    name = 'cvat_integration'
+    name = "cvat_integration"

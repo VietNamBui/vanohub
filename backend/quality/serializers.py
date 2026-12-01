@@ -26,8 +26,18 @@ class ReviewErrorSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ReviewError
-        fields = ["id", "stage", "rework_round", "category", "category_name", "severity",
-                  "location", "description", "reported_by", "created_at"]
+        fields = [
+            "id",
+            "stage",
+            "rework_round",
+            "category",
+            "category_name",
+            "severity",
+            "location",
+            "description",
+            "reported_by",
+            "created_at",
+        ]
 
 
 class SampleJobSerializer(serializers.ModelSerializer):
@@ -41,9 +51,27 @@ class SampleJobSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Job
-        fields = ["id", "code", "name", "status", "dataset_name", "batch_name", "annotator", "qc1_reviewer",
-                  "rework_round", "object_count", "frame_count", "cvat_start_frame", "cvat_job_id", "cvat_url",
-                  "cvat_stage", "cvat_state", "deadline", "is_overdue", "assigned_at"]
+        fields = [
+            "id",
+            "code",
+            "name",
+            "status",
+            "dataset_name",
+            "batch_name",
+            "annotator",
+            "qc1_reviewer",
+            "rework_round",
+            "object_count",
+            "frame_count",
+            "cvat_start_frame",
+            "cvat_job_id",
+            "cvat_url",
+            "cvat_stage",
+            "cvat_state",
+            "deadline",
+            "is_overdue",
+            "assigned_at",
+        ]
 
     def get_code(self, job):
         return f"J-{job.cvat_job_id or job.pk}"
@@ -58,8 +86,21 @@ class AuditSampleSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = AuditSample
-        fields = ["id", "audit", "audit_status", "job", "frames", "frame_marks", "rework_round", "auditor", "result",
-                  "reviewed_by", "reviewed_at", "comment", "errors"]
+        fields = [
+            "id",
+            "audit",
+            "audit_status",
+            "job",
+            "frames",
+            "frame_marks",
+            "rework_round",
+            "auditor",
+            "result",
+            "reviewed_by",
+            "reviewed_at",
+            "comment",
+            "errors",
+        ]
 
 
 class AuditSerializer(serializers.ModelSerializer):
@@ -80,9 +121,25 @@ class AuditSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Audit
-        fields = ["id", "batch", "batch_name", "dataset_name", "status", "sampling_rate", "scope", "auditor",
-                  "target", "conclusion", "created_at", "completed_at", "sample_count", "passed", "rejected", "pending",
-                  "deadline"]
+        fields = [
+            "id",
+            "batch",
+            "batch_name",
+            "dataset_name",
+            "status",
+            "sampling_rate",
+            "scope",
+            "auditor",
+            "target",
+            "conclusion",
+            "created_at",
+            "completed_at",
+            "sample_count",
+            "passed",
+            "rejected",
+            "pending",
+            "deadline",
+        ]
 
     def get_target(self, audit):
         """Mục tiêu hiển thị: tên task (phạm vi Task) hoặc mã các job (phạm vi Job)."""
@@ -93,6 +150,7 @@ class AuditSerializer(serializers.ModelSerializer):
 
     def get_conclusion(self, audit):
         from .qc2 import conclusion
+
         return conclusion(audit, audit.project.audit_fail_error_rate)
 
 
@@ -105,18 +163,26 @@ class AuditDetailSerializer(AuditSerializer):
     def get_samples(self, audit):
         rows = []
         for s in audit.samples.select_related("job", "auditor").prefetch_related("errors__category"):
-            reason = s.comment or "; ".join(f"{e.category.name}" + (f" tại {e.location}" if e.location else "")
-                                            for e in s.errors.all())
-            rows.append({
-                "id": s.id, "job": s.job_id, "code": f"J-{s.job.cvat_job_id or s.job_id}", "task": s.job.batch_id,
-                "frames": s.frames, "result": s.result, "reason": reason,
-                "auditor": UserBriefSerializer(s.auditor).data if s.auditor else None,
-            })
+            reason = s.comment or "; ".join(
+                f"{e.category.name}" + (f" tại {e.location}" if e.location else "") for e in s.errors.all()
+            )
+            rows.append(
+                {
+                    "id": s.id,
+                    "job": s.job_id,
+                    "code": f"J-{s.job.cvat_job_id or s.job_id}",
+                    "task": s.job.batch_id,
+                    "frames": s.frames,
+                    "result": s.result,
+                    "reason": reason,
+                    "auditor": UserBriefSerializer(s.auditor).data if s.auditor else None,
+                }
+            )
         return rows
 
 
 class CreateAuditSerializer(serializers.Serializer):
-    """"Tạo audit": phạm vi Task (chọn nhiều task) hoặc Job (chọn các job đang Chờ QC2)."""
+    """ "Tạo audit": phạm vi Task (chọn nhiều task) hoặc Job (chọn các job đang Chờ QC2)."""
 
     scope = serializers.ChoiceField(choices=Audit.Scope.choices)
     tasks = serializers.ListField(child=serializers.IntegerField(), required=False, default=list)

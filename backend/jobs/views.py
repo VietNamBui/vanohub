@@ -59,8 +59,16 @@ def assign_job(job, data, actor, project):
         job.is_locked = False
         after["unlocked"] = True
     job.save()
-    ActivityLog.record(project=project, actor=actor, action="job.assign", target=job, job=job,
-                       before=before, after=after, note=data.get("note", ""))
+    ActivityLog.record(
+        project=project,
+        actor=actor,
+        action="job.assign",
+        target=job,
+        job=job,
+        before=before,
+        after=after,
+        note=data.get("note", ""),
+    )
     # Người nhận chưa liên kết CVAT vẫn giao được; assignee CVAT được đẩy khi họ liên kết xong.
     schedule_assignee_push([job.pk])
 
@@ -70,8 +78,16 @@ def set_job_deadline(job, deadline, note, actor, project):
     before = job.deadline
     job.deadline = deadline
     job.save(update_fields=["deadline", "updated_at"])
-    ActivityLog.record(project=project, actor=actor, action="job.deadline", target=job, job=job,
-                       before={"deadline": _iso(before)}, after={"deadline": _iso(deadline)}, note=note)
+    ActivityLog.record(
+        project=project,
+        actor=actor,
+        action="job.deadline",
+        target=job,
+        job=job,
+        before={"deadline": _iso(before)},
+        after={"deadline": _iso(deadline)},
+        note=note,
+    )
 
 
 class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
@@ -88,17 +104,27 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
-        queryset = Job.objects.filter(project=self.project).select_related(
-            "batch", "dataset", "annotator", "qc1_reviewer", "project"
-        ).prefetch_related(
-            Prefetch("audit_samples",
-                     queryset=AuditSample.objects.filter(audit__status=Audit.Status.IN_PROGRESS).select_related("auditor"),
-                     to_attr="open_samples"),
-            # Cho cột "Nhân sự tham gia": người đã từng được giao (kể cả đã gỡ) và các lượt QC2 trước.
-            Prefetch("events", queryset=ActivityLog.objects.filter(
-                action__in=["job.assign", "job.assign_qc2", "qc2.assign_auditor"])
-                     .order_by("created_at", "id"), to_attr="assign_events"),
-            Prefetch("audit_samples", queryset=AuditSample.objects.all(), to_attr="all_samples"),
+        queryset = (
+            Job.objects.filter(project=self.project)
+            .select_related("batch", "dataset", "annotator", "qc1_reviewer", "project")
+            .prefetch_related(
+                Prefetch(
+                    "audit_samples",
+                    queryset=AuditSample.objects.filter(audit__status=Audit.Status.IN_PROGRESS).select_related(
+                        "auditor"
+                    ),
+                    to_attr="open_samples",
+                ),
+                # Cho cột "Nhân sự tham gia": người đã từng được giao (kể cả đã gỡ) và các lượt QC2 trước.
+                Prefetch(
+                    "events",
+                    queryset=ActivityLog.objects.filter(
+                        action__in=["job.assign", "job.assign_qc2", "qc2.assign_auditor"]
+                    ).order_by("created_at", "id"),
+                    to_attr="assign_events",
+                ),
+                Prefetch("audit_samples", queryset=AuditSample.objects.all(), to_attr="all_samples"),
+            )
         )
         p = self.request.query_params
         if p.get("cvat_state"):
@@ -109,6 +135,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             queryset = queryset.filter(status__in=STAGE_STATUSES[p["stage"]])
         if p.get("pipeline"):  # một ô của Data Queue, vd. "anno_waiting"
             from .pipeline import filter_pipeline
+
             queryset = filter_pipeline(queryset, p["pipeline"])
         if p.get("batch"):
             queryset = queryset.filter(batch_id=p["batch"])
@@ -131,15 +158,26 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 cond |= Q(cvat_job_id=int(term)) | Q(pk=int(term))
             queryset = queryset.filter(cond)
         ordering = p.get("ordering")
-        if ordering in {"deadline", "-deadline", "rework_round", "-rework_round", "updated_at", "-updated_at",
-                        "cvat_job_id", "status_changed_at", "-status_changed_at"}:
+        if ordering in {
+            "deadline",
+            "-deadline",
+            "rework_round",
+            "-rework_round",
+            "updated_at",
+            "-updated_at",
+            "cvat_job_id",
+            "status_changed_at",
+            "-status_changed_at",
+        }:
             queryset = queryset.order_by(ordering, "id")
         else:
             queryset = queryset.order_by("cvat_job_id", "id")
         return queryset
 
     def _detail(self, job):
-        return Response(JobDetailSerializer(self.get_queryset().get(pk=job.pk), context=self.get_serializer_context()).data)
+        return Response(
+            JobDetailSerializer(self.get_queryset().get(pk=job.pk), context=self.get_serializer_context()).data
+        )
 
     @action(detail=True, methods=["post"])
     def assign(self, request, project_id, pk=None):
@@ -154,8 +192,9 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         job = self.get_object()
         serializer = DeadlineSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        set_job_deadline(job, serializer.validated_data["deadline"], serializer.validated_data["note"],
-                         request.user, self.project)
+        set_job_deadline(
+            job, serializer.validated_data["deadline"], serializer.validated_data["note"], request.user, self.project
+        )
         return self._detail(job)
 
     def _toggle_lock(self, request, locked):
@@ -164,8 +203,14 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             raise ValidationError("Job đã ở trạng thái này.")
         job.is_locked = locked
         job.save(update_fields=["is_locked", "updated_at"])
-        ActivityLog.record(project=self.project, actor=request.user, action="job.lock" if locked else "job.unlock",
-                           target=job, job=job, note=request.data.get("note", ""))
+        ActivityLog.record(
+            project=self.project,
+            actor=request.user,
+            action="job.lock" if locked else "job.unlock",
+            target=job,
+            job=job,
+            note=request.data.get("note", ""),
+        )
         return self._detail(job)
 
     @action(detail=True, methods=["post"])
@@ -187,17 +232,25 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             raise ValidationError("Job không ở trạng thái Escalated.")
         with transaction.atomic():
             if "annotator" in request.data:
-                serializer = AssignSerializer(data={"annotator": request.data["annotator"]},
-                                              context=self.get_serializer_context())
+                serializer = AssignSerializer(
+                    data={"annotator": request.data["annotator"]}, context=self.get_serializer_context()
+                )
                 serializer.is_valid(raise_exception=True)
                 assign_job(job, serializer.validated_data, request.user, self.project)
             before_round = job.rework_round
             job.is_escalated = False
             job.rework_round = 0
             job.save(update_fields=["is_escalated", "rework_round", "updated_at"])
-            ActivityLog.record(project=self.project, actor=request.user, action="job.resolve_escalation",
-                               target=job, job=job, before={"rework_round": before_round},
-                               after={"rework_round": 0}, note=request.data.get("note", ""))
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="job.resolve_escalation",
+                target=job,
+                job=job,
+                before={"rework_round": before_round},
+                after={"rework_round": 0},
+                note=request.data.get("note", ""),
+            )
         return self._detail(job)
 
     @action(detail=False, methods=["post"], url_path="bulk-assign")
@@ -214,7 +267,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
 
     @action(detail=True, methods=["post"], url_path="assign-qc2")
     def assign_qc2(self, request, project_id, pk=None):
-        """"Giao QC2": PM chọn người QC2 cho job đang Chờ QC2 → tạo lượt QC2 kiểm % frame của job."""
+        """ "Giao QC2": PM chọn người QC2 cho job đang Chờ QC2 → tạo lượt QC2 kiểm % frame của job."""
         job = self.get_object()
         if job.status != JobStatus.PENDING_QC2:
             raise ValidationError("Chỉ giao QC2 cho job đang Chờ QC2.")
@@ -228,8 +281,14 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
             if sample.auditor_id != auditor.pk:
                 sample.auditor = auditor
                 sample.save(update_fields=["auditor"])
-            ActivityLog.record(project=self.project, actor=request.user, action="job.assign_qc2", target=job,
-                               job=job, after={"auditor": auditor.pk, "frames": len(sample.frames)})
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="job.assign_qc2",
+                target=job,
+                job=job,
+                after={"auditor": auditor.pk, "frames": len(sample.frames)},
+            )
             schedule_assignee_push([job.pk])
         return self._detail(job)
 
@@ -238,8 +297,12 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         """Hàng "Chờ QC2": job QC1 đã đạt nhưng chưa được giao QC2."""
         sync_if_stale(self.project, request.user)
         assigned = AuditSample.objects.filter(result=AuditSample.Result.PENDING, auditor__isnull=False).values("job_id")
-        jobs = (self.get_queryset().filter(status=JobStatus.PENDING_QC2).exclude(pk__in=assigned)
-                .order_by("status_changed_at", "id"))
+        jobs = (
+            self.get_queryset()
+            .filter(status=JobStatus.PENDING_QC2)
+            .exclude(pk__in=assigned)
+            .order_by("status_changed_at", "id")
+        )
         if request.query_params.get("batch"):
             jobs = jobs.filter(batch_id=request.query_params["batch"])
         return Response(JobSerializer(jobs, many=True, context=self.get_serializer_context()).data)
@@ -256,25 +319,42 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 if role not in row["roles"] and not (key == "qc2" and row["user"]["id"] in qc2_ids):
                     continue
                 target = row["kpi"]["target"] if row["kpi"]["key"] == key else None
-                result.append({
-                    "user": row["user"], "team": row["team"], "status": row["status"],
-                    "held": row["held"][key], "held_total": row["held"]["total"],
-                    "today": row["today"][key], "cvat_linked": row["cvat_linked"],
-                    "target": target if target is not None else
-                    {"anno": self.project.kpi_annotation_target, "qc1": self.project.kpi_qc1_target,
-                     "qc2": self.project.kpi_qc2_target}[key],
-                })
+                result.append(
+                    {
+                        "user": row["user"],
+                        "team": row["team"],
+                        "status": row["status"],
+                        "held": row["held"][key],
+                        "held_total": row["held"]["total"],
+                        "today": row["today"][key],
+                        "cvat_linked": row["cvat_linked"],
+                        "target": target
+                        if target is not None
+                        else {
+                            "anno": self.project.kpi_annotation_target,
+                            "qc1": self.project.kpi_qc1_target,
+                            "qc2": self.project.kpi_qc2_target,
+                        }[key],
+                    }
+                )
             return result
 
-        return Response({
-            "anno": pick("annotator", "anno"), "qc1": pick("qc1", "qc1"), "qc2": pick("qc2", "qc2"),
-            "targets": {"anno": self.project.kpi_annotation_target, "qc1": self.project.kpi_qc1_target,
-                        "qc2": self.project.kpi_qc2_target},
-        })
+        return Response(
+            {
+                "anno": pick("annotator", "anno"),
+                "qc1": pick("qc1", "qc1"),
+                "qc2": pick("qc2", "qc2"),
+                "targets": {
+                    "anno": self.project.kpi_annotation_target,
+                    "qc1": self.project.kpi_qc1_target,
+                    "qc2": self.project.kpi_qc2_target,
+                },
+            }
+        )
 
     @action(detail=False, methods=["post"])
     def deliver(self, request, project_id):
-        """"Deliver": job đã duyệt (acceptance · completed) → Đã bàn giao. Không hoàn tác.
+        """ "Deliver": job đã duyệt (acceptance · completed) → Đã bàn giao. Không hoàn tác.
 
         Khi mọi job của task đã bàn giao → task chuyển Đã bàn giao và chốt các đợt audit của task.
         """
@@ -296,13 +376,15 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 ActivityLog.record(project=self.project, actor=request.user, action="job.deliver", target=job, job=job)
                 by_batch.setdefault(job.batch_id, []).append(job.pk)
             for batch in Batch.objects.filter(pk__in=by_batch):
-                Delivery.objects.create(project=self.project, batch=batch, delivered_by=request.user,
-                                        note=f"{len(by_batch[batch.pk])} job")
+                Delivery.objects.create(
+                    project=self.project, batch=batch, delivered_by=request.user, note=f"{len(by_batch[batch.pk])} job"
+                )
                 if not batch.jobs.exclude(status=JobStatus.DELIVERED).exists():
                     batch.status = DataStatus.DELIVERED
                     batch.save(update_fields=["status"])
                     batch.audits.filter(status=Audit.Status.IN_PROGRESS).update(
-                        status=Audit.Status.COMPLETED, completed_at=now)
+                        status=Audit.Status.COMPLETED, completed_at=now
+                    )
                     ActivityLog.record(project=self.project, actor=request.user, action="batch.deliver", target=batch)
         return Response({"delivered": len(jobs)})
 
@@ -315,8 +397,9 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
         jobs = list(self.get_queryset().filter(pk__in=ids.validated_data["ids"]))
         with transaction.atomic():
             for job in jobs:
-                set_job_deadline(job, data.validated_data["deadline"], data.validated_data["note"],
-                                 request.user, self.project)
+                set_job_deadline(
+                    job, data.validated_data["deadline"], data.validated_data["note"], request.user, self.project
+                )
         return Response({"updated": len(jobs)})
 
 
@@ -342,8 +425,14 @@ class JobQueueView(ProjectScopedViewMixin, APIView):
         for stage in ("annotation", "qc1", "qc2"):
             stats = jobs.filter(status__in=STAGE_STATUSES[stage]).aggregate(
                 total=Count("id"),
-                unassigned=Count("id", filter=Q(annotator__isnull=True) if stage == "annotation"
-                                 else Q(qc1_reviewer__isnull=True) if stage == "qc1" else Q(pk__isnull=True)),
+                unassigned=Count(
+                    "id",
+                    filter=Q(annotator__isnull=True)
+                    if stage == "annotation"
+                    else Q(qc1_reviewer__isnull=True)
+                    if stage == "qc1"
+                    else Q(pk__isnull=True),
+                ),
                 rework=Count("id", filter=Q(status=JobStatus.REWORK)),
                 escalated=Count("id", filter=Q(is_escalated=True)),
                 overdue=Count("id", filter=Q(deadline__lt=now)),
@@ -356,5 +445,4 @@ class JobQueueView(ProjectScopedViewMixin, APIView):
         from .pipeline import pipeline_counts
 
         done = jobs.filter(status__in=STAGE_STATUSES["done"]).count()
-        return Response({"stages": result, "done": done, "total": jobs.count(),
-                         "pipeline": pipeline_counts(jobs)})
+        return Response({"stages": result, "done": done, "total": jobs.count(), "pipeline": pipeline_counts(jobs)})

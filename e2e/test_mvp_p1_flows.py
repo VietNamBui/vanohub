@@ -180,7 +180,9 @@ def test_config_pages_render_and_toggle_issue_gate(
 
     page.reload(wait_until="networkidle")
     expected_after = "false" if initial_checked else "true"
-    expect(page.get_by_role("switch", name="Bật cổng chặn CVAT Issue")).to_have_attribute("aria-checked", expected_after)
+    expect(page.get_by_role("switch", name="Bật cổng chặn CVAT Issue")).to_have_attribute(
+        "aria-checked", expected_after
+    )
 
     # Restore original toggle value so subsequent tests keep default state
     page.get_by_role("switch", name="Bật cổng chặn CVAT Issue").click()

@@ -70,9 +70,6 @@ class ProjectApiTests(TestCase):
         self.assertEqual(response.data["my_roles"], sorted([Role.PROJECT_MANAGER, Role.QC2, Role.QC1]))
 
 
-
-
-
 class DataManagementTests(TestCase):
     def setUp(self):
         self.f = ProjectFixture()
@@ -89,8 +86,11 @@ class DataManagementTests(TestCase):
 
         team = Team.objects.create(project=self.f.project, name="Team A")
         url = self.f.url(f"batches/{self.f.batch.id}/")
-        response = self.pm.patch(url, {"team": team.id, "assigned_at": "2026-11-20T08:00:00Z",
-                                       "deadline": "2026-12-01T00:00:00Z"}, format="json")
+        response = self.pm.patch(
+            url,
+            {"team": team.id, "assigned_at": "2026-11-20T08:00:00Z", "deadline": "2026-12-01T00:00:00Z"},
+            format="json",
+        )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertTrue(response.data["assigned_at"].startswith("2026-11-20"))
         late = self.pm.patch(url, {"assigned_at": "2026-12-05T08:00:00Z"}, format="json")
@@ -103,8 +103,9 @@ class DataManagementTests(TestCase):
     def test_task_deadline_applies_to_its_unfinished_jobs(self):
         open_job = self.f.job(status=JobStatus.ANNOTATING)
         done_job = self.f.job(status=JobStatus.APPROVED)
-        response = self.pm.patch(self.f.url(f"batches/{self.f.batch.id}/"),
-                                 {"deadline": "2026-12-01T00:00:00Z"}, format="json")
+        response = self.pm.patch(
+            self.f.url(f"batches/{self.f.batch.id}/"), {"deadline": "2026-12-01T00:00:00Z"}, format="json"
+        )
         self.assertEqual(response.status_code, 200, response.data)
         open_job.refresh_from_db()
         done_job.refresh_from_db()
@@ -182,8 +183,10 @@ class FakeCvat:
     def list_memberships(self, org_id):
         if org_id != 7:
             return [{"user": {"id": 999}, "role": "owner", "is_active": True}]  # owner chưa liên kết VanoHub
-        return [{"user": {"id": self.owner}, "role": "owner", "is_active": True},
-                {"user": {"id": 77}, "role": "worker", "is_active": True}]
+        return [
+            {"user": {"id": self.owner}, "role": "owner", "is_active": True},
+            {"user": {"id": 77}, "role": "worker", "is_active": True},
+        ]
 
     def list_org_projects(self, org_id):
         return [{"id": 900, "name": "Robotaxi CVAT"}] if org_id == 7 else []
@@ -227,23 +230,50 @@ class CvatSyncTests(TestCase):
         self.assertEqual(Project.objects.filter(cvat_org_id=7).count(), 1)
 
     def test_new_org_pulls_projects_tasks_and_annotation_jobs_only(self):
-        client = FakeCvat([
-            {"id": 101, "type": "annotation", "stage": "annotation", "state": "in progress",
-             "start_frame": 0, "stop_frame": 9, "assignee": {"id": 77}},
-            {"id": 102, "type": "annotation", "stage": "validation", "state": "completed",
-             "start_frame": 10, "stop_frame": 19, "assignee": None},
-            {"id": 103, "type": "ground_truth", "stage": "annotation", "state": "new", "start_frame": 0, "stop_frame": 3},
-        ])
+        client = FakeCvat(
+            [
+                {
+                    "id": 101,
+                    "type": "annotation",
+                    "stage": "annotation",
+                    "state": "in progress",
+                    "start_frame": 0,
+                    "stop_frame": 9,
+                    "assignee": {"id": 77},
+                },
+                {
+                    "id": 102,
+                    "type": "annotation",
+                    "stage": "validation",
+                    "state": "completed",
+                    "start_frame": 10,
+                    "stop_frame": 19,
+                    "assignee": None,
+                },
+                {
+                    "id": 103,
+                    "type": "ground_truth",
+                    "stage": "annotation",
+                    "state": "new",
+                    "start_frame": 0,
+                    "stop_frame": 3,
+                },
+            ]
+        )
         sync.sync_organizations(client=client)
         org = Project.objects.get(cvat_org_id=7)
         dataset = Dataset.objects.get(cvat_project_id=900)
         task = dataset.batches.get()
         self.assertEqual((dataset.project, task.cvat_task_id, task.name), (org, 5, "Front cam 01"))
         j101 = Job.objects.get(cvat_job_id=101)
-        self.assertEqual((j101.status, j101.annotator, j101.frame_count, j101.batch), (JobStatus.ANNOTATING, self.f.ann1, 10, task))
+        self.assertEqual(
+            (j101.status, j101.annotator, j101.frame_count, j101.batch), (JobStatus.ANNOTATING, self.f.ann1, 10, task)
+        )
         j102 = Job.objects.get(cvat_job_id=102)
         # QC1 xong → VanoHub tự chuyển job sang stage acceptance trên CVAT, job vào hàng Chờ QC2.
-        self.assertEqual((j102.status, j102.cvat_start_frame, j102.cvat_stage), (JobStatus.PENDING_QC2, 10, "validation"))  # QC2 ở lại validation (ghi issue được)
+        self.assertEqual(
+            (j102.status, j102.cvat_start_frame, j102.cvat_stage), (JobStatus.PENDING_QC2, 10, "validation")
+        )  # QC2 ở lại validation (ghi issue được)
         self.assertIn((102, {"stage": "validation", "state": "new"}), client.pushed)
         self.assertEqual(j102.audit_samples.count(), 0)  # QC2 chỉ có khi PM bấm Giao QC2
         self.assertFalse(Job.objects.filter(cvat_job_id=103).exists())  # bỏ Ground Truth job
@@ -259,8 +289,12 @@ class CvatSyncTests(TestCase):
     def test_sync_never_overrides_delivered_jobs(self):
         self._linked_fixture()
         job = self.f.job(status=JobStatus.DELIVERED, cvat_job_id=201)
-        sync.sync_organization(self.f.project, self.f.pm,
-                               client=FakeCvat([{"id": 201, "stage": "annotation", "state": "new"}]), count_objects=True)
+        sync.sync_organization(
+            self.f.project,
+            self.f.pm,
+            client=FakeCvat([{"id": 201, "stage": "annotation", "state": "new"}]),
+            count_objects=True,
+        )
         job.refresh_from_db()
         self.assertEqual((job.status, job.object_count), (JobStatus.DELIVERED, 7))
 
@@ -274,9 +308,22 @@ class CvatSyncTests(TestCase):
         self.f.project.cvat_org_slug = "acme"
         self.f.project.cvat_synced_at = timezone.now()  # vừa đồng bộ đầy đủ xong
         self.f.project.save()
-        job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=301, cvat_stage="annotation", cvat_state="in progress")
-        client = FakeCvat([{"id": 301, "type": "annotation", "stage": "annotation", "state": "completed",
-                            "start_frame": 0, "stop_frame": 9, "assignee": None}])
+        job = self.f.job(
+            status=JobStatus.ANNOTATING, cvat_job_id=301, cvat_stage="annotation", cvat_state="in progress"
+        )
+        client = FakeCvat(
+            [
+                {
+                    "id": 301,
+                    "type": "annotation",
+                    "stage": "annotation",
+                    "state": "completed",
+                    "start_frame": 0,
+                    "stop_frame": 9,
+                    "assignee": None,
+                }
+            ]
+        )
         sync._quick_synced_at.pop(self.f.project.pk, None)
         with mock.patch("cvat_integration.sync.CvatClient", lambda *a, **k: client):
             sync.sync_if_stale(self.f.project)
@@ -295,8 +342,9 @@ class CvatSyncTests(TestCase):
         self._linked_fixture()
         # Job ở bước QC1 mà CVAT báo acceptance = QC1 xong → sang QC2 (không bỏ qua QC2 mà duyệt luôn).
         job = self.f.job(status=JobStatus.PENDING_QC1, cvat_job_id=202)
-        sync.sync_organization(self.f.project, self.f.pm,
-                               client=FakeCvat([{"id": 202, "stage": "acceptance", "state": "completed"}]))
+        sync.sync_organization(
+            self.f.project, self.f.pm, client=FakeCvat([{"id": 202, "stage": "acceptance", "state": "completed"}])
+        )
         job.refresh_from_db()
         self.assertEqual(job.status, JobStatus.PENDING_QC2)
 
@@ -306,8 +354,9 @@ class CvatSyncTests(TestCase):
         self._linked_fixture()
         job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=204, frame_count=10)
         sample = ensure_qc2_sample(job, auditor=self.f.qc2)
-        sync.sync_organization(self.f.project, self.f.pm,
-                               client=FakeCvat([{"id": 204, "stage": "acceptance", "state": "completed"}]))
+        sync.sync_organization(
+            self.f.project, self.f.pm, client=FakeCvat([{"id": 204, "stage": "acceptance", "state": "completed"}])
+        )
         job.refresh_from_db()
         sample.refresh_from_db()
         self.assertEqual((job.status, sample.result, sample.reviewed_by), (JobStatus.APPROVED, "pass", self.f.qc2))
@@ -329,14 +378,17 @@ class CvatSyncTests(TestCase):
         self._linked_fixture()
         job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=205, annotator=self.f.ann1)
         submitted = timezone.now() - timedelta(hours=30)  # nộp hôm qua trên CVAT, hôm nay VanoHub mới phát hiện
-        client = FakeCvat([{"id": 205, "stage": "annotation", "state": "completed", "updated_date": submitted.isoformat()}])
+        client = FakeCvat(
+            [{"id": 205, "stage": "annotation", "state": "completed", "updated_date": submitted.isoformat()}]
+        )
         sync.sync_organization(self.f.project, self.f.pm, client=client)
         sync.sync_organization(self.f.project, self.f.pm, client=client)  # đồng bộ lặp không nhân đôi
         job.refresh_from_db()
         self.assertEqual(job.annotation_completed_at, submitted)
         first = job.submissions.get()
-        self.assertEqual((first.round, first.submitted_at, first.object_count, first.annotator),
-                         (0, submitted, 7, self.f.ann1))
+        self.assertEqual(
+            (first.round, first.submitted_at, first.object_count, first.annotator), (0, submitted, 7, self.f.ann1)
+        )
         day = submitted.replace(hour=0, minute=0, second=0, microsecond=0)
         self.assertEqual(output_between(self.f.project, day, day + timedelta(days=1))[self.f.ann1.id]["anno"], 7)
 
@@ -348,14 +400,34 @@ class CvatSyncTests(TestCase):
 
         self._linked_fixture()
         first_at = timezone.now() - timedelta(days=2)
-        job = self.f.job(status=JobStatus.REWORK, cvat_job_id=cvat_job_id, annotator=self.f.ann2, rework_round=1,
-                         annotation_completed_at=first_at, object_count=first_count)
-        AnnotationSubmission.objects.create(job=job, annotator=self.f.ann1, round=0, submitted_at=first_at,
-                                            object_count=first_count)
-        ObjectCountLog.objects.create(job=job, annotator=self.f.ann1, counted_at=first_at, object_count=first_count,
-                                      kind="submit")
-        sync.sync_organization(self.f.project, self.f.pm, client=FakeCvat(
-            [{"id": cvat_job_id, "stage": "annotation", "state": "completed", "updated_date": timezone.now().isoformat()}]))
+        job = self.f.job(
+            status=JobStatus.REWORK,
+            cvat_job_id=cvat_job_id,
+            annotator=self.f.ann2,
+            rework_round=1,
+            annotation_completed_at=first_at,
+            object_count=first_count,
+        )
+        AnnotationSubmission.objects.create(
+            job=job, annotator=self.f.ann1, round=0, submitted_at=first_at, object_count=first_count
+        )
+        ObjectCountLog.objects.create(
+            job=job, annotator=self.f.ann1, counted_at=first_at, object_count=first_count, kind="submit"
+        )
+        sync.sync_organization(
+            self.f.project,
+            self.f.pm,
+            client=FakeCvat(
+                [
+                    {
+                        "id": cvat_job_id,
+                        "stage": "annotation",
+                        "state": "completed",
+                        "updated_date": timezone.now().isoformat(),
+                    }
+                ]
+            ),
+        )
         return job, first_at
 
     def test_resubmission_credits_only_added_objects_on_resubmit_day(self):
@@ -369,7 +441,9 @@ class CvatSyncTests(TestCase):
         self.assertEqual(output_between(self.f.project, today)[self.f.ann2.id]["anno"], 2)  # người sửa được +2
         old = output_between(self.f.project, first_at - timedelta(hours=1), first_at + timedelta(hours=1))
         self.assertEqual(old[self.f.ann1.id]["anno"], 5)  # ngày nộp đầu giữ nguyên
-        self.assertEqual(sum(v["anno"] for v in output_between(self.f.project, first_at - timedelta(hours=1)).values()), 7)
+        self.assertEqual(
+            sum(v["anno"] for v in output_between(self.f.project, first_at - timedelta(hours=1)).values()), 7
+        )
 
     def test_resubmission_with_removed_objects_subtracts(self):
         from analytics.production import output_between
@@ -396,8 +470,9 @@ class CvatSyncTests(TestCase):
         self._linked_fixture()
         job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=210, annotator=self.f.ann1)
         opened = timezone.now() - timedelta(minutes=40)
-        cvat = FakeCvat([{"id": 210, "stage": "annotation", "state": "in progress", "updated_date": opened.isoformat()}],
-                        objects=0)
+        cvat = FakeCvat(
+            [{"id": 210, "stage": "annotation", "state": "in progress", "updated_date": opened.isoformat()}], objects=0
+        )
         sync.sync_organization(self.f.project, self.f.pm, client=cvat)  # vừa mở job, chưa vẽ gì
         cvat.jobs[0]["updated_date"] = (timezone.now() - timedelta(minutes=30)).isoformat()
         cvat.objects = 4  # Anno vẽ 4 object rồi bấm Save trên CVAT
@@ -422,8 +497,10 @@ class CvatSyncTests(TestCase):
 
         self._linked_fixture()
         job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=213, annotator=self.f.ann1)  # đang làm dở từ trước
-        cvat = FakeCvat([{"id": 213, "stage": "annotation", "state": "in progress",
-                          "updated_date": timezone.now().isoformat()}], objects=15)
+        cvat = FakeCvat(
+            [{"id": 213, "stage": "annotation", "state": "in progress", "updated_date": timezone.now().isoformat()}],
+            objects=15,
+        )
         sync.sync_organization(self.f.project, self.f.pm, client=cvat)
         self.assertEqual(output_between(self.f.project, self._today()).get(self.f.ann1.id, {}).get("anno", 0), 0)
         self.assertEqual(job.object_logs.get().kind, "baseline")
@@ -442,11 +519,17 @@ class CvatSyncTests(TestCase):
         job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=211, annotator=self.f.ann1)
         yesterday = self._today() - timedelta(hours=5)
         ObjectCountLog.objects.create(job=job, annotator=self.f.ann1, counted_at=yesterday, object_count=30)
-        sync.sync_organization(self.f.project, self.f.pm, client=FakeCvat(
-            [{"id": 211, "stage": "annotation", "state": "completed", "updated_date": timezone.now().isoformat()}],
-            objects=50))
-        self.assertEqual(output_between(self.f.project, self._today() - timedelta(days=1), self._today())
-                         [self.f.ann1.id]["anno"], 30)  # hôm qua giữ nguyên
+        sync.sync_organization(
+            self.f.project,
+            self.f.pm,
+            client=FakeCvat(
+                [{"id": 211, "stage": "annotation", "state": "completed", "updated_date": timezone.now().isoformat()}],
+                objects=50,
+            ),
+        )
+        self.assertEqual(
+            output_between(self.f.project, self._today() - timedelta(days=1), self._today())[self.f.ann1.id]["anno"], 30
+        )  # hôm qua giữ nguyên
         self.assertEqual(output_between(self.f.project, self._today())[self.f.ann1.id]["anno"], 20)  # hôm nay +20
 
     def test_objects_changed_by_qc_before_return_are_not_credited(self):
@@ -457,10 +540,20 @@ class CvatSyncTests(TestCase):
 
         self._linked_fixture()
         job = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=212, annotator=self.f.ann1)
-        ObjectCountLog.objects.create(job=job, annotator=self.f.ann1, counted_at=timezone.now() - timedelta(days=2),
-                                      object_count=7)
-        cvat = FakeCvat([{"id": 212, "stage": "validation", "state": "rejected",
-                          "updated_date": (timezone.now() - timedelta(minutes=20)).isoformat()}], objects=10)
+        ObjectCountLog.objects.create(
+            job=job, annotator=self.f.ann1, counted_at=timezone.now() - timedelta(days=2), object_count=7
+        )
+        cvat = FakeCvat(
+            [
+                {
+                    "id": 212,
+                    "stage": "validation",
+                    "state": "rejected",
+                    "updated_date": (timezone.now() - timedelta(minutes=20)).isoformat(),
+                }
+            ],
+            objects=10,
+        )
         sync.sync_organization(self.f.project, self.f.pm, client=cvat)  # QC1 thêm 3 object rồi trả về
         self.assertEqual(output_between(self.f.project, self._today()).get(self.f.ann1.id, {}).get("anno", 0), 0)
         cvat.jobs[0].update(stage="annotation", state="in progress", updated_date=timezone.now().isoformat())
@@ -474,16 +567,22 @@ class CvatSyncTests(TestCase):
         self._linked_fixture()
         job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=207)
         future = timezone.now() + timedelta(hours=2)  # đồng hồ CVAT lệch
-        sync.sync_organization(self.f.project, self.f.pm, client=FakeCvat(
-            [{"id": 207, "stage": "annotation", "state": "completed", "updated_date": future.isoformat()}]))
+        sync.sync_organization(
+            self.f.project,
+            self.f.pm,
+            client=FakeCvat(
+                [{"id": 207, "stage": "annotation", "state": "completed", "updated_date": future.isoformat()}]
+            ),
+        )
         job.refresh_from_db()
         self.assertLessEqual(job.annotation_completed_at, timezone.now())
 
     def test_cvat_rejection_increments_rework_round(self):
         self._linked_fixture()
         job = self.f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=301)
-        sync.sync_organization(self.f.project, self.f.pm,
-                               client=FakeCvat([{"id": 301, "stage": "validation", "state": "rejected"}]))
+        sync.sync_organization(
+            self.f.project, self.f.pm, client=FakeCvat([{"id": 301, "stage": "validation", "state": "rejected"}])
+        )
         job.refresh_from_db()
         self.assertEqual((job.status, job.rework_round), (JobStatus.REWORK, 1))
 
@@ -538,7 +637,9 @@ class BatchTeamTests(TestCase):
         self.assertIsNone(response.data["team"])
 
     def test_team_from_other_project_is_rejected(self):
-        response = self.pm.patch(self.f.url(f"batches/{self.f.batch.id}/"), {"team": self.foreign_team.id}, format="json")
+        response = self.pm.patch(
+            self.f.url(f"batches/{self.f.batch.id}/"), {"team": self.foreign_team.id}, format="json"
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_deleting_team_unassigns_batch(self):
@@ -597,15 +698,19 @@ class MemberAccountTests(TestCase):
         self.assertFalse(listed["cvat_linked"])
 
         me = self.f.client(User.objects.get(pk=user_id))
-        response = me.post("/api/auth/me/password/",
-                           {"current_password": created["password"], "new_password": "Moi-Mat-Khau-2026"}, format="json")
+        response = me.post(
+            "/api/auth/me/password/",
+            {"current_password": created["password"], "new_password": "Moi-Mat-Khau-2026"},
+            format="json",
+        )
         self.assertEqual(response.status_code, 204, response.data)
         cred = self.pm.get(self.f.url(f"members/{user_id}/credential/")).data
         self.assertEqual((cred["status"], cred["password"]), ("changed", None))
 
     def test_change_password_requires_current_password(self):
         response = self.f.client(self.f.ann1).post(
-            "/api/auth/me/password/", {"current_password": "sai", "new_password": "Moi-Mat-Khau-2026"}, format="json")
+            "/api/auth/me/password/", {"current_password": "sai", "new_password": "Moi-Mat-Khau-2026"}, format="json"
+        )
         self.assertEqual(response.status_code, 400)
 
     def test_reset_password(self):
@@ -682,8 +787,9 @@ class CvatMembershipTests(TestCase):
         from unittest import mock
 
         with mock.patch("cvat_integration.membership.CvatClient", return_value=fake):
-            return self.f.client(self.f.pm).post(self.f.url("members/"),
-                                                 {"user": self.newbie.id, "roles": ["annotator"]}, format="json")
+            return self.f.client(self.f.pm).post(
+                self.f.url("members/"), {"user": self.newbie.id, "roles": ["annotator"]}, format="json"
+            )
 
     def test_adding_member_invites_them_to_cvat_org(self):
         fake = FakeOrgCvat()
@@ -739,17 +845,26 @@ class CvatIssueSyncTests(TestCase):
         class Fake:
             def _get_all(self, path, params=None):
                 return {"issues": issues, "comments": comments}[path]
+
         return Fake()
 
     def _issue(self, iid, owner, resolved=False):
-        return {"id": iid, "job": 501, "frame": 3, "owner": {"id": owner}, "resolved": resolved,
-                "created_date": timezone.now().isoformat()}
+        return {
+            "id": iid,
+            "job": 501,
+            "frame": 3,
+            "owner": {"id": owner},
+            "resolved": resolved,
+            "created_date": timezone.now().isoformat(),
+        }
 
     def test_qc1_issues_count_as_annotator_errors(self):
         from cvat_integration.issues import sync_issues
 
-        fake = self._fake([self._issue(1, 61), self._issue(2, 61, resolved=True), self._issue(3, 62)],
-                          [{"id": 10, "issue": 1, "message": "Lông mày lệch", "created_date": "2026-01-01T00:00:00Z"}])
+        fake = self._fake(
+            [self._issue(1, 61), self._issue(2, 61, resolved=True), self._issue(3, 62)],
+            [{"id": 10, "issue": 1, "message": "Lông mày lệch", "created_date": "2026-01-01T00:00:00Z"}],
+        )
         self.assertEqual(sync_issues(self.f.project, fake), {"issues": 3, "issues_created": 3})
         data = self.f.client(self.f.ann1).get(self.f.url("my/dashboard/")).data["errors"]
         # Issue #3 do chính Anno viết → không tính.
@@ -852,8 +967,10 @@ class QcMovesStageToAcceptanceTests(_LinkedOrgFixture, TestCase):
         cvat = self._sync_acceptance(612, "new")
         job.refresh_from_db()
         sample.refresh_from_db()
-        self.assertEqual((job.status, job.cvat_stage, job.cvat_state, sample.result),
-                         (JobStatus.APPROVED, "acceptance", "completed", "pass"))
+        self.assertEqual(
+            (job.status, job.cvat_stage, job.cvat_state, sample.result),
+            (JobStatus.APPROVED, "acceptance", "completed", "pass"),
+        )
         self.assertIn((612, {"stage": "acceptance", "state": "completed"}), cvat.pushed)
 
 
@@ -887,16 +1004,24 @@ class AutoQcTests(_LinkedOrgFixture, TestCase):
         self.addCleanup(patcher.stop)
 
     def _sync(self, state, objects=5):
-        self.cvat = FakeCvat([{"id": 701, "stage": "annotation", "state": state,
-                               "updated_date": timezone.now().isoformat()}], objects=objects)
+        self.cvat = FakeCvat(
+            [{"id": 701, "stage": "annotation", "state": state, "updated_date": timezone.now().isoformat()}],
+            objects=objects,
+        )
         sync.sync_organization(self.f.project, self.f.pm, client=self.cvat)
         self.job.refresh_from_db()
 
     def _tool_done(self, errors=0, warnings=0, status="done"):
         from datetime import timedelta
 
-        self.tool["status"] = {"701": {"status": status, "finished": (timezone.now() + timedelta(seconds=1)).isoformat(),
-                                       "errors": errors, "warnings": warnings}}
+        self.tool["status"] = {
+            "701": {
+                "status": status,
+                "finished": (timezone.now() + timedelta(seconds=1)).isoformat(),
+                "errors": errors,
+                "warnings": warnings,
+            }
+        }
 
     def test_submit_with_auto_qc_holds_job_and_sends_signed_request(self):
         self._sync("completed")
@@ -924,8 +1049,10 @@ class AutoQcTests(_LinkedOrgFixture, TestCase):
         self._sync("completed")
         self._tool_done()
         self._sync("completed")
-        self.assertEqual((self.job.auto_qc_state, self.job.status, self.job.cvat_stage),
-                         ("passed", JobStatus.PENDING_QC1, "validation"))
+        self.assertEqual(
+            (self.job.auto_qc_state, self.job.status, self.job.cvat_stage),
+            ("passed", JobStatus.PENDING_QC1, "validation"),
+        )
         self.assertEqual(self.job.submissions.count(), 1)
 
     def test_tool_unreachable_goes_straight_to_qc1(self):
@@ -1002,13 +1129,21 @@ class MyCvatSyncTests(TestCase):
         b_qc2 = Batch.objects.create(project=self.f.project, dataset=self.f.dataset, name="B-QC2", cvat_task_id=103)
 
         Job.objects.create(
-            project=self.f.project, dataset=self.f.dataset, batch=b_ann, name="J-ANN",
-            annotator=self.f.ann1, status=JobStatus.ANNOTATING,
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=b_ann,
+            name="J-ANN",
+            annotator=self.f.ann1,
+            status=JobStatus.ANNOTATING,
         )
         self.f.job(batch=b_qc1, annotator=self.f.ann2, status=JobStatus.PENDING_QC1)
         j_qc2 = Job.objects.create(
-            project=self.f.project, dataset=self.f.dataset, batch=b_qc2, name="J-QC2",
-            annotator=self.f.ann2, status=JobStatus.PENDING_QC2,
+            project=self.f.project,
+            dataset=self.f.dataset,
+            batch=b_qc2,
+            name="J-QC2",
+            annotator=self.f.ann2,
+            status=JobStatus.PENDING_QC2,
         )
         ensure_qc2_sample(j_qc2, auditor=self.f.qc2)
 

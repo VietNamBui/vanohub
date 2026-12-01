@@ -82,10 +82,16 @@ def _set_status(job, new_status, actor, note, now):
             job.is_escalated = True
     job.status = new_status
     job.status_changed_at = now
-    ActivityLog.record(project=job.project, actor=actor, action="job.status", target=job, job=job,
-                       before={"status": before},
-                       after={"status": new_status, "by": _step_owner(job, before), "round": job.rework_round},
-                       note=note)
+    ActivityLog.record(
+        project=job.project,
+        actor=actor,
+        action="job.status",
+        target=job,
+        job=job,
+        before={"status": before},
+        after={"status": new_status, "by": _step_owner(job, before), "round": job.rework_round},
+        note=note,
+    )
 
 
 def _step_owner(job, before):
@@ -136,8 +142,12 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
     # Auto QC (chỉ hỗ trợ Anno): job bật Auto QC → completed chưa giao QC1, gửi qua tool trước.
     if job.auto_qc_state == auto_qc.RUNNING and stage == "annotation" and state != "completed" and state != "rejected":
         job.auto_qc_state = ""  # Anno mở lại job khi tool chưa xong → huỷ lượt này, lần nộp sau chạy lại
-    if (event == ("annotation", "completed") and client is not None and job.cvat_job_id
-            and auto_qc.holds_annotation(job)):
+    if (
+        event == ("annotation", "completed")
+        and client is not None
+        and job.cvat_job_id
+        and auto_qc.holds_annotation(job)
+    ):
         if job.auto_qc_state != auto_qc.RUNNING:
             job.annotation_completed_at = cvat_submitted_at(cvat_job, now)
             with contextlib.suppress(CvatError):
@@ -159,8 +169,13 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
             _close_qc2_sample(job, "reject", now)
             try:  # mốc: object QC sửa trong lúc kiểm không tính cho Anno
                 job.object_count = client.count_job_objects(job.cvat_job_id)
-                log_object_count(job, job.object_count, cvat_submitted_at(cvat_job, now),
-                                 ObjectCountLog.Kind.BASELINE, annotator_id=None)
+                log_object_count(
+                    job,
+                    job.object_count,
+                    cvat_submitted_at(cvat_job, now),
+                    ObjectCountLog.Kind.BASELINE,
+                    annotator_id=None,
+                )
             except CvatError:
                 pass
         try:
@@ -199,8 +214,13 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
                     job.object_count = len(ann_payload.get("shapes", [])) + len(ann_payload.get("tracks", []))
                 else:
                     job.object_count = client.count_job_objects(job.cvat_job_id)
-                log_object_count(job, job.object_count, cvat_submitted_at(cvat_job, now),
-                                 ObjectCountLog.Kind.BASELINE, annotator_id=None)
+                log_object_count(
+                    job,
+                    job.object_count,
+                    cvat_submitted_at(cvat_job, now),
+                    ObjectCountLog.Kind.BASELINE,
+                    annotator_id=None,
+                )
             except CvatError:
                 pass
             if event == ("validation", "rejected") and in_qc1:
@@ -270,16 +290,30 @@ def lock_overdue_jobs(project, actor=None):
     để PM giao lại (ĐỀ XUẤT). Trả về danh sách id job vừa khoá."""
     limit = timezone.now() - timedelta(hours=project.auto_lock_after_hours)
     jobs = Job.objects.filter(
-        project=project, batch__auto_lock_overdue=True, is_locked=False, deadline__lt=limit,
-        status__in=[JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING, JobStatus.REWORK,
-                    JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING],
+        project=project,
+        batch__auto_lock_overdue=True,
+        is_locked=False,
+        deadline__lt=limit,
+        status__in=[
+            JobStatus.PENDING_ANNOTATION,
+            JobStatus.ANNOTATING,
+            JobStatus.REWORK,
+            JobStatus.PENDING_QC1,
+            JobStatus.QC1_REVIEWING,
+        ],
     ).select_related("project")
     locked = []
     for job in jobs:
         job.is_locked = True
         job.save(update_fields=["is_locked", "updated_at"])
-        ActivityLog.record(project=project, actor=actor, action="job.lock", target=job, job=job,
-                           note=f"Tự khoá: quá hạn hơn {project.auto_lock_after_hours} giờ")
+        ActivityLog.record(
+            project=project,
+            actor=actor,
+            action="job.lock",
+            target=job,
+            job=job,
+            note=f"Tự khoá: quá hạn hơn {project.auto_lock_after_hours} giờ",
+        )
         locked.append(job.pk)
     return locked
 
@@ -298,9 +332,10 @@ def push_stage_quietly(job_id, **fields):
             return
         try:
             CvatClient().update_job(job.cvat_job_id, **fields)
-            Job.objects.filter(pk=job_id).update(**{f"cvat_{k}": v for k, v in fields.items() if k in ("stage", "state")})
+            Job.objects.filter(pk=job_id).update(
+                **{f"cvat_{k}": v for k, v in fields.items() if k in ("stage", "state")}
+            )
         except CvatError as exc:
             logging.getLogger(__name__).warning("Không đẩy được stage/state job %s sang CVAT: %s", job_id, exc)
 
     transaction.on_commit(push)
-

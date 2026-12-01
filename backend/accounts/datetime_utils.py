@@ -21,9 +21,7 @@ from rest_framework.exceptions import ValidationError
 PG_INT32_MAX = 2_147_483_647
 
 # RFC 3339 Section 5.6 (strict): YYYY-MM-DDTHH:MM:SS[.fraction](Z|±HH:MM)
-RFC3339_DATETIME_RE = re.compile(
-    r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:\d{2})$"
-)
+RFC3339_DATETIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:[Zz]|[+-]\d{2}:\d{2})$")
 # ISO 8601 date-only: YYYY-MM-DD
 ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -156,16 +154,12 @@ def parse_query_date_range(
     raw_from = params.get(from_key)
     raw_to = params.get(to_key)
     start = (
-        parse_query_date_bound(
-            raw_from, field_name=from_key, tz=tz, end_of_day=False, allow_datetime=allow_datetime
-        )
+        parse_query_date_bound(raw_from, field_name=from_key, tz=tz, end_of_day=False, allow_datetime=allow_datetime)
         if raw_from
         else None
     )
     end = (
-        parse_query_date_bound(
-            raw_to, field_name=to_key, tz=tz, end_of_day=True, allow_datetime=allow_datetime
-        )
+        parse_query_date_bound(raw_to, field_name=to_key, tz=tz, end_of_day=True, allow_datetime=allow_datetime)
         if raw_to
         else None
     )

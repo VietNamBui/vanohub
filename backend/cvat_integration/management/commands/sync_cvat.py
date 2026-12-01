@@ -19,8 +19,10 @@ class Command(BaseCommand):
 
     def handle(self, *args, count_objects=False, **options):
         result = sync_organizations()
-        self.stdout.write(f"Organization: tạo {len(result['created'])}, thêm PM {len(result['pm_added'])}, "
-                          f"chưa có PM {len(result['waiting'])}")
+        self.stdout.write(
+            f"Organization: tạo {len(result['created'])}, thêm PM {len(result['pm_added'])}, "
+            f"chưa có PM {len(result['waiting'])}"
+        )
         for project in Project.objects.filter(cvat_org_id__isnull=False):
             try:
                 summary = sync_organization(project, None, count_objects=count_objects)

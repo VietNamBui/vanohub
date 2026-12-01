@@ -60,18 +60,34 @@ class JobManagementTests(TestCase):
 
         job = self.f.job(status="pending_annotation")
         type(job).objects.filter(pk=job.pk).update(annotator=None, qc1_reviewer=None)  # job chưa giao ai
-        self.pm.post(self.f.url(f"jobs/{job.id}/assign/"), {"annotator": self.f.ann1.id, "qc1_reviewer": self.f.qc1.id},
-                     format="json")
+        self.pm.post(
+            self.f.url(f"jobs/{job.id}/assign/"),
+            {"annotator": self.f.ann1.id, "qc1_reviewer": self.f.qc1.id},
+            format="json",
+        )
         job.refresh_from_db()
-        for stage, state in [("annotation", "completed"), ("validation", "rejected"),
-                             ("annotation", "completed"), ("validation", "completed")]:
+        for stage, state in [
+            ("annotation", "completed"),
+            ("validation", "rejected"),
+            ("annotation", "completed"),
+            ("validation", "completed"),
+        ]:
             apply_cvat_job(job, {"id": 1, "stage": stage, "state": state})
             job.save()
         steps = self.pm.get(self.f.url(f"jobs/{job.id}/")).data["steps"]
-        self.assertEqual([(s["label"], s["state"]) for s in steps], [
-            ("Giao job", "done"), ("Giao QC1", "done"), ("Anno", "done"), ("QC1 trả về", "returned"),
-            ("Anno làm lại (lần 1)", "done"), ("QC1", "done"), ("Audit (QC2)", "current"), ("Delivery", "todo"),
-        ])
+        self.assertEqual(
+            [(s["label"], s["state"]) for s in steps],
+            [
+                ("Giao job", "done"),
+                ("Giao QC1", "done"),
+                ("Anno", "done"),
+                ("QC1 trả về", "returned"),
+                ("Anno làm lại (lần 1)", "done"),
+                ("QC1", "done"),
+                ("Audit (QC2)", "current"),
+                ("Delivery", "todo"),
+            ],
+        )
         qc1_name = self.f.qc1.get_full_name() or self.f.qc1.username
         self.assertEqual(steps[3]["who"]["full_name"], qc1_name)  # người QC1 trả về được ghi đúng tên
 
@@ -92,8 +108,9 @@ class JobManagementTests(TestCase):
     def test_resolve_escalation(self):
         self.job.is_escalated, self.job.rework_round = True, 3
         self.job.save()
-        response = self.pm.post(self.f.url(f"jobs/{self.job.id}/resolve-escalation/"),
-                                {"annotator": self.f.ann2.id}, format="json")
+        response = self.pm.post(
+            self.f.url(f"jobs/{self.job.id}/resolve-escalation/"), {"annotator": self.f.ann2.id}, format="json"
+        )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertFalse(response.data["is_escalated"])
         self.assertEqual(response.data["rework_round"], 0)
@@ -135,8 +152,10 @@ class AnnotatorScreenTests(TestCase):
 
     def test_lists_only_my_jobs_grouped(self):
         data = self.ann.get(self.f.url("my/jobs/")).data
-        self.assertEqual({r["id"]: r["bucket"] for r in data["results"]},
-                         {self.doing.id: "doing", self.fix.id: "fix", self.sent.id: "submitted"})
+        self.assertEqual(
+            {r["id"]: r["bucket"] for r in data["results"]},
+            {self.doing.id: "doing", self.fix.id: "fix", self.sent.id: "submitted"},
+        )
         self.assertEqual(data["counts"], {"all": 3, "doing": 1, "submitted": 1, "fix": 1, "autoqc": 0})
         self.assertEqual(data["results"][0]["id"], self.fix.id)  # Cần sửa lên đầu
 
@@ -171,11 +190,25 @@ class AnnotatorScreenTests(TestCase):
         from quality.models import ErrorCategory, ReviewError
 
         category = ErrorCategory.objects.create(project=self.f.project, name="Sai hướng")
-        ActivityLog.record(project=self.f.project, actor=self.f.qc1, action="job.status", target=self.fix, job=self.fix,
-                           before={"status": JobStatus.QC1_REVIEWING},
-                           after={"status": JobStatus.REWORK, "by": self.f.qc1.id, "round": 1})
-        ReviewError.objects.create(job=self.fix, stage="qc1", rework_round=0, category=category, severity="major",
-                                   location="#02 và #07", description="Căn lại hướng cuboid.", reported_by=self.f.qc1)
+        ActivityLog.record(
+            project=self.f.project,
+            actor=self.f.qc1,
+            action="job.status",
+            target=self.fix,
+            job=self.fix,
+            before={"status": JobStatus.QC1_REVIEWING},
+            after={"status": JobStatus.REWORK, "by": self.f.qc1.id, "round": 1},
+        )
+        ReviewError.objects.create(
+            job=self.fix,
+            stage="qc1",
+            rework_round=0,
+            category=category,
+            severity="major",
+            location="#02 và #07",
+            description="Căn lại hướng cuboid.",
+            reported_by=self.f.qc1,
+        )
         detail = self.ann.get(self.f.url(f"my/jobs/{self.fix.id}/")).data
         self.assertEqual(detail["last_return"]["stage"], "QC1")
         self.assertIn("Sai hướng · frame #02 và #07", detail["last_return"]["note"])
@@ -213,7 +246,9 @@ class AnnotatorScreenTests(TestCase):
         # Tắt "Giao job và trả về" → không còn thông báo giao job / trả về.
         self.f.ann1.notify_prefs = {"progress": False}
         self.f.ann1.save(update_fields=["notify_prefs"])
-        self.assertEqual([a for a in self.ann.get(self.f.url("alerts/")).data if a["kind"] in ("assigned", "rework")], [])
+        self.assertEqual(
+            [a for a in self.ann.get(self.f.url("alerts/")).data if a["kind"] in ("assigned", "rework")], []
+        )
 
 
 class Qc1ScreenTests(TestCase):
@@ -229,8 +264,10 @@ class Qc1ScreenTests(TestCase):
 
     def test_queue_groups(self):
         data = self.qc1.get(self.f.url("qc1/jobs/")).data
-        self.assertEqual({r["id"]: r["bucket"] for r in data["results"]},
-                         {self.waiting.id: "waiting", self.doing.id: "doing", self.recheck.id: "recheck"})
+        self.assertEqual(
+            {r["id"]: r["bucket"] for r in data["results"]},
+            {self.waiting.id: "waiting", self.doing.id: "doing", self.recheck.id: "recheck"},
+        )
         self.assertEqual(self.f.client(self.f.ann1).get(self.f.url("qc1/jobs/")).status_code, 403)
 
     def test_pass_moves_to_qc2_and_counts_as_done(self):
@@ -297,7 +334,9 @@ class DataQueuePipelineTests(TestCase):
         type(self.f.batch).objects.filter(pk=self.f.batch.pk).update(team=team)
         pipe = self.pm.get(self.f.url(f"job-queue/?team={team.id}")).data["pipeline"]
         self.assertEqual(pipe["anno"]["doing"], 2)  # cả 2 job Đang làm đều thuộc task của team
-        self.assertEqual(self.pm.get(self.f.url(f"job-queue/?team={team.id + 999}")).data["pipeline"]["anno"]["total"], 0)
+        self.assertEqual(
+            self.pm.get(self.f.url(f"job-queue/?team={team.id + 999}")).data["pipeline"]["anno"]["total"], 0
+        )
         self.assertIsNotNone(other)
 
     def test_job_list_filters_by_cell(self):
@@ -314,20 +353,31 @@ class OpenCvatStartsJobTests(TestCase):
         self.f = ProjectFixture()
 
     def test_annotator_open_moves_new_and_rework_to_in_progress(self):
-        job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_stage="annotation", cvat_state="new")
+        job = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_stage="annotation", cvat_state="new"
+        )
         data = self.f.client(self.f.ann1).post(self.f.url(f"my/jobs/{job.id}/start/")).data
         self.assertEqual((data["status"], data["cvat_state"]), (JobStatus.ANNOTATING, "in progress"))
-        rework = self.f.job(status=JobStatus.REWORK, annotator=self.f.ann1, rework_round=1,
-                            cvat_stage="annotation", cvat_state="rejected")
+        rework = self.f.job(
+            status=JobStatus.REWORK,
+            annotator=self.f.ann1,
+            rework_round=1,
+            cvat_stage="annotation",
+            cvat_state="rejected",
+        )
         self.f.client(self.f.ann1).post(self.f.url(f"my/jobs/{rework.id}/start/"))
         rework.refresh_from_db()
         self.assertEqual((rework.status, rework.rework_round), (JobStatus.ANNOTATING, 1))
         # Vẫn thuộc nhóm "Cần sửa" của Anno.
-        row = next(r for r in self.f.client(self.f.ann1).get(self.f.url("my/jobs/")).data["results"] if r["id"] == rework.id)
+        row = next(
+            r for r in self.f.client(self.f.ann1).get(self.f.url("my/jobs/")).data["results"] if r["id"] == rework.id
+        )
         self.assertEqual(row["bucket"], "fix")
 
     def test_other_people_cannot_start(self):
-        job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_stage="annotation", cvat_state="new")
+        job = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_stage="annotation", cvat_state="new"
+        )
         self.assertEqual(self.f.client(self.f.ann2).post(self.f.url(f"my/jobs/{job.id}/start/")).status_code, 404)
 
     def test_qc1_open_moves_to_reviewing(self):
@@ -336,7 +386,9 @@ class OpenCvatStartsJobTests(TestCase):
         self.assertEqual(data["status"], JobStatus.QC1_REVIEWING)
 
     def test_history_shows_when_current_step_started(self):
-        job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_stage="annotation", cvat_state="new")
+        job = self.f.job(
+            status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann1, cvat_stage="annotation", cvat_state="new"
+        )
         ann = self.f.client(self.f.ann1)
         step = next(s for s in ann.get(self.f.url(f"my/jobs/{job.id}/")).data["steps"] if s["state"] == "current")
         self.assertEqual((step["label"], step["sub"], step["at"]), ("Anno", "Chưa bắt đầu", None))

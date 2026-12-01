@@ -35,7 +35,7 @@ def decrypt(token):
     """None nếu không giải mã được (vd. đã đổi SECRET_KEY)."""
     try:
         return _fernet().decrypt(token.encode()).decode()
-    except (InvalidToken, ValueError):
+    except InvalidToken, ValueError:
         return None
 
 
@@ -43,8 +43,11 @@ def generate_password(length=10):
     """Mật khẩu ngẫu nhiên có cả chữ hoa, chữ thường và số."""
     while True:
         password = "".join(secrets.choice(_ALPHABET) for _ in range(length))
-        if (any(c.islower() for c in password) and any(c.isupper() for c in password)
-                and any(c.isdigit() for c in password)):
+        if (
+            any(c.islower() for c in password)
+            and any(c.isupper() for c in password)
+            and any(c.isdigit() for c in password)
+        ):
             return password
 
 

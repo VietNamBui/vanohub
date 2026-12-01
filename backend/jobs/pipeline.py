@@ -18,8 +18,14 @@ BUCKETS = ("unassigned", "waiting", "doing")
 def _qc2_assigned():
     from quality.models import Audit, AuditSample  # import trễ: quality import jobs
 
-    return Exists(AuditSample.objects.filter(job=OuterRef("pk"), result=AuditSample.Result.PENDING,
-                                             auditor__isnull=False, audit__status=Audit.Status.IN_PROGRESS))
+    return Exists(
+        AuditSample.objects.filter(
+            job=OuterRef("pk"),
+            result=AuditSample.Result.PENDING,
+            auditor__isnull=False,
+            audit__status=Audit.Status.IN_PROGRESS,
+        )
+    )
 
 
 def pipeline_filter(key):
@@ -63,4 +69,3 @@ def pipeline_counts(jobs):
         result[stage] = row
     result["done"] = jobs.filter(pipeline_filter("done")).count()
     return result
-

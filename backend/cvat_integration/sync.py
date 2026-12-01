@@ -51,6 +51,7 @@ def _linked_users():
 
 # ---------------------------------------------------------------- Organization
 
+
 def sync_organizations(actor=None, client=None):
     """Tạo / cập nhật "Organization" VanoHub từ CVAT organization + gán vai trò theo thành viên.
 
@@ -61,18 +62,23 @@ def sync_organizations(actor=None, client=None):
     created, updated, pm_added, members_added, waiting = [], [], [], [], []
     for org in client.list_organizations():
         memberships = [m for m in client.list_memberships(org["id"]) if m.get("is_active", True)]
-        pms = [linked[_user_id(m.get("user"))] for m in memberships
-               if m.get("role") in PM_ORG_ROLES and _user_id(m.get("user")) in linked]
+        pms = [
+            linked[_user_id(m.get("user"))]
+            for m in memberships
+            if m.get("role") in PM_ORG_ROLES and _user_id(m.get("user")) in linked
+        ]
         project = Project.objects.filter(cvat_org_id=org["id"]).first()
         name = org.get("name") or org.get("slug")
         if project is None and not pms:
-            waiting.append({"cvat_org_id": org["id"], "name": name,
-                            "reason": "Chưa có Owner / Maintainer nào liên kết VanoHub"})
+            waiting.append(
+                {"cvat_org_id": org["id"], "name": name, "reason": "Chưa có Owner / Maintainer nào liên kết VanoHub"}
+            )
             continue
         with transaction.atomic():
             if project is None:
-                project = Project.objects.create(name=name, cvat_org_id=org["id"], cvat_org_slug=org.get("slug", ""),
-                                                 created_by=actor)
+                project = Project.objects.create(
+                    name=name, cvat_org_id=org["id"], cvat_org_slug=org.get("slug", ""), created_by=actor
+                )
                 created.append(name)
             elif project.name != name or project.cvat_org_slug != org.get("slug", ""):
                 project.name, project.cvat_org_slug = name, org.get("slug", "")
@@ -84,11 +90,17 @@ def sync_organizations(actor=None, client=None):
                     continue
                 if membership.get("role") in PM_ORG_ROLES:
                     _, added = RoleAssignment.objects.get_or_create(
-                        user=user, role=Role.PROJECT_MANAGER, project=project, defaults={"granted_by": actor})
+                        user=user, role=Role.PROJECT_MANAGER, project=project, defaults={"granted_by": actor}
+                    )
                     if added:
                         pm_added.append({"organization": name, "user": user.username})
-                        ActivityLog.record(project=project, actor=actor, action="project.assign_pm", target=user,
-                                           note=f"Theo vai trò {membership['role']} trong CVAT organization")
+                        ActivityLog.record(
+                            project=project,
+                            actor=actor,
+                            action="project.assign_pm",
+                            target=user,
+                            note=f"Theo vai trò {membership['role']} trong CVAT organization",
+                        )
                 elif not RoleAssignment.objects.filter(user=user, project=project).exists():
                     RoleAssignment.objects.create(user=user, role=Role.ANNOTATOR, project=project, granted_by=actor)
                     members_added.append({"organization": name, "user": user.username})
@@ -96,8 +108,13 @@ def sync_organizations(actor=None, client=None):
             # Organization mới → kéo luôn project / task / job, PM không phải bấm thêm.
             with contextlib.suppress(CvatError):  # PM bấm "Đồng bộ CVAT" để thử lại
                 sync_organization(project, actor, client=client)
-    return {"created": created, "updated": updated, "pm_added": pm_added,
-            "members_added": members_added, "waiting": waiting}
+    return {
+        "created": created,
+        "updated": updated,
+        "pm_added": pm_added,
+        "members_added": members_added,
+        "waiting": waiting,
+    }
 
 
 def sync_organizations_quietly(actor=None):
@@ -110,15 +127,20 @@ def sync_organizations_quietly(actor=None):
 
 # ---------------------------------------------------------------- Project / Task / Job
 
+
 def _new_job(project, dataset, task, cvat_job, linked):
     return Job(
-        project=project, dataset=dataset, batch=task,
+        project=project,
+        dataset=dataset,
+        batch=task,
         name=f"{task.name} · job {cvat_job['id']}",
-        cvat_job_id=cvat_job["id"], cvat_task_id=task.cvat_task_id,
+        cvat_job_id=cvat_job["id"],
+        cvat_task_id=task.cvat_task_id,
         cvat_start_frame=cvat_job.get("start_frame") or 0,
         annotator=linked.get(_cvat_assignee_id(cvat_job)),
         deadline=task.deadline,
-        cvat_stage=cvat_job.get("stage", ""), cvat_state=cvat_job.get("state", ""),
+        cvat_stage=cvat_job.get("stage", ""),
+        cvat_state=cvat_job.get("state", ""),
         cvat_assignee_id=_cvat_assignee_id(cvat_job),
         frame_count=frame_count_of(cvat_job),
         status=JobStatus.PENDING_ANNOTATION,
@@ -138,7 +160,9 @@ def _sync_task_jobs(task, cvat_jobs, actor, client, linked, summary, count_objec
 
 
 def _sync_one_job(task, project, dataset, cvat_job, actor, client, linked, summary, count_objects, fetched_at):
-    job = Job.objects.select_for_update(of=("self",)).filter(cvat_job_id=cvat_job["id"]).select_related("project").first()
+    job = (
+        Job.objects.select_for_update(of=("self",)).filter(cvat_job_id=cvat_job["id"]).select_related("project").first()
+    )
     if job is not None and fetched_at and job.updated_at > fetched_at:
         return  # VanoHub vừa đổi job này sau khi đọc CVAT → lần đồng bộ sau sẽ khớp lại
     if job is None:
@@ -164,8 +188,9 @@ def _sync_one_job(task, project, dataset, cvat_job, actor, client, linked, summa
 def _push(jobs, client, summary):
     try:
         pushed = push_assignees(jobs, client)
-        summary.update(assignees_pushed=pushed["pushed"], waiting_link=pushed["waiting"],
-                       membership_warnings=pushed["warnings"])
+        summary.update(
+            assignees_pushed=pushed["pushed"], waiting_link=pushed["waiting"], membership_warnings=pushed["warnings"]
+        )
     except CvatError as exc:  # đẩy assignee lỗi không làm hỏng kết quả đồng bộ
         summary.update(assignees_pushed=0, waiting_link=0, assignee_error=str(exc))
 
@@ -181,16 +206,23 @@ def sync_organization(project, actor, client=None, count_objects=False):
     client = client or CvatClient()
     linked = _linked_users()
     now = timezone.now()
-    summary = {"projects": 0, "projects_created": 0, "tasks": 0, "tasks_created": 0,
-               "jobs_created": 0, "jobs_updated": 0}
+    summary = {
+        "projects": 0,
+        "projects_created": 0,
+        "tasks": 0,
+        "tasks_created": 0,
+        "jobs_created": 0,
+        "jobs_updated": 0,
+    }
 
     for cvat_project in client.list_org_projects(project.cvat_org_id):
         summary["projects"] += 1
         dataset = Dataset.objects.filter(cvat_project_id=cvat_project["id"]).first()
         name = cvat_project.get("name") or f"Project {cvat_project['id']}"
         if dataset is None:
-            dataset = Dataset.objects.create(project=project, name=name, cvat_project_id=cvat_project["id"],
-                                             created_by=actor)
+            dataset = Dataset.objects.create(
+                project=project, name=name, cvat_project_id=cvat_project["id"], created_by=actor
+            )
             summary["projects_created"] += 1
         elif dataset.project_id != project.id:
             continue  # project đã thuộc organization khác trên VanoHub → không động vào
@@ -201,8 +233,9 @@ def sync_organization(project, actor, client=None, count_objects=False):
             task = Batch.objects.filter(cvat_task_id=cvat_task["id"]).first()
             task_name = cvat_task.get("name") or f"Task {cvat_task['id']}"
             if task is None:
-                task = Batch.objects.create(project=project, dataset=dataset, name=task_name,
-                                            cvat_task_id=cvat_task["id"], created_by=actor)
+                task = Batch.objects.create(
+                    project=project, dataset=dataset, name=task_name, cvat_task_id=cvat_task["id"], created_by=actor
+                )
                 summary["tasks_created"] += 1
             elif task.project_id != project.id:
                 continue
@@ -210,16 +243,22 @@ def sync_organization(project, actor, client=None, count_objects=False):
             task.project = project
             task.save()
             fetched_at = timezone.now()
-            _sync_task_jobs(task, client.list_task_jobs(cvat_task["id"]), actor, client, linked, summary,
-                            count_objects, fetched_at)
+            _sync_task_jobs(
+                task, client.list_task_jobs(cvat_task["id"]), actor, client, linked, summary, count_objects, fetched_at
+            )
         dataset.last_synced_at = now
         dataset.save()
     project.cvat_synced_at = now
     project.save(update_fields=["cvat_synced_at", "updated_at"])
     summary["jobs_locked"] = len(lock_overdue_jobs(project, actor))
 
-    _push(project.jobs.filter(cvat_job_id__isnull=False).select_related(
-        "project", "annotator__cvat_account", "qc1_reviewer__cvat_account"), client, summary)
+    _push(
+        project.jobs.filter(cvat_job_id__isnull=False).select_related(
+            "project", "annotator__cvat_account", "qc1_reviewer__cvat_account"
+        ),
+        client,
+        summary,
+    )
     # Lưới an toàn: ai là thành viên organization trên VanoHub (đã liên kết CVAT) thì cũng là thành viên bên CVAT.
     members = ensure_org_members(project, client=client)
     summary.update(members_added=members["added"], member_warnings=members["warnings"])
@@ -245,8 +284,9 @@ def sync_batch(batch, actor, client=None, count_objects=False):
         annotation_jobs = [j for j in cvat_jobs if j.get("type", "annotation") == "annotation"]
         linked = _linked_users()
         summary = {"jobs_created": 0, "jobs_updated": 0}
-        _sync_task_jobs(batch, annotation_jobs, actor, client, linked, summary, count_objects=count_objects,
-                        fetched_at=fetched_at)
+        _sync_task_jobs(
+            batch, annotation_jobs, actor, client, linked, summary, count_objects=count_objects, fetched_at=fetched_at
+        )
         batch.last_synced_at = timezone.now()
         batch.save(update_fields=["last_synced_at"])
         updated = summary["jobs_updated"] + summary["jobs_created"]
@@ -293,19 +333,32 @@ def sync_job_states(project, actor=None, client=None):
     """
     client = client or CvatClient()
     fetched_at = timezone.now()
-    cvat_jobs = [j for j in client._get_all("jobs", {"org": project.cvat_org_slug})
-                 if j.get("type", "annotation") == "annotation"]
+    cvat_jobs = [
+        j
+        for j in client._get_all("jobs", {"org": project.cvat_org_slug})
+        if j.get("type", "annotation") == "annotation"
+    ]
     rows = Job.objects.filter(project=project, cvat_job_id__in=[j["id"] for j in cvat_jobs]).values_list(
-        "cvat_job_id", "batch_id", "cvat_stage", "cvat_state", "cvat_assignee_id", "frame_count", "cvat_updated_at")
+        "cvat_job_id", "batch_id", "cvat_stage", "cvat_state", "cvat_assignee_id", "frame_count", "cvat_updated_at"
+    )
     known = {r[0]: r[1] for r in rows}
     current = {r[0]: r[2:] for r in rows}
     if any(j["id"] not in known for j in cvat_jobs):
         return None
     # Chỉ xử lý job khác CVAT (so nhanh stage / state / assignee / số frame / lần lưu cuối) — phần lớn job không đổi.
     # updated_date đổi = vừa có người lưu annotation → đếm lại object để sản lượng cập nhật trong lúc làm.
-    cvat_jobs = [j for j in cvat_jobs if current[j["id"]] != (
-        j.get("stage", ""), j.get("state", ""), _cvat_assignee_id(j), frame_count_of(j),
-        cvat_time(j) if "updated_date" in j else current[j["id"]][-1])]
+    cvat_jobs = [
+        j
+        for j in cvat_jobs
+        if current[j["id"]]
+        != (
+            j.get("stage", ""),
+            j.get("state", ""),
+            _cvat_assignee_id(j),
+            frame_count_of(j),
+            cvat_time(j) if "updated_date" in j else current[j["id"]][-1],
+        )
+    ]
     tasks = {t.pk: t for t in Batch.objects.filter(pk__in=set(known.values())).select_related("project", "dataset")}
     linked = _linked_users()
     summary = {"jobs_created": 0, "jobs_updated": 0}
@@ -319,8 +372,13 @@ def sync_job_states(project, actor=None, client=None):
             changed.append(cvat_job["id"])
     summary["auto_qc_finished"] = auto_qc.poll(project, client, actor)  # Auto QC xong → trả Anno / giao QC1
     if changed:  # người giữ job đổi theo bước mới (vd. Anno xong → QC1)
-        _push(Job.objects.filter(cvat_job_id__in=changed).select_related(
-            "project", "annotator__cvat_account", "qc1_reviewer__cvat_account"), client, summary)
+        _push(
+            Job.objects.filter(cvat_job_id__in=changed).select_related(
+                "project", "annotator__cvat_account", "qc1_reviewer__cvat_account"
+            ),
+            client,
+            summary,
+        )
     return summary
 
 
@@ -355,4 +413,3 @@ def sync_if_stale(project, actor=None):
             return result
         except CvatError:
             return None
-

@@ -41,8 +41,12 @@ def log_object_count(job, count, at, kind=ObjectCountLog.Kind.WORK, annotator_id
     if last and at < last.counted_at:
         at = last.counted_at  # giữ thứ tự thời gian để phần chênh tính đúng
     return ObjectCountLog.objects.create(
-        job=job, annotator_id=job.annotator_id if annotator_id is _HOLDER else annotator_id,
-        counted_at=at, object_count=count, kind=kind)
+        job=job,
+        annotator_id=job.annotator_id if annotator_id is _HOLDER else annotator_id,
+        counted_at=at,
+        object_count=count,
+        kind=kind,
+    )
 
 
 def track_progress(job, cvat_job, client):
@@ -77,9 +81,14 @@ def record_submission(job, submitted_at, object_count, source=AnnotationSubmissi
     if not job.pk:
         return None
     submission, _ = AnnotationSubmission.objects.update_or_create(
-        job=job, round=job.rework_round,
-        defaults={"annotator_id": job.annotator_id, "submitted_at": submitted_at,
-                  "object_count": object_count or 0, "source": source},
+        job=job,
+        round=job.rework_round,
+        defaults={
+            "annotator_id": job.annotator_id,
+            "submitted_at": submitted_at,
+            "object_count": object_count or 0,
+            "source": source,
+        },
     )
     log_object_count(job, object_count or 0, submitted_at, ObjectCountLog.Kind.SUBMIT)
     return submission
@@ -88,14 +97,15 @@ def record_submission(job, submitted_at, object_count, source=AnnotationSubmissi
 def credited_logs(project, start, end):
     """Bản ghi số object trong [start, end) của người làm (bỏ baseline), kèm `credited` = phần chênh so với
     bản ghi trước của cùng job = số object được tính KPI."""
-    previous = (ObjectCountLog.objects
-                .filter(job=OuterRef("job"))
-                .filter(Q(counted_at__lt=OuterRef("counted_at"))
-                        | Q(counted_at=OuterRef("counted_at"), id__lt=OuterRef("id")))
-                .order_by("-counted_at", "-id").values("object_count")[:1])
-    return (ObjectCountLog.objects
-            .filter(job__project=project, counted_at__gte=start, counted_at__lt=end, annotator__isnull=False)
-            .annotate(credited=F("object_count") - Coalesce(Subquery(previous), Value(0))))
+    previous = (
+        ObjectCountLog.objects.filter(job=OuterRef("job"))
+        .filter(Q(counted_at__lt=OuterRef("counted_at")) | Q(counted_at=OuterRef("counted_at"), id__lt=OuterRef("id")))
+        .order_by("-counted_at", "-id")
+        .values("object_count")[:1]
+    )
+    return ObjectCountLog.objects.filter(
+        job__project=project, counted_at__gte=start, counted_at__lt=end, annotator__isnull=False
+    ).annotate(credited=F("object_count") - Coalesce(Subquery(previous), Value(0)))
 
 
 def credited_objects(project, start, end):

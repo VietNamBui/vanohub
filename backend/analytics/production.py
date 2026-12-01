@@ -42,9 +42,14 @@ def held_jobs(project):
     jobs = Job.objects.filter(project=project, is_locked=False)
     add(jobs.filter(status__in=STAGE_STATUSES["annotation"]).values_list("annotator").annotate(n=Count("id")), "anno")
     add(jobs.filter(status__in=STAGE_STATUSES["qc1"]).values_list("qc1_reviewer").annotate(n=Count("id")), "qc1")
-    add(AuditSample.objects.filter(audit__project=project, result=AuditSample.Result.PENDING,
-                                   job__status=JobStatus.PENDING_QC2)
-        .values_list("auditor").annotate(n=Count("id")), "qc2")
+    add(
+        AuditSample.objects.filter(
+            audit__project=project, result=AuditSample.Result.PENDING, job__status=JobStatus.PENDING_QC2
+        )
+        .values_list("auditor")
+        .annotate(n=Count("id")),
+        "qc2",
+    )
     return held
 
 
@@ -59,14 +64,19 @@ def output_between(project, start, end=None):
 
     jobs = Job.objects.filter(project=project)
     # Anno: số object tăng thêm trong khoảng (cập nhật mỗi lần Anno lưu trên CVAT, kể cả chưa nộp) → người giữ job lúc đó.
-    for user_id, n in (credited_logs(project, start, end)
-                       .values_list("annotator").annotate(n=Sum("credited"))):
+    for user_id, n in credited_logs(project, start, end).values_list("annotator").annotate(n=Sum("credited")):
         put(user_id, "anno", n)
-    for user_id, n in (jobs.filter(qc1_completed_at__gte=start, qc1_completed_at__lt=end)
-                       .values_list("qc1_reviewer").annotate(n=Count("id"))):
+    for user_id, n in (
+        jobs.filter(qc1_completed_at__gte=start, qc1_completed_at__lt=end)
+        .values_list("qc1_reviewer")
+        .annotate(n=Count("id"))
+    ):
         put(user_id, "qc1", n)
-    for user_id, n in (AuditSample.objects.filter(audit__project=project, reviewed_at__gte=start, reviewed_at__lt=end)
-                       .values_list("reviewed_by").annotate(n=Count("id"))):
+    for user_id, n in (
+        AuditSample.objects.filter(audit__project=project, reviewed_at__gte=start, reviewed_at__lt=end)
+        .values_list("reviewed_by")
+        .annotate(n=Count("id"))
+    ):
         put(user_id, "qc2", n)
     return out
 
@@ -78,8 +88,14 @@ def daily_output(project, user_id, days):
     for offset in range(days - 1, -1, -1):
         start = today - timedelta(days=offset)
         values = output_between(project, start, start + timedelta(days=1)).get(user_id, {})
-        result.append({"date": start.date().isoformat(), "anno": values.get("anno", 0),
-                       "qc1": values.get("qc1", 0), "qc2": values.get("qc2", 0)})
+        result.append(
+            {
+                "date": start.date().isoformat(),
+                "anno": values.get("anno", 0),
+                "qc1": values.get("qc1", 0),
+                "qc2": values.get("qc2", 0),
+            }
+        )
     return result
 
 

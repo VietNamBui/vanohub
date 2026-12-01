@@ -84,8 +84,11 @@ def poll(project, client, actor=None):
     """Đọc kết quả các job đang Auto QC của organization và cho đi tiếp. Trả về số job vừa có kết quả."""
     from cvat_integration.issues import sync_issues
 
-    running = list(Job.objects.filter(project=project, auto_qc_state=RUNNING, cvat_job_id__isnull=False)
-                   .select_related("project", "annotator"))
+    running = list(
+        Job.objects.filter(project=project, auto_qc_state=RUNNING, cvat_job_id__isnull=False).select_related(
+            "project", "annotator"
+        )
+    )
     if not running or not available():
         return 0
     statuses = _tool_status([j.cvat_job_id for j in running])
@@ -96,7 +99,9 @@ def poll(project, client, actor=None):
     for job in running:
         info = (statuses or {}).get(str(job.cvat_job_id)) or {}
         done_at = parse_datetime(info.get("finished") or "") if info.get("finished") else None
-        fresh = done_at is not None and job.auto_qc_started_at and done_at >= job.auto_qc_started_at - timedelta(seconds=5)
+        fresh = (
+            done_at is not None and job.auto_qc_started_at and done_at >= job.auto_qc_started_at - timedelta(seconds=5)
+        )
         status = info.get("status")
         if status == "done" and fresh:
             job.auto_qc_errors, job.auto_qc_warnings = info.get("errors") or 0, info.get("warnings") or 0
@@ -139,9 +144,15 @@ def _finish(job, outcome, client, actor, now):
         job.save()
         return
     # Sạch / không có rule / tool lỗi → giao QC1 như khi tắt Auto QC.
-    pass_annotation_to_qc1(job, client, actor, now,
-                           note="Auto QC sạch → chuyển sang QC1" if outcome == PASSED
-                           else f"Auto QC không chạy được ({job.auto_qc_message or outcome}) → chuyển sang QC1")
+    pass_annotation_to_qc1(
+        job,
+        client,
+        actor,
+        now,
+        note="Auto QC sạch → chuyển sang QC1"
+        if outcome == PASSED
+        else f"Auto QC không chạy được ({job.auto_qc_message or outcome}) → chuyển sang QC1",
+    )
     job.save()
 
 
@@ -168,4 +179,3 @@ def payload(job, issues=None):
 def holds_annotation(job):
     """Job bật Auto QC đang ở bước Anno → completed trên CVAT chưa được tự giao QC1."""
     return job.auto_qc_enabled and available() and job.status in STAGE_STATUSES["annotation"]
-

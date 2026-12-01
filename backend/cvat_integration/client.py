@@ -66,8 +66,9 @@ class CvatClient:
     def _request(self, method, path, params=None, json=None, data=None, files=None, timeout=None):
         url = f"{self.base_url}/api/{path.lstrip('/')}"
         try:
-            response = self.session.request(method, url, params=params, json=json, data=data, files=files,
-                                            timeout=timeout or self.timeout)
+            response = self.session.request(
+                method, url, params=params, json=json, data=data, files=files, timeout=timeout or self.timeout
+            )
         except requests.RequestException as exc:
             raise CvatError(f"Không kết nối được CVAT tại {self.base_url}: {exc}") from exc
         if response.status_code == 401:
@@ -176,4 +177,3 @@ class CvatClient:
 
     def update_organization(self, org_id, **fields):
         return self._request("PATCH", f"organizations/{org_id}", json=fields)
-

@@ -44,8 +44,15 @@ def bucket(job):
 
 def last_return(job):
     """Lần bị trả về gần nhất: {"stage": "QC1" | "QC2", "by", "at", "note"} — None nếu chưa từng bị trả về."""
-    log = (job.events.filter(Q(action="job.status", after__status=JobStatus.REWORK) | Q(action="qc2.reject", after__status=JobStatus.REWORK))
-           .select_related("actor").order_by("-created_at", "-id").first())
+    log = (
+        job.events.filter(
+            Q(action="job.status", after__status=JobStatus.REWORK)
+            | Q(action="qc2.reject", after__status=JobStatus.REWORK)
+        )
+        .select_related("actor")
+        .order_by("-created_at", "-id")
+        .first()
+    )
     if log is None:
         return None
     before = (log.before or {}).get("status")
@@ -54,11 +61,14 @@ def last_return(job):
     by = None
     if by_id:
         from accounts.models import User
+
         by = User.objects.filter(pk=by_id).first()
     by = by or log.actor or (job.qc1_reviewer if stage == "QC1" else None)
     # Lỗi QC ghi quanh thời điểm trả về (cùng bước) → nội dung cần sửa.
     window = (log.created_at - timedelta(hours=1), log.created_at + timedelta(hours=1))
-    errors = ReviewError.objects.filter(job=job, stage=stage.lower(), created_at__range=window).select_related("category")
+    errors = ReviewError.objects.filter(job=job, stage=stage.lower(), created_at__range=window).select_related(
+        "category"
+    )
     parts = []
     for error in errors.order_by("created_at"):
         text = error.category.name
@@ -81,14 +91,23 @@ def job_issues(job):
     rows = job.cvat_issues.filter(is_auto_qc=False)
     rows = rows.exclude(owner_id=job.annotator_id) if job.annotator_id else rows
     rows = sorted(rows.select_related("owner"), key=lambda i: (i.resolved, i.frame, i.created_at))
-    return [{"id": i.cvat_issue_id, "frame": i.frame, "message": i.message, "resolved": i.resolved,
-             "created_at": i.created_at,
-             "by": (i.owner.get_full_name() or i.owner.username) if i.owner else None} for i in rows]
+    return [
+        {
+            "id": i.cvat_issue_id,
+            "frame": i.frame,
+            "message": i.message,
+            "resolved": i.resolved,
+            "created_at": i.created_at,
+            "by": (i.owner.get_full_name() or i.owner.username) if i.owner else None,
+        }
+        for i in rows
+    ]
 
 
 def _my_jobs(view):
-    return (Job.objects.filter(project=view.project, annotator=view.request.user)
-            .select_related("project", "batch", "dataset", "annotator", "qc1_reviewer"))
+    return Job.objects.filter(project=view.project, annotator=view.request.user).select_related(
+        "project", "batch", "dataset", "annotator", "qc1_reviewer"
+    )
 
 
 class MyJobsView(ProjectScopedViewMixin, APIView):
@@ -105,8 +124,9 @@ class MyJobsView(ProjectScopedViewMixin, APIView):
             row["auto_qc"] = auto_qc.payload(job)
         counts = {key: sum(1 for j in jobs if bucket(j) == key) for key in ("doing", "submitted", "fix")}
         # Tab "Auto QC": job đang được tool kiểm hoặc tool vừa báo lỗi (chỉ Anno thấy).
-        counts["autoqc"] = sum(1 for j in jobs if j.auto_qc_state in (auto_qc.RUNNING, auto_qc.ISSUES)
-                               and j.status in ANNO_STATUSES)
+        counts["autoqc"] = sum(
+            1 for j in jobs if j.auto_qc_state in (auto_qc.RUNNING, auto_qc.ISSUES) and j.status in ANNO_STATUSES
+        )
         order = {"fix": 0, "doing": 1, "submitted": 2}
         data = sorted(data, key=lambda r: order[r["bucket"]])
         return Response({"results": data, "counts": {"all": len(jobs), **counts}})
@@ -128,8 +148,17 @@ class MyJobDetailView(ProjectScopedViewMixin, APIView):
 def auto_qc_issues(job):
     """Issue [AUTO-QC] tool ghi trên job: chưa sửa trước, rồi theo frame (chỉ màn Anno dùng)."""
     rows = sorted(job.cvat_issues.filter(is_auto_qc=True), key=lambda i: (i.resolved, i.frame, i.created_at))
-    return [{"id": i.cvat_issue_id, "frame": i.frame, "message": i.message, "resolved": i.resolved,
-             "created_at": i.created_at, "by": "Auto QC"} for i in rows]
+    return [
+        {
+            "id": i.cvat_issue_id,
+            "frame": i.frame,
+            "message": i.message,
+            "resolved": i.resolved,
+            "created_at": i.created_at,
+            "by": "Auto QC",
+        }
+        for i in rows
+    ]
 
 
 class MyJobAutoQcView(ProjectScopedViewMixin, APIView):
@@ -172,8 +201,14 @@ class MyJobSubmitView(ProjectScopedViewMixin, APIView):
                 raise ValidationError("Job đã được nộp.")
             resubmit = job.rework_round > 0
             client = cvat_client_for(job)
-            move_job(job, "validation", "new", request.user,
-                     f"Anno {'nộp lại' if resubmit else 'nộp'} trên VanoHub → chuyển sang QC1", client)
+            move_job(
+                job,
+                "validation",
+                "new",
+                request.user,
+                f"Anno {'nộp lại' if resubmit else 'nộp'} trên VanoHub → chuyển sang QC1",
+                client,
+            )
             if client is not None:
                 with contextlib.suppress(CvatError):  # sản lượng Anno = số object của job lúc nộp
                     job.object_count = client.count_job_objects(job.cvat_job_id)
@@ -217,30 +252,44 @@ class MyDashboardView(ProjectScopedViewMixin, APIView):
         days = max(7, min(int(request.query_params.get("days", 14) or 14), 31))
         mine = Job.objects.filter(project=project, annotator=user)
 
-        return Response({
-            "unit": _unit(project),
-            "kpi_today": kpi_line("anno", today_output, targets),
-            # Sản lượng = tổng object của các job nộp trong ngày.
-            "daily": [{"date": row["date"], "value": row["anno"]} for row in daily_output(project, user.id, days)],
-            "target": targets["anno"],
-            # Số lỗi sai: issue QC1 ghi trên CVAT vào job của mình, 30 ngày (1 issue = 1 lỗi).
-            "errors": _errors(project, user),
-            "fpy": _fpy(project, mine),
-            "on_time": _on_time(mine),
-            "held": _held(mine),
-            # Tốc độ của mình: object / giờ làm thực tế (ClickHouse của CVAT); None = chưa kết nối ClickHouse.
-            "speed": _my_speed(project, user),
-        })
+        return Response(
+            {
+                "unit": _unit(project),
+                "kpi_today": kpi_line("anno", today_output, targets),
+                # Sản lượng = tổng object của các job nộp trong ngày.
+                "daily": [{"date": row["date"], "value": row["anno"]} for row in daily_output(project, user.id, days)],
+                "target": targets["anno"],
+                # Số lỗi sai: issue QC1 ghi trên CVAT vào job của mình, 30 ngày (1 issue = 1 lỗi).
+                "errors": _errors(project, user),
+                "fpy": _fpy(project, mine),
+                "on_time": _on_time(mine),
+                "held": _held(mine),
+                # Tốc độ của mình: object / giờ làm thực tế (ClickHouse của CVAT); None = chưa kết nối ClickHouse.
+                "speed": _my_speed(project, user),
+            }
+        )
 
 
 def _errors(project, user, days=30):
     issues = list(qc1_errors(project, user, period_start(days)).order_by("-created_at"))
     open_count = sum(1 for i in issues if not i.resolved)
     return {
-        "days": days, "total": len(issues), "open": open_count, "resolved": len(issues) - open_count,
-        "recent": [{"id": i.cvat_issue_id, "job_id": i.job_id, "code": f"J-{i.job.cvat_job_id or i.job_id}",
-                    "frame": i.frame, "message": i.message, "resolved": i.resolved, "created_at": i.created_at}
-                   for i in issues[:20]],
+        "days": days,
+        "total": len(issues),
+        "open": open_count,
+        "resolved": len(issues) - open_count,
+        "recent": [
+            {
+                "id": i.cvat_issue_id,
+                "job_id": i.job_id,
+                "code": f"J-{i.job.cvat_job_id or i.job_id}",
+                "frame": i.frame,
+                "message": i.message,
+                "resolved": i.resolved,
+                "created_at": i.created_at,
+            }
+            for i in issues[:20]
+        ],
     }
 
 
@@ -260,8 +309,12 @@ def _my_speed(project, user):
     if current is None:
         return None
     week = mine(today - timedelta(days=7), today)  # trung bình 7 ngày trước để so
-    return {"per_hour": current["per_hour"], "objects": current["objects"], "hours": current["hours"],
-            "week_per_hour": week["per_hour"] if week else None}
+    return {
+        "per_hour": current["per_hour"],
+        "objects": current["objects"],
+        "hours": current["hours"],
+        "week_per_hour": week["per_hour"] if week else None,
+    }
 
 
 def _unit(project):
@@ -284,15 +337,17 @@ def _fpy(project, jobs, weeks=6):
         w_end_dt = timezone.make_aware(datetime.combine(week_start + timedelta(weeks=1), time.min))
         agg = aggregate_fpy(project, job_list, start=w_start_dt, end=w_end_dt)
         jf = agg["job_fpy"]
-        rows.append({
-            "week": _week_label(week_start),
-            "passed": jf["total"],
-            "first_pass": jf["passed"],
-            "edge_only": jf["edge_only"],
-            "edge_deviance": jf["edge_deviance"],
-            "value": jf["value"],
-            "track_fpy": agg["track_fpy"],
-        })
+        rows.append(
+            {
+                "week": _week_label(week_start),
+                "passed": jf["total"],
+                "first_pass": jf["passed"],
+                "edge_only": jf["edge_only"],
+                "edge_deviance": jf["edge_deviance"],
+                "value": jf["value"],
+                "track_fpy": agg["track_fpy"],
+            }
+        )
     current = rows[-1]
     previous = next((r["value"] for r in reversed(rows[:-1]) if r["value"] is not None), None)
     return {
@@ -304,7 +359,9 @@ def _fpy(project, jobs, weeks=6):
         "edge_only": current["edge_only"],
         "track_fpy": current["track_fpy"],
         "week": current["week"],
-        "delta": round(current["value"] - previous, 1) if current["value"] is not None and previous is not None else None,
+        "delta": round(current["value"] - previous, 1)
+        if current["value"] is not None and previous is not None
+        else None,
     }
 
 
@@ -313,9 +370,13 @@ def _on_time(jobs, weeks=5):
     today = timezone.localtime().date()
     monday = today - timedelta(days=today.weekday())
     first = monday - timedelta(weeks=weeks - 1)
-    rows = {(first + timedelta(weeks=i)): {"week": _week_label(first + timedelta(weeks=i)), "on_time": 0, "late": 0}
-            for i in range(weeks)}
-    for done_at, deadline in jobs.filter(annotation_completed_at__isnull=False).values_list("annotation_completed_at", "deadline"):
+    rows = {
+        (first + timedelta(weeks=i)): {"week": _week_label(first + timedelta(weeks=i)), "on_time": 0, "late": 0}
+        for i in range(weeks)
+    }
+    for done_at, deadline in jobs.filter(annotation_completed_at__isnull=False).values_list(
+        "annotation_completed_at", "deadline"
+    ):
         day = timezone.localtime(done_at).date()
         week = day - timedelta(days=day.weekday())
         if week in rows:
@@ -324,15 +385,32 @@ def _on_time(jobs, weeks=5):
     on_time = sum(r["on_time"] for r in data)
     total = on_time + sum(r["late"] for r in data)
     best = max(data, key=lambda r: r["on_time"]) if total else None
-    return {"weeks": data, "on_time": on_time, "total": total,
-            "value": round(on_time * 100 / total, 1) if total else None,
-            "best_week": best["week"] if best and best["on_time"] else None}
+    return {
+        "weeks": data,
+        "on_time": on_time,
+        "total": total,
+        "value": round(on_time * 100 / total, 1) if total else None,
+        "best_week": best["week"] if best and best["on_time"] else None,
+    }
 
 
 def _held(jobs):
     held = list(jobs.filter(status__in=STAGE_STATUSES["annotation"], is_locked=False).order_by("deadline", "id"))
-    rows = [{"id": j.pk, "code": f"J-{j.cvat_job_id or j.pk}", "bucket": bucket(j), "deadline": j.deadline,
-             "is_overdue": j.is_overdue, "status": j.status} for j in held]
+    rows = [
+        {
+            "id": j.pk,
+            "code": f"J-{j.cvat_job_id or j.pk}",
+            "bucket": bucket(j),
+            "deadline": j.deadline,
+            "is_overdue": j.is_overdue,
+            "status": j.status,
+        }
+        for j in held
+    ]
     rows.sort(key=lambda r: r["bucket"] != "fix")
-    return {"total": len(rows), "fix": sum(1 for r in rows if r["bucket"] == "fix"),
-            "doing": sum(1 for r in rows if r["bucket"] == "doing"), "jobs": rows[:3]}
+    return {
+        "total": len(rows),
+        "fix": sum(1 for r in rows if r["bucket"] == "fix"),
+        "doing": sum(1 for r in rows if r["bucket"] == "doing"),
+        "jobs": rows[:3],
+    }

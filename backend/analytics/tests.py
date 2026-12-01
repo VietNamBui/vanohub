@@ -23,11 +23,15 @@ class AnnoSpeedTests(TestCase):
         job = f.job(cvat_job_id=900, annotator=f.ann1)
         now = timezone.now()
         ObjectCountLog.objects.create(job=job, annotator=f.ann1, counted_at=now, object_count=30)
-        rows = [{"job_id": 900, "user_id": 11, "ms": 30 * 60 * 1000},   # Anno làm 30 phút
-                {"job_id": 900, "user_id": 12, "ms": 60 * 60 * 1000}]   # QC1 mở job 1 giờ → không tính
+        rows = [
+            {"job_id": 900, "user_id": 11, "ms": 30 * 60 * 1000},  # Anno làm 30 phút
+            {"job_id": 900, "user_id": 12, "ms": 60 * 60 * 1000},
+        ]  # QC1 mở job 1 giờ → không tính
         response = mock.Mock(raise_for_status=lambda: None, json=lambda: {"data": rows})
-        with override_settings(CLICKHOUSE_URL="http://ch"), mock.patch("analytics.working_time.requests.post",
-                                                                       return_value=response) as post:
+        with (
+            override_settings(CLICKHOUSE_URL="http://ch"),
+            mock.patch("analytics.working_time.requests.post", return_value=response) as post,
+        ):
             speed = anno_speed(f.project, now.replace(hour=0, minute=0), now + timezone.timedelta(minutes=1))
         self.assertEqual((speed["objects"], speed["hours"], speed["per_hour"]), (30, 0.5, 60.0))
         self.assertEqual(post.call_args.kwargs["params"]["readonly"], "1")
@@ -98,19 +102,71 @@ class ThreeLevelFpyTests(TestCase):
                 "version": 1,
                 "result": "reject",
                 "tracks": {
-                    "1": [[0, 29]],   # 30f: edge [5..12] (8f) + fail [10..15] (6f) → 6f fail, 5f edge, 19f pass → Fail track
-                    "2": [[0, 29]],   # 30f: edge [0..2] (3f) → 3f edge, 27f pass → Edge track
-                    "3": [[0, 29]],   # 30f: clean → Pass track
+                    "1": [
+                        [0, 29]
+                    ],  # 30f: edge [5..12] (8f) + fail [10..15] (6f) → 6f fail, 5f edge, 19f pass → Fail track
+                    "2": [[0, 29]],  # 30f: edge [0..2] (3f) → 3f edge, 27f pass → Edge track
+                    "3": [[0, 29]],  # 30f: clean → Pass track
                 },
                 "shapes": {
-                    "1": [10],        # shape id=1 (distinct from track id=1) → clean Pass
+                    "1": [10],  # shape id=1 (distinct from track id=1) → clean Pass
                 },
                 "issues": [
-                    {"cvat_issue_id": 1, "track_id": 1, "shape_id": None, "frame": 5, "frame_start": 5, "frame_end": 12, "verdict": "edge", "is_missing_object": False, "unmapped": False},
-                    {"cvat_issue_id": 2, "track_id": 1, "shape_id": None, "frame": 10, "frame_start": 10, "frame_end": 15, "verdict": "fail", "is_missing_object": False, "unmapped": False},
-                    {"cvat_issue_id": 3, "track_id": 2, "shape_id": None, "frame": 0, "frame_start": 0, "frame_end": 2, "verdict": "edge", "is_missing_object": False, "unmapped": False},
-                    {"cvat_issue_id": 4, "track_id": None, "shape_id": None, "frame": 7, "frame_start": None, "frame_end": None, "verdict": "fail", "is_missing_object": True, "unmapped": False},
-                    {"cvat_issue_id": 5, "track_id": None, "shape_id": None, "frame": 8, "frame_start": None, "frame_end": None, "verdict": "fail", "is_missing_object": False, "unmapped": True},
+                    {
+                        "cvat_issue_id": 1,
+                        "track_id": 1,
+                        "shape_id": None,
+                        "frame": 5,
+                        "frame_start": 5,
+                        "frame_end": 12,
+                        "verdict": "edge",
+                        "is_missing_object": False,
+                        "unmapped": False,
+                    },
+                    {
+                        "cvat_issue_id": 2,
+                        "track_id": 1,
+                        "shape_id": None,
+                        "frame": 10,
+                        "frame_start": 10,
+                        "frame_end": 15,
+                        "verdict": "fail",
+                        "is_missing_object": False,
+                        "unmapped": False,
+                    },
+                    {
+                        "cvat_issue_id": 3,
+                        "track_id": 2,
+                        "shape_id": None,
+                        "frame": 0,
+                        "frame_start": 0,
+                        "frame_end": 2,
+                        "verdict": "edge",
+                        "is_missing_object": False,
+                        "unmapped": False,
+                    },
+                    {
+                        "cvat_issue_id": 4,
+                        "track_id": None,
+                        "shape_id": None,
+                        "frame": 7,
+                        "frame_start": None,
+                        "frame_end": None,
+                        "verdict": "fail",
+                        "is_missing_object": True,
+                        "unmapped": False,
+                    },
+                    {
+                        "cvat_issue_id": 5,
+                        "track_id": None,
+                        "shape_id": None,
+                        "frame": 8,
+                        "frame_start": None,
+                        "frame_end": None,
+                        "verdict": "fail",
+                        "is_missing_object": False,
+                        "unmapped": True,
+                    },
                 ],
                 "counts": {"unlinked_owner": 1},
             },
@@ -134,7 +190,10 @@ class ThreeLevelFpyTests(TestCase):
 
         by_key = {(r["kind"], r["object_id"]): r for r in ev["tracks"]}
         t1 = by_key[("track", 1)]
-        self.assertEqual((t1["status"], t1["active_frames"], t1["pass_frames"], t1["edge_frames"], t1["fail_frames"]), ("fail", 30, 19, 5, 6))
+        self.assertEqual(
+            (t1["status"], t1["active_frames"], t1["pass_frames"], t1["edge_frames"], t1["fail_frames"]),
+            ("fail", 30, 19, 5, 6),
+        )
         self.assertEqual((t1["fpy"], t1["edge_deviance"], t1["fail_rate"]), (63.3, 16.7, 20.0))
 
         t2 = by_key[("track", 2)]
@@ -160,9 +219,12 @@ class ThreeLevelFpyTests(TestCase):
             first_qc1_result=FirstQc1Result.PASS,
             first_qc1_decided_at=now,
             first_qc1_fpy_snapshot={
-                "version": 1, "result": "pass",
+                "version": 1,
+                "result": "pass",
                 "tracks": {"1": [[0, 29]], "2": [[0, 29]]},
-                "shapes": {}, "issues": [], "counts": {},
+                "shapes": {},
+                "issues": [],
+                "counts": {},
             },
         )
         # Job 2: Edge-only reject (4 tracks: 2 pass, 2 edge)
@@ -172,12 +234,33 @@ class ThreeLevelFpyTests(TestCase):
             first_qc1_result=FirstQc1Result.REJECT,
             first_qc1_decided_at=now,
             first_qc1_fpy_snapshot={
-                "version": 1, "result": "reject",
+                "version": 1,
+                "result": "reject",
                 "tracks": {str(i): [[0, 29]] for i in range(1, 5)},
                 "shapes": {},
                 "issues": [
-                    {"cvat_issue_id": 10, "track_id": 1, "shape_id": None, "frame": 0, "frame_start": None, "frame_end": None, "verdict": "edge", "is_missing_object": False, "unmapped": False},
-                    {"cvat_issue_id": 11, "track_id": 2, "shape_id": None, "frame": 1, "frame_start": None, "frame_end": None, "verdict": "edge", "is_missing_object": False, "unmapped": False},
+                    {
+                        "cvat_issue_id": 10,
+                        "track_id": 1,
+                        "shape_id": None,
+                        "frame": 0,
+                        "frame_start": None,
+                        "frame_end": None,
+                        "verdict": "edge",
+                        "is_missing_object": False,
+                        "unmapped": False,
+                    },
+                    {
+                        "cvat_issue_id": 11,
+                        "track_id": 2,
+                        "shape_id": None,
+                        "frame": 1,
+                        "frame_start": None,
+                        "frame_end": None,
+                        "verdict": "edge",
+                        "is_missing_object": False,
+                        "unmapped": False,
+                    },
                 ],
                 "counts": {},
             },
@@ -189,12 +272,33 @@ class ThreeLevelFpyTests(TestCase):
             first_qc1_result=FirstQc1Result.REJECT,
             first_qc1_decided_at=now,
             first_qc1_fpy_snapshot={
-                "version": 1, "result": "reject",
+                "version": 1,
+                "result": "reject",
                 "tracks": {str(i): [[0, 29]] for i in range(1, 15)},
                 "shapes": {},
                 "issues": [
-                    {"cvat_issue_id": 20, "track_id": 1, "shape_id": None, "frame": 2, "frame_start": None, "frame_end": None, "verdict": "fail", "is_missing_object": False, "unmapped": False},
-                    {"cvat_issue_id": 21, "track_id": 2, "shape_id": None, "frame": 3, "frame_start": None, "frame_end": None, "verdict": "edge", "is_missing_object": False, "unmapped": False},
+                    {
+                        "cvat_issue_id": 20,
+                        "track_id": 1,
+                        "shape_id": None,
+                        "frame": 2,
+                        "frame_start": None,
+                        "frame_end": None,
+                        "verdict": "fail",
+                        "is_missing_object": False,
+                        "unmapped": False,
+                    },
+                    {
+                        "cvat_issue_id": 21,
+                        "track_id": 2,
+                        "shape_id": None,
+                        "frame": 3,
+                        "frame_start": None,
+                        "frame_end": None,
+                        "verdict": "edge",
+                        "is_missing_object": False,
+                        "unmapped": False,
+                    },
                 ],
                 "counts": {},
             },
@@ -209,7 +313,9 @@ class ThreeLevelFpyTests(TestCase):
         # CL14 micro-avg: pass = 2 + 2 + 12 = 16; edge = 0 + 2 + 1 = 3; fail = 0 + 0 + 1 = 1; denom = 20
         tf = agg["track_fpy"]
         self.assertEqual((tf["passed_tracks"], tf["edge_tracks"], tf["fail_tracks"], tf["denominator"]), (16, 3, 1, 20))
-        self.assertEqual((tf["value"], tf["edge_deviance"], tf["fail_rate"], tf["pass_plus_edge"]), (80.0, 15.0, 5.0, 95.0))
+        self.assertEqual(
+            (tf["value"], tf["edge_deviance"], tf["fail_rate"], tf["pass_plus_edge"]), (80.0, 15.0, 5.0, 95.0)
+        )
         self.assertEqual(len(agg["by_batch"]), 1)
         self.assertEqual(len(agg["by_dataset"]), 1)
 
@@ -248,7 +354,13 @@ class ThreeLevelFpyTests(TestCase):
             {"id": 3, "frame": 4, "position": _pos_3d(track_id=8), "owner": {"id": 101, "username": "ann1"}},
         ]
         client.list_issue_comments.side_effect = lambda iid: {
-            1: [{"id": 10, "created_date": "2026-12-01T00:00:00Z", "message": "[E3][minor][PARAMS:verdict=edge][FRAMES:2-4] Rìa FOV"}],
+            1: [
+                {
+                    "id": 10,
+                    "created_date": "2026-12-01T00:00:00Z",
+                    "message": "[E3][minor][PARAMS:verdict=edge][FRAMES:2-4] Rìa FOV",
+                }
+            ],
             2: [{"id": 11, "created_date": "2026-12-01T00:00:00Z", "message": "[AUTO-QC] Cảnh báo bot"}],
             3: [{"id": 12, "created_date": "2026-12-01T00:00:00Z", "message": "Anno tự ghi chú"}],
         }[iid]
@@ -297,4 +409,3 @@ class ThreeLevelFpyTests(TestCase):
         outsider_user = User.objects.create_user(username="fpy_outsider", password="pw")
         outsider = f.client(outsider_user)
         self.assertEqual(outsider.get(f"/api/projects/{f.project.id}/quality/overview/").status_code, 404)
-

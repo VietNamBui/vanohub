@@ -36,8 +36,12 @@ class ProjectFixture:
         extra.setdefault("dataset", self.dataset)
         extra.setdefault("batch", self.batch)
         return Job.objects.create(
-            project=self.project, name=f"J{n}", status=status,
-            annotator=annotator or (self.ann1 if n % 2 else self.ann2), qc1_reviewer=self.qc1, **extra,
+            project=self.project,
+            name=f"J{n}",
+            status=status,
+            annotator=annotator or (self.ann1 if n % 2 else self.ann2),
+            qc1_reviewer=self.qc1,
+            **extra,
         )
 
     def url(self, path):

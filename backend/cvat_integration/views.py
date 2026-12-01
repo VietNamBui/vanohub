@@ -90,10 +90,14 @@ def link(request):
         return Response({"detail": "CVAT không trả về thông tin người dùng."}, status=http_status.HTTP_502_BAD_GATEWAY)
     owner = CvatAccount.objects.filter(cvat_user_id=cvat_id).exclude(user=user).select_related("user").first()
     if owner:
-        raise ValidationError({"token": f"Tài khoản CVAT “{cvat_username}” đã được liên kết với một người khác trên VanoHub."})
+        raise ValidationError(
+            {"token": f"Tài khoản CVAT “{cvat_username}” đã được liên kết với một người khác trên VanoHub."}
+        )
 
     with transaction.atomic():
-        CvatAccount.objects.update_or_create(user=user, defaults={"cvat_user_id": cvat_id, "cvat_username": cvat_username})
+        CvatAccount.objects.update_or_create(
+            user=user, defaults={"cvat_user_id": cvat_id, "cvat_username": cvat_username}
+        )
         _log(user, "cvat.link", cvat_username=cvat_username, cvat_user_id=cvat_id)
     data = _link_state(user, _sync_held_jobs(user))
     # Organization trên CVAT mà tài khoản này là thành viên → hiện trên VanoHub ngay.
@@ -130,10 +134,14 @@ def create_organization(request):
 
     user = request.user
     if not RoleAssignment.objects.filter(user=user, role=Role.PROJECT_MANAGER).exists():
-        return Response({"detail": "Chỉ Project Manager mới tạo được organization."}, status=http_status.HTTP_403_FORBIDDEN)
+        return Response(
+            {"detail": "Chỉ Project Manager mới tạo được organization."}, status=http_status.HTTP_403_FORBIDDEN
+        )
     account = CvatAccount.objects.filter(user=user).first()
     if account is None:
-        raise ValidationError("Liên kết tài khoản CVAT trước (Cài đặt → Liên kết CVAT) để trở thành PM của organization mới.")
+        raise ValidationError(
+            "Liên kết tài khoản CVAT trước (Cài đặt → Liên kết CVAT) để trở thành PM của organization mới."
+        )
     name = str(request.data.get("name") or "").strip()
     if not name:
         raise ValidationError({"name": "Nhập tên organization."})
@@ -154,11 +162,23 @@ def create_organization(request):
     except CvatError as exc:
         return Response({"detail": str(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
     with transaction.atomic():
-        project = Project.objects.create(name=name, cvat_org_id=org["id"], cvat_org_slug=org.get("slug", slug),
-                                         data_type=str(request.data.get("data_type") or ""),
-                                         description=str(request.data.get("description") or ""), created_by=user)
+        project = Project.objects.create(
+            name=name,
+            cvat_org_id=org["id"],
+            cvat_org_slug=org.get("slug", slug),
+            data_type=str(request.data.get("data_type") or ""),
+            description=str(request.data.get("description") or ""),
+            created_by=user,
+        )
         RoleAssignment.objects.create(user=user, role=Role.PROJECT_MANAGER, project=project, granted_by=user)
-        ActivityLog.record(project=project, actor=user, action="project.create", target=project,
-                           after={"cvat_org_id": org["id"], "slug": project.cvat_org_slug})
-    return Response({"id": project.id, "name": project.name, "slug": project.cvat_org_slug, "warning": warning},
-                    status=http_status.HTTP_201_CREATED)
+        ActivityLog.record(
+            project=project,
+            actor=user,
+            action="project.create",
+            target=project,
+            after={"cvat_org_id": org["id"], "slug": project.cvat_org_slug},
+        )
+    return Response(
+        {"id": project.id, "name": project.name, "slug": project.cvat_org_slug, "warning": warning},
+        status=http_status.HTTP_201_CREATED,
+    )

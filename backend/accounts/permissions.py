@@ -63,9 +63,7 @@ def capabilities_for_roles(roles):
 
 
 def get_project_capabilities(user, project):
-    roles = expand_roles(
-        RoleAssignment.objects.filter(user=user, project=project).values_list("role", flat=True)
-    )
+    roles = expand_roles(RoleAssignment.objects.filter(user=user, project=project).values_list("role", flat=True))
     return capabilities_for_roles(roles)
 
 

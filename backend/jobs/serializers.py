@@ -24,12 +24,42 @@ class JobSerializer(serializers.ModelSerializer):
     class Meta:
         model = Job
         fields = [
-            "id", "code", "name", "status", "status_label", "stage", "batch", "batch_name", "dataset", "dataset_name",
-            "annotator", "qc1_reviewer", "qc2", "deadline", "is_overdue", "rework_round", "max_rework_rounds",
-            "is_escalated", "is_locked", "frame_count", "object_count", "cvat_start_frame",
-            "cvat_job_id", "cvat_task_id", "cvat_stage", "cvat_state", "cvat_url", "updated_at",
-            "assigned_at", "status_changed_at", "annotation_completed_at", "qc1_completed_at", "delivered_at",
-            "first_qc1_result", "first_qc1_decided_at", "participants",
+            "id",
+            "code",
+            "name",
+            "status",
+            "status_label",
+            "stage",
+            "batch",
+            "batch_name",
+            "dataset",
+            "dataset_name",
+            "annotator",
+            "qc1_reviewer",
+            "qc2",
+            "deadline",
+            "is_overdue",
+            "rework_round",
+            "max_rework_rounds",
+            "is_escalated",
+            "is_locked",
+            "frame_count",
+            "object_count",
+            "cvat_start_frame",
+            "cvat_job_id",
+            "cvat_task_id",
+            "cvat_stage",
+            "cvat_state",
+            "cvat_url",
+            "updated_at",
+            "assigned_at",
+            "status_changed_at",
+            "annotation_completed_at",
+            "qc1_completed_at",
+            "delivered_at",
+            "first_qc1_result",
+            "first_qc1_decided_at",
+            "participants",
         ]
         read_only_fields = fields
 
@@ -51,10 +81,17 @@ class JobSerializer(serializers.ModelSerializer):
         seen = dict.fromkeys(current)
         events = getattr(job, "assign_events", None)
         if events is None:
-            events = job.events.filter(action__in=["job.assign", "job.assign_qc2", "qc2.assign_auditor"]).order_by("created_at", "id")
+            events = job.events.filter(action__in=["job.assign", "job.assign_qc2", "qc2.assign_auditor"]).order_by(
+                "created_at", "id"
+            )
         for event in events:
             for data in (event.before or {}, event.after or {}):
-                for field, role in (("annotator", "Anno"), ("qc1_reviewer", "QC1"), ("auditor", "QC2"), ("auditor_id", "QC2")):
+                for field, role in (
+                    ("annotator", "Anno"),
+                    ("qc1_reviewer", "QC1"),
+                    ("auditor", "QC2"),
+                    ("auditor_id", "QC2"),
+                ):
                     if isinstance(data.get(field), int):
                         seen.setdefault((data[field], role), None)
         samples = getattr(job, "all_samples", None)
@@ -71,7 +108,8 @@ class JobSerializer(serializers.ModelSerializer):
         order = {"Anno": 0, "QC1": 1, "QC2": 2}
         rows = [
             {"user": UserBriefSerializer(cache[uid]).data, "role": role, "current": (uid, role) in current}
-            for uid, role in seen if uid in cache
+            for uid, role in seen
+            if uid in cache
         ]
         return sorted(rows, key=lambda r: (order[r["role"]], not r["current"]))
 
@@ -129,11 +167,13 @@ class JobDetailSerializer(JobSerializer):
     def get_history(self, job):
         """Nhật ký đã diễn giải thành câu (mục "Lịch sử thay đổi"), mới nhất trước."""
         from .history import job_history
+
         return job_history(job)
 
     def get_steps(self, job):
         """Mục "Lịch sử": các bước công việc đã qua (kể cả các vòng trả về / làm lại), bước đang làm, bước chưa tới."""
         from .history import job_steps
+
         return job_steps(job)
 
     def get_errors(self, job):

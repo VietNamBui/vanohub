@@ -44,7 +44,12 @@ class ProjectDetailSerializer(ProjectListSerializer):
 
     class Meta(ProjectListSerializer.Meta):
         fields = ProjectListSerializer.Meta.fields + [
-            "updated_at", "member_counts", "member_total", "my_capabilities", "cvat_org_id", "cvat_org_slug",
+            "updated_at",
+            "member_counts",
+            "member_total",
+            "my_capabilities",
+            "cvat_org_id",
+            "cvat_org_slug",
         ]
 
     def _roles_by_user(self, project):
@@ -85,10 +90,14 @@ DEFAULT_EMAIL = {"overdue", "rework", "audit_fail"}
 
 def notification_prefs(project):
     saved = project.notification_prefs or {}
-    return {key: {"label": label,
-                  "app": saved.get(key, {}).get("app", True),
-                  "email": saved.get(key, {}).get("email", key in DEFAULT_EMAIL)}
-            for key, label in NOTIFICATION_EVENTS}
+    return {
+        key: {
+            "label": label,
+            "app": saved.get(key, {}).get("app", True),
+            "email": saved.get(key, {}).get("email", key in DEFAULT_EMAIL),
+        }
+        for key, label in NOTIFICATION_EVENTS
+    }
 
 
 class ProjectSettingsSerializer(serializers.ModelSerializer):
@@ -99,13 +108,27 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
     class Meta:
         model = Project
         fields = [
-            "name", "data_type", "description",
-            "max_rework_rounds", "sampling_rate",
-            "quality_cl_threshold", "defect_rate_threshold",
-            "kpi_annotation_target", "kpi_qc1_target", "kpi_qc2_target",
-            "kpi_fpy_target", "kpi_qc1_return_max", "kpi_qc2_pass_min", "kpi_qc1_miss_max",
-            "auto_lock_after_hours", "audit_fail_error_rate", "rework_warn_per_week", "overload_job_threshold",
-            "notifications", "cvat_org_slug", "cvat_synced_at",
+            "name",
+            "data_type",
+            "description",
+            "max_rework_rounds",
+            "sampling_rate",
+            "quality_cl_threshold",
+            "defect_rate_threshold",
+            "kpi_annotation_target",
+            "kpi_qc1_target",
+            "kpi_qc2_target",
+            "kpi_fpy_target",
+            "kpi_qc1_return_max",
+            "kpi_qc2_pass_min",
+            "kpi_qc1_miss_max",
+            "auto_lock_after_hours",
+            "audit_fail_error_rate",
+            "rework_warn_per_week",
+            "overload_job_threshold",
+            "notifications",
+            "cvat_org_slug",
+            "cvat_synced_at",
         ]
         read_only_fields = ["cvat_org_slug", "cvat_synced_at"]
 
@@ -124,27 +147,17 @@ class ProjectSettingsSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"notifications": "Dữ liệu thông báo phải là object."})
             valid = {key for key, _ in NOTIFICATION_EVENTS}
             existing = (self.instance.notification_prefs or {}) if self.instance is not None else {}
-            merged = {
-                key: dict(val)
-                for key, val in existing.items()
-                if key in valid and isinstance(val, dict)
-            }
+            merged = {key: dict(val) for key, val in existing.items() if key in valid and isinstance(val, dict)}
             for key, v in raw.items():
                 if key not in valid:
                     continue
                 if not isinstance(v, dict):
-                    raise serializers.ValidationError(
-                        {"notifications": f"Cấu hình thông báo '{key}' phải là object."}
-                    )
+                    raise serializers.ValidationError({"notifications": f"Cấu hình thông báo '{key}' phải là object."})
                 current = merged.get(key, {})
                 if "app" in v and not isinstance(v["app"], bool):
-                    raise serializers.ValidationError(
-                        {"notifications": f"Giá trị app của '{key}' phải là boolean."}
-                    )
+                    raise serializers.ValidationError({"notifications": f"Giá trị app của '{key}' phải là boolean."})
                 if "email" in v and not isinstance(v["email"], bool):
-                    raise serializers.ValidationError(
-                        {"notifications": f"Giá trị email của '{key}' phải là boolean."}
-                    )
+                    raise serializers.ValidationError({"notifications": f"Giá trị email của '{key}' phải là boolean."})
                 merged[key] = {
                     "app": v["app"] if "app" in v else bool(current.get("app", True)),
                     "email": v["email"] if "email" in v else bool(current.get("email", key in DEFAULT_EMAIL)),
@@ -168,7 +181,7 @@ class MemberSerializer(serializers.Serializer):
 
 
 class DatasetSerializer(ProjectScopedSerializer):
-    """"Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT; VanoHub sửa mô tả, hạn bàn giao."""
+    """ "Project" trên giao diện = một CVAT project. Tên đồng bộ từ CVAT; VanoHub sửa mô tả, hạn bàn giao."""
 
     task_count = serializers.IntegerField(read_only=True)
     job_count = serializers.IntegerField(read_only=True)
@@ -179,9 +192,23 @@ class DatasetSerializer(ProjectScopedSerializer):
 
     class Meta:
         model = Dataset
-        fields = ["id", "name", "description", "status", "deadline", "cvat_project_id", "last_synced_at",
-                  "created_at", "task_count", "job_count", "done_count", "delivered_count", "progress",
-                  "is_delivered", "sampling_rate_override"]
+        fields = [
+            "id",
+            "name",
+            "description",
+            "status",
+            "deadline",
+            "cvat_project_id",
+            "last_synced_at",
+            "created_at",
+            "task_count",
+            "job_count",
+            "done_count",
+            "delivered_count",
+            "progress",
+            "is_delivered",
+            "sampling_rate_override",
+        ]
         read_only_fields = ["name", "status", "cvat_project_id", "last_synced_at"]
 
     def get_progress(self, dataset):
@@ -189,11 +216,12 @@ class DatasetSerializer(ProjectScopedSerializer):
 
     def get_is_delivered(self, dataset):
         return dataset.status == "delivered" or (
-            getattr(dataset, "job_count", 0) > 0 and dataset.delivered_count == dataset.job_count)
+            getattr(dataset, "job_count", 0) > 0 and dataset.delivered_count == dataset.job_count
+        )
 
 
 class BatchSerializer(ProjectScopedSerializer):
-    """"Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM đặt deadline và team phụ trách."""
+    """ "Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM đặt deadline và team phụ trách."""
 
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
     job_count = serializers.IntegerField(read_only=True)
@@ -208,10 +236,27 @@ class BatchSerializer(ProjectScopedSerializer):
     class Meta:
         model = Batch
         fields = [
-            "id", "name", "dataset", "dataset_name", "dataset_deadline", "cvat_task_id", "status", "deadline",
-            "team", "team_name", "assigned_at", "priority", "auto_lock_overdue",
-            "last_synced_at", "created_at", "job_count", "done_count", "pending_qc2_count", "escalated_count",
-            "overdue_count", "in_progress_count",
+            "id",
+            "name",
+            "dataset",
+            "dataset_name",
+            "dataset_deadline",
+            "cvat_task_id",
+            "status",
+            "deadline",
+            "team",
+            "team_name",
+            "assigned_at",
+            "priority",
+            "auto_lock_overdue",
+            "last_synced_at",
+            "created_at",
+            "job_count",
+            "done_count",
+            "pending_qc2_count",
+            "escalated_count",
+            "overdue_count",
+            "in_progress_count",
         ]
         read_only_fields = ["name", "dataset", "cvat_task_id", "status", "last_synced_at"]
 
@@ -238,8 +283,6 @@ class BatchSerializer(ProjectScopedSerializer):
         return attrs
 
 
-
-
 class DeliverySerializer(ProjectScopedSerializer):
     batch_name = serializers.CharField(source="batch.name", read_only=True)
     delivered_by = UserBriefSerializer(read_only=True)
@@ -247,8 +290,7 @@ class DeliverySerializer(ProjectScopedSerializer):
 
     class Meta:
         model = Delivery
-        fields = ["id", "batch", "batch_name", "note", "client_feedback",
-                  "delivered_by", "delivered_at", "job_count"]
+        fields = ["id", "batch", "batch_name", "note", "client_feedback", "delivered_by", "delivered_at", "job_count"]
 
     def validate_batch(self, batch):
         if batch.project_id != self.project.id:
@@ -261,8 +303,19 @@ class ActivityLogSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ActivityLog
-        fields = ["id", "actor", "action", "target_type", "target_id", "target_label",
-                  "job", "before", "after", "note", "created_at"]
+        fields = [
+            "id",
+            "actor",
+            "action",
+            "target_type",
+            "target_id",
+            "target_label",
+            "job",
+            "before",
+            "after",
+            "note",
+            "created_at",
+        ]
 
 
 class AnnouncementSerializer(ProjectScopedSerializer):

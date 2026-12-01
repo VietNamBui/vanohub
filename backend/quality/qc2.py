@@ -39,8 +39,12 @@ def pick_auditor(job):
     candidates = (
         User.objects.filter(role_assignments__project=job.project, role_assignments__role=Role.QC2)
         .exclude(pk__in=blocked)
-        .annotate(load=Count("audit_samples", filter=Q(audit_samples__result=AuditSample.Result.PENDING,
-                                                       audit_samples__audit__project=job.project)))
+        .annotate(
+            load=Count(
+                "audit_samples",
+                filter=Q(audit_samples__result=AuditSample.Result.PENDING, audit_samples__audit__project=job.project),
+            )
+        )
         .order_by("load", "id")
     )
     return candidates.first()
@@ -59,12 +63,20 @@ def default_rate(batch):
 
 def open_audit_for(job, actor=None):
     """Đợt audit đang mở của task chứa job — ưu tiên đợt phạm vi Task; chưa có thì tạo đợt phạm vi Job."""
-    audit = (Audit.objects.filter(batch=job.batch, status=Audit.Status.IN_PROGRESS)
-             .order_by("-scope", "id").first())  # "task" > "job" theo thứ tự chữ
+    audit = (
+        Audit.objects.filter(batch=job.batch, status=Audit.Status.IN_PROGRESS).order_by("-scope", "id").first()
+    )  # "task" > "job" theo thứ tự chữ
     if audit is None:
-        audit = Audit.objects.create(project=job.project, batch=job.batch, scope=Audit.Scope.JOB, method="random",
-                                     sampling_rate=default_rate(job.batch), seed=0, eligible_count=0,
-                                     created_by=actor)
+        audit = Audit.objects.create(
+            project=job.project,
+            batch=job.batch,
+            scope=Audit.Scope.JOB,
+            method="random",
+            sampling_rate=default_rate(job.batch),
+            seed=0,
+            eligible_count=0,
+            created_by=actor,
+        )
     return audit
 
 
@@ -80,7 +92,9 @@ def ensure_qc2_sample(job, auditor=None, actor=None, audit=None):
         return pending
     audit = audit or open_audit_for(job, actor)
     return AuditSample.objects.create(
-        audit=audit, job=job, rework_round=job.rework_round,
+        audit=audit,
+        job=job,
+        rework_round=job.rework_round,
         frames=pick_frames(job, audit.sampling_rate),
         auditor=auditor or audit.auditor or pick_auditor(job),
     )
@@ -88,8 +102,9 @@ def ensure_qc2_sample(job, auditor=None, actor=None, audit=None):
 
 def auto_assign_from_task_audit(job):
     """Job vừa vào Chờ QC2: task có đợt audit phạm vi Task (có QC2) → tự giao cho QC2 đó."""
-    audit = Audit.objects.filter(batch_id=job.batch_id, scope=Audit.Scope.TASK, status=Audit.Status.IN_PROGRESS,
-                                 auditor__isnull=False).first()
+    audit = Audit.objects.filter(
+        batch_id=job.batch_id, scope=Audit.Scope.TASK, status=Audit.Status.IN_PROGRESS, auditor__isnull=False
+    ).first()
     if audit is None or audit.auditor_id in {job.annotator_id, job.qc1_reviewer_id}:
         return None
     return ensure_qc2_sample(job, auditor=audit.auditor, audit=audit)
@@ -115,8 +130,10 @@ def maybe_close(audit):
     samples = audit.samples.all()
     if not samples.exists() or samples.filter(result=AuditSample.Result.PENDING).exists():
         return False
-    if audit.scope == Audit.Scope.TASK and audit.batch.jobs.exclude(
-            status__in=[JobStatus.APPROVED, JobStatus.DELIVERED]).exists():
+    if (
+        audit.scope == Audit.Scope.TASK
+        and audit.batch.jobs.exclude(status__in=[JobStatus.APPROVED, JobStatus.DELIVERED]).exists()
+    ):
         return False
     audit.status = Audit.Status.COMPLETED
     audit.completed_at = timezone.now()

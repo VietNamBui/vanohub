@@ -37,17 +37,16 @@ class Command(BaseCommand):
                     continue
                 pms = [
                     a.user
-                    for a in RoleAssignment.objects.filter(project=project, role=Role.PROJECT_MANAGER)
-                    .select_related("user")
+                    for a in RoleAssignment.objects.filter(project=project, role=Role.PROJECT_MANAGER).select_related(
+                        "user"
+                    )
                     if a.user.email
                 ]
                 if not pms:
                     continue
                 existing_keys = list(project.emailed_alert_keys or [])
                 sent = set(existing_keys)
-                fresh = [
-                    a for a in compute_alerts(project, allowed_kinds=allowed, limit=None) if a["key"] not in sent
-                ]
+                fresh = [a for a in compute_alerts(project, allowed_kinds=allowed, limit=None) if a["key"] not in sent]
                 if not fresh:
                     continue
                 claimed = [a["key"] for a in fresh]

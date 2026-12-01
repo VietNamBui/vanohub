@@ -46,7 +46,22 @@ def infer_primary_category(defect_code: str) -> str:
         return "E5"
     if c.startswith(("CLS-", "BDD_INVALID_TAXONOMY")):
         return "E2"
-    if c.startswith(("GEO-", "POS-", "DIM-", "ROT-", "BND-", "BDD_BOX", "DMS_003", "DMS_004", "DMS_005", "DMS_007", "DMS_008", "DMS_010")):
+    if c.startswith(
+        (
+            "GEO-",
+            "POS-",
+            "DIM-",
+            "ROT-",
+            "BND-",
+            "BDD_BOX",
+            "DMS_003",
+            "DMS_004",
+            "DMS_005",
+            "DMS_007",
+            "DMS_008",
+            "DMS_010",
+        )
+    ):
         return "E3"
     if c.startswith(("EXI-", "BDD_DUPLICATE")):
         return "E4"

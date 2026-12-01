@@ -42,8 +42,18 @@ def move_job(job, stage, state, actor, note, client=None, qc2_phase=False):
             client.update_job(job.cvat_job_id, stage=stage, state=state)
         except CvatError as exc:
             raise CvatUnavailable() from exc
-    apply_cvat_job(job, {"stage": stage, "state": state,
-                         "assignee": {"id": job.cvat_assignee_id} if job.cvat_assignee_id else None,
-                         "start_frame": job.cvat_start_frame, "frame_count": job.frame_count},
-                   actor=actor, client=None, qc2_phase=qc2_phase, note=note)
+    apply_cvat_job(
+        job,
+        {
+            "stage": stage,
+            "state": state,
+            "assignee": {"id": job.cvat_assignee_id} if job.cvat_assignee_id else None,
+            "start_frame": job.cvat_start_frame,
+            "frame_count": job.frame_count,
+        },
+        actor=actor,
+        client=None,
+        qc2_phase=qc2_phase,
+        note=note,
+    )
     schedule_assignee_push([job.pk])

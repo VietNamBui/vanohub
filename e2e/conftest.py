@@ -95,8 +95,7 @@ def live_stack() -> Iterator[LiveStack]:
             str(BACKEND_DIR / "manage.py"),
             "shell",
             "-c",
-            "from projects.models import Project; "
-            "print(Project.objects.get(name='[DEMO] Robotaxi 3D Cuboid').id)",
+            "from projects.models import Project; print(Project.objects.get(name='[DEMO] Robotaxi 3D Cuboid').id)",
         ],
         cwd=BACKEND_DIR,
         env=be_env,
@@ -154,9 +153,7 @@ def browser() -> Iterator[Browser]:
     with sync_playwright() as p:
         explicit = os.getenv("PLAYWRIGHT_CHROME_PATH")
         chrome_path = explicit or (
-            "/usr/bin/google-chrome"
-            if Path("/usr/bin/google-chrome").exists() and not os.getenv("CI")
-            else None
+            "/usr/bin/google-chrome" if Path("/usr/bin/google-chrome").exists() and not os.getenv("CI") else None
         )
         b = (
             p.chromium.launch(headless=True, executable_path=chrome_path)
@@ -179,15 +176,13 @@ def page_with_guard(browser: Browser) -> Iterator[Page]:
     page.on("pageerror", lambda err: errors.append(f"pageerror: {err}"))
     page.on(
         "console",
-        lambda msg: errors.append(f"console.error: {msg.text}")
-        if msg.type == "error" and "404" not in msg.text
-        else None,
+        lambda msg: (
+            errors.append(f"console.error: {msg.text}") if msg.type == "error" and "404" not in msg.text else None
+        ),
     )
     page.on(
         "response",
-        lambda resp: errors.append(f"HTTP {resp.status}: {resp.url}")
-        if resp.status >= 500
-        else None,
+        lambda resp: errors.append(f"HTTP {resp.status}: {resp.url}") if resp.status >= 500 else None,
     )
 
     yield page

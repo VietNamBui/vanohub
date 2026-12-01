@@ -81,15 +81,25 @@ def job_history(job):
                 if isinstance(data.get(key), int):
                     ids.add(data[key])
     names = {u.pk: u.get_full_name() or u.username for u in User.objects.filter(pk__in=ids)}
-    return [{
-        "id": log.id,
-        "at": log.created_at,
-        "actor": ({"id": log.actor.id, "username": log.actor.username,
-                   "full_name": log.actor.get_full_name() or log.actor.username} if log.actor else None),
-        "action": log.action,
-        "summary": describe(log, names),
-        "note": log.note,
-    } for log in logs]
+    return [
+        {
+            "id": log.id,
+            "at": log.created_at,
+            "actor": (
+                {
+                    "id": log.actor.id,
+                    "username": log.actor.username,
+                    "full_name": log.actor.get_full_name() or log.actor.username,
+                }
+                if log.actor
+                else None
+            ),
+            "action": log.action,
+            "summary": describe(log, names),
+            "note": log.note,
+        }
+        for log in logs
+    ]
 
 
 # ---------------------------------------------------------------- "Lịch sử" dạng các bước công việc
@@ -99,7 +109,9 @@ ANNO_STATES = {JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING, JobStatus.REW
 
 
 def _brief(user):
-    return {"id": user.id, "username": user.username, "full_name": user.get_full_name() or user.username} if user else None
+    return (
+        {"id": user.id, "username": user.username, "full_name": user.get_full_name() or user.username} if user else None
+    )
 
 
 def job_steps(job):
@@ -140,14 +152,29 @@ def job_steps(job):
                     label = "Giao job" if role == "Anno" else "Giao QC1"
                     steps.append({"label": label, "sub": None, "at": log.created_at, "who": who(new), "state": "done"})
                 elif new:
-                    steps.append({"label": f"Giao lại {role}", "sub": f"thay {who(old)['full_name'] if who(old) else '—'}",
-                                  "at": log.created_at, "who": who(new), "state": "done"})
+                    steps.append(
+                        {
+                            "label": f"Giao lại {role}",
+                            "sub": f"thay {who(old)['full_name'] if who(old) else '—'}",
+                            "at": log.created_at,
+                            "who": who(new),
+                            "state": "done",
+                        }
+                    )
                 else:
-                    steps.append({"label": f"Gỡ {role}", "sub": None, "at": log.created_at, "who": who(old),
-                                  "state": "removed"})
+                    steps.append(
+                        {"label": f"Gỡ {role}", "sub": None, "at": log.created_at, "who": who(old), "state": "removed"}
+                    )
         elif log.action == "job.assign_qc2":
-            steps.append({"label": "Giao QC2", "sub": f"{after.get('frames', '?')} frame mẫu", "at": log.created_at,
-                          "who": who(after.get("auditor")), "state": "done"})
+            steps.append(
+                {
+                    "label": "Giao QC2",
+                    "sub": f"{after.get('frames', '?')} frame mẫu",
+                    "at": log.created_at,
+                    "who": who(after.get("auditor")),
+                    "state": "done",
+                }
+            )
         elif log.action == "qc2.assign_auditor":
             auditor_id = after.get("auditor_id")
             auditor_who = who(auditor_id) if isinstance(auditor_id, int) else None
@@ -158,35 +185,78 @@ def job_steps(job):
             old, new, by = before.get("status"), after.get("status"), after.get("by")
             if new == JobStatus.PENDING_QC1 and old in ANNO_STATES:
                 if returns:
-                    steps.append({"label": f"Anno làm lại (lần {returns})", "sub": f"Rework {returns} · completed",
-                                  "at": log.created_at, "who": who(by, job.annotator), "state": "done"})
+                    steps.append(
+                        {
+                            "label": f"Anno làm lại (lần {returns})",
+                            "sub": f"Rework {returns} · completed",
+                            "at": log.created_at,
+                            "who": who(by, job.annotator),
+                            "state": "done",
+                        }
+                    )
                 else:
-                    steps.append({"label": "Anno", "sub": "completed", "at": log.created_at, "who": who(by, job.annotator),
-                                  "state": "done"})
+                    steps.append(
+                        {
+                            "label": "Anno",
+                            "sub": "completed",
+                            "at": log.created_at,
+                            "who": who(by, job.annotator),
+                            "state": "done",
+                        }
+                    )
             elif new == JobStatus.PENDING_QC2 and old in QC1_STATES:
-                steps.append({"label": "QC1", "sub": "completed", "at": log.created_at, "who": who(by, job.qc1_reviewer),
-                              "state": "done"})
+                steps.append(
+                    {
+                        "label": "QC1",
+                        "sub": "completed",
+                        "at": log.created_at,
+                        "who": who(by, job.qc1_reviewer),
+                        "state": "done",
+                    }
+                )
             elif new == JobStatus.REWORK:
                 returns += 1
                 stage = "qc1" if old in QC1_STATES else "qc2"
-                steps.append({"label": f"{stage.upper()} trả về", "sub": error_near(stage, log.created_at),
-                              "at": log.created_at, "who": who(by, job.qc1_reviewer if stage == "qc1" else None),
-                              "state": "returned"})
+                steps.append(
+                    {
+                        "label": f"{stage.upper()} trả về",
+                        "sub": error_near(stage, log.created_at),
+                        "at": log.created_at,
+                        "who": who(by, job.qc1_reviewer if stage == "qc1" else None),
+                        "state": "returned",
+                    }
+                )
             elif new == JobStatus.APPROVED:
-                steps.append({"label": "Audit (QC2)", "sub": "completed", "at": log.created_at, "who": who(by), "state": "done"})
+                steps.append(
+                    {"label": "Audit (QC2)", "sub": "completed", "at": log.created_at, "who": who(by), "state": "done"}
+                )
         elif log.action == "qc2.reject":
             returns += 1
             to_qc1 = (log.after or {}).get("to") == "qc1"
             sub = error_near("qc2", log.created_at)
-            steps.append({"label": "QC2 trả về QC1" if to_qc1 else "QC2 trả về",
-                          "sub": (f"{sub} · QC1 kiểm lại" if sub else "QC1 kiểm lại") if to_qc1 else sub,
-                          "at": log.created_at, "who": _brief(log.actor), "state": "returned"})
+            steps.append(
+                {
+                    "label": "QC2 trả về QC1" if to_qc1 else "QC2 trả về",
+                    "sub": (f"{sub} · QC1 kiểm lại" if sub else "QC1 kiểm lại") if to_qc1 else sub,
+                    "at": log.created_at,
+                    "who": _brief(log.actor),
+                    "state": "returned",
+                }
+            )
         elif log.action == "qc2.pass":
-            steps.append({"label": "Audit (QC2)", "sub": "completed", "at": log.created_at, "who": _brief(log.actor),
-                          "state": "done"})
+            steps.append(
+                {
+                    "label": "Audit (QC2)",
+                    "sub": "completed",
+                    "at": log.created_at,
+                    "who": _brief(log.actor),
+                    "state": "done",
+                }
+            )
         elif log.action == "job.deliver":
-            steps.append({"label": "Delivery", "sub": None, "at": log.created_at, "who": _brief(log.actor),
-                          "state": "done"})
+            steps.append(
+                {"label": "Delivery", "sub": None, "at": log.created_at, "who": _brief(log.actor), "state": "done"}
+            )
 
     # Bước đang làm + các bước chưa tới. Bước đang làm ghi lúc người giữ bắt đầu (job sang in progress)
     # và chú thích "Đang làm" / "Chưa bắt đầu".
@@ -210,19 +280,28 @@ def job_steps(job):
             current = {"label": "Giao job", "sub": "Chờ giao người", "who": None}
         else:
             doing = status == JobStatus.ANNOTATING
-            current = {"label": f"Anno làm lại (lần {returns})" if returns else "Anno",
-                       "sub": with_progress(f"Rework {returns}" if returns else None, doing),
-                       "who": _brief(job.annotator), "at": started_at(JobStatus.ANNOTATING) if doing else None}
+            current = {
+                "label": f"Anno làm lại (lần {returns})" if returns else "Anno",
+                "sub": with_progress(f"Rework {returns}" if returns else None, doing),
+                "who": _brief(job.annotator),
+                "at": started_at(JobStatus.ANNOTATING) if doing else None,
+            }
         rest = ["QC1", "Audit (QC2)", "Delivery"]
     elif status in QC1_STATES:
         doing = status == JobStatus.QC1_REVIEWING
-        current = {"label": "QC1", "sub": with_progress(None, doing, "Đang kiểm") if job.qc1_reviewer_id else "Chờ giao QC1",
-                   "who": _brief(job.qc1_reviewer), "at": started_at(JobStatus.QC1_REVIEWING) if doing else None}
+        current = {
+            "label": "QC1",
+            "sub": with_progress(None, doing, "Đang kiểm") if job.qc1_reviewer_id else "Chờ giao QC1",
+            "who": _brief(job.qc1_reviewer),
+            "at": started_at(JobStatus.QC1_REVIEWING) if doing else None,
+        }
         rest = ["Audit (QC2)", "Delivery"]
     elif status == JobStatus.PENDING_QC2:
-        current = {"label": "Audit (QC2)",
-                   "sub": with_progress(None, job.cvat_state == "in progress", "Đang chấm") if sample else "Chờ giao QC2",
-                   "who": _brief(sample.auditor) if sample else None}
+        current = {
+            "label": "Audit (QC2)",
+            "sub": with_progress(None, job.cvat_state == "in progress", "Đang chấm") if sample else "Chờ giao QC2",
+            "who": _brief(sample.auditor) if sample else None,
+        }
         rest = ["Delivery"]
     else:  # APPROVED
         current, rest = {"label": "Delivery", "sub": "Sẵn sàng Deliver", "who": None}, []

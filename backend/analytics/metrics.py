@@ -38,7 +38,9 @@ def filtered_jobs(project, dataset=None, batch=None, team=None):
     if batch:
         jobs = jobs.filter(batch_id=batch)
     if team:
-        jobs = jobs.filter(Q(annotator__team_memberships__team_id=team) | Q(qc1_reviewer__team_memberships__team_id=team))
+        jobs = jobs.filter(
+            Q(annotator__team_memberships__team_id=team) | Q(qc1_reviewer__team_memberships__team_id=team)
+        )
     return jobs.distinct()
 
 
@@ -49,8 +51,10 @@ def status_events(project, job_ids, start, end=None):
     )
     if end:
         logs = logs.filter(created_at__lt=end)
-    return [((log.job_id), (log.before or {}).get("status"), (log.after or {}).get("status"), log.created_at)
-            for log in logs.order_by("created_at", "id")]
+    return [
+        ((log.job_id), (log.before or {}).get("status"), (log.after or {}).get("status"), log.created_at)
+        for log in logs.order_by("created_at", "id")
+    ]
 
 
 def qc1_decisions(events):
@@ -86,7 +90,12 @@ def quality_summary(project, jobs, start, end=None, *, include_fpy_breakdowns=Fa
         "fpy": fpy_agg["job_fpy"]["value"],
         "job_fpy": fpy_agg["job_fpy"],
         "track_fpy": fpy_agg["track_fpy"],
-        "counts": {"qc1_passed": len(passed), "qc1_returned": len(returned), "qc2_judged": judged, "qc2_rejected": s["bad"]},
+        "counts": {
+            "qc1_passed": len(passed),
+            "qc1_returned": len(returned),
+            "qc2_judged": judged,
+            "qc2_rejected": s["bad"],
+        },
     }
     if include_fpy_breakdowns:
         out["by_batch"] = fpy_agg["by_batch"]
@@ -99,7 +108,9 @@ def daily_quality(project, jobs, days):
     start = period_start(days)
     job_ids = list(jobs.values_list("pk", flat=True))
     passed, returned = qc1_decisions(status_events(project, job_ids, start))
-    samples = AuditSample.objects.filter(job_id__in=job_ids, reviewed_at__gte=start).values_list("result", "reviewed_at")
+    samples = AuditSample.objects.filter(job_id__in=job_ids, reviewed_at__gte=start).values_list(
+        "result", "reviewed_at"
+    )
     rows = []
     for offset in range(days):
         day = (start + timedelta(days=offset)).date()
@@ -122,8 +133,9 @@ def error_counts(project, jobs, start):
 
 
 def severity_counts(project, jobs, start):
-    counts = dict(ReviewError.objects.filter(job__in=jobs, created_at__gte=start)
-                  .values_list("severity").annotate(n=Count("id")))
+    counts = dict(
+        ReviewError.objects.filter(job__in=jobs, created_at__gte=start).values_list("severity").annotate(n=Count("id"))
+    )
     return {key: counts.get(key, 0) for key in ("critical", "major", "minor")}
 
 
@@ -131,7 +143,9 @@ def people_quality(project, jobs, start, prev_start):
     """Chất lượng theo người (Anno: tỉ lệ bị trả về; QC1: tỉ lệ bỏ sót), kèm lỗi hay mắc và xu hướng."""
     job_map = {j.pk: j for j in jobs.select_related("annotator", "qc1_reviewer")}
     events = status_events(project, list(job_map), prev_start)
-    errors = ReviewError.objects.filter(job_id__in=list(job_map), created_at__gte=start).select_related("category", "job")
+    errors = ReviewError.objects.filter(job_id__in=list(job_map), created_at__gte=start).select_related(
+        "category", "job"
+    )
 
     def rate_anno(user_id, since, until):
         sub = [e for e in events if since <= e[3] < until and job_map[e[0]].annotator_id == user_id]
@@ -140,8 +154,9 @@ def people_quality(project, jobs, start, prev_start):
         return pct(returned, submitted)
 
     def rate_qc1(user_id, since, until):
-        samples = AuditSample.objects.filter(job__qc1_reviewer_id=user_id, job__project=project,
-                                             reviewed_at__gte=since, reviewed_at__lt=until)
+        samples = AuditSample.objects.filter(
+            job__qc1_reviewer_id=user_id, job__project=project, reviewed_at__gte=since, reviewed_at__lt=until
+        )
         s = samples.aggregate(ok=Count("id", filter=Q(result="pass")), bad=Count("id", filter=Q(result="reject")))
         return pct(s["bad"], s["ok"] + s["bad"])
 
@@ -158,14 +173,26 @@ def people_quality(project, jobs, start, prev_start):
         current, previous = fn(user_id, start, now), fn(user_id, prev_start, start)
         if current is None and previous is None:
             continue
-        mine = [e for e in errors if (e.job.annotator_id == user_id if position == "anno"
-                                      else e.job.qc1_reviewer_id == user_id and e.stage == "qc2")]
+        mine = [
+            e
+            for e in errors
+            if (
+                e.job.annotator_id == user_id
+                if position == "anno"
+                else e.job.qc1_reviewer_id == user_id and e.stage == "qc2"
+            )
+        ]
         top = Counter(e.category.name for e in mine).most_common(1)
         trend = "stable"
         if current is not None and previous is not None and abs(current - previous) >= 0.5:
             trend = "up" if current > previous else "down"
-        rows.append({
-            "user": {"id": user.id, "username": user.username, "full_name": user.get_full_name() or user.username},
-            "position": position, "rate": current or 0, "top_error": top[0][0] if top else None, "trend": trend,
-        })
+        rows.append(
+            {
+                "user": {"id": user.id, "username": user.username, "full_name": user.get_full_name() or user.username},
+                "position": position,
+                "rate": current or 0,
+                "top_error": top[0][0] if top else None,
+                "trend": trend,
+            }
+        )
     return sorted(rows, key=lambda r: (r["position"] != "anno", -r["rate"]))

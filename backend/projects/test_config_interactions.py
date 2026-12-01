@@ -156,7 +156,9 @@ class MainConfigCrossModuleInteractionTests(TestCase):
             400,
         )
         self.assertEqual(
-            self.pm.patch(self.f.url("settings/"), {"notifications": {"overload": {"app": "false"}}}, format="json").status_code,
+            self.pm.patch(
+                self.f.url("settings/"), {"notifications": {"overload": {"app": "false"}}}, format="json"
+            ).status_code,
             400,
         )
 
@@ -240,7 +242,9 @@ class MainConfigCrossModuleInteractionTests(TestCase):
         j1 = self.f.job(status=JobStatus.APPROVED)
         j2 = self.f.job(status=JobStatus.REWORK)
         AuditSample.objects.create(audit=audit, job=j1, frames=[0], result=AuditSample.Result.PASS, auditor=self.f.qc2)
-        AuditSample.objects.create(audit=audit, job=j2, frames=[0], result=AuditSample.Result.REJECT, auditor=self.f.qc2)
+        AuditSample.objects.create(
+            audit=audit, job=j2, frames=[0], result=AuditSample.Result.REJECT, auditor=self.f.qc2
+        )
 
         # 50% rejection rate vs 5% threshold -> fail + audit_fail alert
         self._patch_settings({"audit_fail_error_rate": 5})
@@ -266,8 +270,12 @@ class MainConfigCrossModuleInteractionTests(TestCase):
             project=self.f.project, dataset=self.f.dataset, name="B-NoAutoLock", auto_lock_overdue=False
         )
         five_hours_ago = timezone.now() - timedelta(hours=5)
-        j_in = self.f.job(status=JobStatus.ANNOTATING, batch=opt_in_batch, annotator=self.f.ann1, deadline=five_hours_ago)
-        j_out = self.f.job(status=JobStatus.ANNOTATING, batch=opt_out_batch, annotator=self.f.ann1, deadline=five_hours_ago)
+        j_in = self.f.job(
+            status=JobStatus.ANNOTATING, batch=opt_in_batch, annotator=self.f.ann1, deadline=five_hours_ago
+        )
+        j_out = self.f.job(
+            status=JobStatus.ANNOTATING, batch=opt_out_batch, annotator=self.f.ann1, deadline=five_hours_ago
+        )
 
         # Threshold 6h > 5h overdue -> nothing locked
         self._patch_settings({"auto_lock_after_hours": 6})
@@ -330,7 +338,9 @@ class MainConfigCrossModuleInteractionTests(TestCase):
         self.assertEqual(len(s_task.frames), 6)  # 30% of 20
 
         # Pass closes task-scope audit -> raise-rate reopens and bumps rate +10 to 40%
-        self.assertEqual(self.qc2.post(self.f.url(f"audit-samples/{s_task.id}/pass/"), {}, format="json").status_code, 200)
+        self.assertEqual(
+            self.qc2.post(self.f.url(f"audit-samples/{s_task.id}/pass/"), {}, format="json").status_code, 200
+        )
         audit = Audit.objects.get(pk=audit_id)
         self.assertEqual(audit.status, Audit.Status.COMPLETED)
 
@@ -450,7 +460,9 @@ class MainConfigCrossModuleInteractionTests(TestCase):
             completed_at=timezone.now(),
             created_by=self.f.pm,
         )
-        AuditSample.objects.create(audit=audit, job=job, frames=[0], result=AuditSample.Result.REJECT, auditor=self.f.qc2)
+        AuditSample.objects.create(
+            audit=audit, job=job, frames=[0], result=AuditSample.Result.REJECT, auditor=self.f.qc2
+        )
 
         self.assertIn("ready", {a["kind"] for a in self.pm.get(self.f.url("alerts/")).data})
         deliver_res = self.pm.post(self.f.url("deliveries/"), {"batch": batch.id, "note": "Giao"}, format="json")

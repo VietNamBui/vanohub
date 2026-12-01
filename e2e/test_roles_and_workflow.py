@@ -128,8 +128,7 @@ def test_non_member_project_returns_404_isolation(
     login_as(page, "ann1_demo")
 
     with page.expect_response(
-        lambda resp: resp.url.rstrip("/") == f"{live_stack.api_base}/projects/999999"
-        and resp.request.method == "GET"
+        lambda resp: resp.url.rstrip("/") == f"{live_stack.api_base}/projects/999999" and resp.request.method == "GET"
     ) as resp_info:
         page.goto(f"{live_stack.ui_base}/projects/999999/dashboard", wait_until="networkidle")
 

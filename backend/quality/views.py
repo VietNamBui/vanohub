@@ -31,8 +31,14 @@ from .serializers import (
 )
 
 
-class ErrorCategoryViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.CreateModelMixin,
-                           mixins.UpdateModelMixin, mixins.DestroyModelMixin, viewsets.GenericViewSet):
+class ErrorCategoryViewSet(
+    ProjectScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    mixins.DestroyModelMixin,
+    viewsets.GenericViewSet,
+):
     """Danh mục lỗi (Cấu hình › Danh mục lỗi).
 
     Xoá: lỗi chưa từng được ghi → xoá hẳn; đã có lỗi ghi theo loại này → chỉ ẩn (is_active=false) để giữ lịch sử.
@@ -46,8 +52,9 @@ class ErrorCategoryViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins
         else:
             category.delete()
             action = "error_category.delete"
-        ActivityLog.record(project=self.project, actor=self.request.user, action=action, target=self.project,
-                           note=category.name)
+        ActivityLog.record(
+            project=self.project, actor=self.request.user, action=action, target=self.project, note=category.name
+        )
 
     serializer_class = ErrorCategorySerializer
     required_capabilities = {"list": Cap.VIEW_PROJECT, "*": Cap.MANAGE_QUALITY_CATALOG}
@@ -63,13 +70,15 @@ class ErrorCategoryViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins
 
     def perform_create(self, serializer):
         category = serializer.save(project=self.project)
-        ActivityLog.record(project=self.project, actor=self.request.user, action="error_category.create",
-                           target=category)
+        ActivityLog.record(
+            project=self.project, actor=self.request.user, action="error_category.create", target=category
+        )
 
     def perform_update(self, serializer):
         category = serializer.save()
-        ActivityLog.record(project=self.project, actor=self.request.user, action="error_category.update",
-                           target=category)
+        ActivityLog.record(
+            project=self.project, actor=self.request.user, action="error_category.update", target=category
+        )
 
 
 def _four_eyes_conflicts(job):
@@ -77,16 +86,18 @@ def _four_eyes_conflicts(job):
     return {uid for uid in (job.annotator_id, job.qc1_reviewer_id) if uid}
 
 
-class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
-                   viewsets.GenericViewSet):
+class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     """Đợt audit QC2 (Chất lượng › Audit) — xem quality/qc2.py.
 
     - PM (Cap.MANAGE_AUDITS) thấy mọi đợt, tạo audit, mở lại, tăng % mẫu.
     - QC2 chuyên trách chỉ thấy đợt có lượt được giao cho mình.
     """
 
-    required_capabilities = {"list": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT],
-                             "retrieve": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT], "*": Cap.MANAGE_AUDITS}
+    required_capabilities = {
+        "list": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT],
+        "retrieve": [Cap.MANAGE_AUDITS, Cap.PERFORM_AUDIT],
+        "*": Cap.MANAGE_AUDITS,
+    }
 
     def get_serializer_class(self):
         return AuditDetailSerializer if self.action == "retrieve" else AuditSerializer
@@ -106,16 +117,27 @@ class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
         with transaction.atomic():
             if v["scope"] == Audit.Scope.TASK:
                 for batch in Batch.objects.filter(project=self.project, pk__in=v["tasks"]):
-                    audit = Audit.objects.filter(batch=batch, scope=Audit.Scope.TASK, status=Audit.Status.IN_PROGRESS).first()
+                    audit = Audit.objects.filter(
+                        batch=batch, scope=Audit.Scope.TASK, status=Audit.Status.IN_PROGRESS
+                    ).first()
                     if audit:  # đã có audit Task đang mở → cập nhật % và QC2
                         audit.sampling_rate, audit.auditor = v["rate"], auditor
                         audit.save(update_fields=["sampling_rate", "auditor"])
                     else:
-                        audit = Audit.objects.create(project=self.project, batch=batch, scope=Audit.Scope.TASK,
-                                                     method="random", sampling_rate=v["rate"], seed=0,
-                                                     eligible_count=0, auditor=auditor, created_by=request.user)
+                        audit = Audit.objects.create(
+                            project=self.project,
+                            batch=batch,
+                            scope=Audit.Scope.TASK,
+                            method="random",
+                            sampling_rate=v["rate"],
+                            seed=0,
+                            eligible_count=0,
+                            auditor=auditor,
+                            created_by=request.user,
+                        )
                     for job in batch.jobs.filter(status=JobStatus.PENDING_QC2).exclude(
-                            audit_samples__result=AuditSample.Result.PENDING):
+                        audit_samples__result=AuditSample.Result.PENDING
+                    ):
                         if auditor.pk not in _four_eyes_conflicts(job):
                             ensure_qc2_sample(job, auditor=auditor, actor=request.user, audit=audit)
                             schedule_assignee_push([job.pk])
@@ -129,9 +151,17 @@ class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
                 for job in jobs.select_related("batch"):
                     if auditor.pk in _four_eyes_conflicts(job):
                         raise ValidationError(f"Luật bốn mắt: QC2 đã annotate / QC1 job J-{job.cvat_job_id or job.pk}.")
-                    audit = Audit.objects.create(project=self.project, batch=job.batch, scope=Audit.Scope.JOB,
-                                                 method="random", sampling_rate=v["rate"], seed=0, eligible_count=0,
-                                                 auditor=auditor, created_by=request.user)
+                    audit = Audit.objects.create(
+                        project=self.project,
+                        batch=job.batch,
+                        scope=Audit.Scope.JOB,
+                        method="random",
+                        sampling_rate=v["rate"],
+                        seed=0,
+                        eligible_count=0,
+                        auditor=auditor,
+                        created_by=request.user,
+                    )
                     pending = job.audit_samples.filter(result=AuditSample.Result.PENDING).first()
                     if pending:  # đã giao QC2 trước đó → chuyển sang đợt mới với % frame mới
                         pending.delete()
@@ -139,10 +169,21 @@ class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
                     schedule_assignee_push([job.pk])
                     created.append(audit)
             for audit in created:
-                ActivityLog.record(project=self.project, actor=request.user, action="audit.create", target=audit,
-                                   after={"scope": audit.scope, "rate": audit.sampling_rate, "auditor": auditor.username})
-        return Response(AuditSerializer(self.get_queryset().filter(pk__in=[a.pk for a in created]), many=True,
-                                        context=self.get_serializer_context()).data, status=201)
+                ActivityLog.record(
+                    project=self.project,
+                    actor=request.user,
+                    action="audit.create",
+                    target=audit,
+                    after={"scope": audit.scope, "rate": audit.sampling_rate, "auditor": auditor.username},
+                )
+        return Response(
+            AuditSerializer(
+                self.get_queryset().filter(pk__in=[a.pk for a in created]),
+                many=True,
+                context=self.get_serializer_context(),
+            ).data,
+            status=201,
+        )
 
     @action(detail=True, methods=["post"])
     def reopen(self, request, project_id, pk=None):
@@ -151,7 +192,9 @@ class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
         audit.status, audit.completed_at = Audit.Status.IN_PROGRESS, None
         audit.save(update_fields=["status", "completed_at"])
         ActivityLog.record(project=self.project, actor=request.user, action="audit.reopen", target=audit)
-        return Response(AuditSerializer(self.get_queryset().get(pk=audit.pk), context=self.get_serializer_context()).data)
+        return Response(
+            AuditSerializer(self.get_queryset().get(pk=audit.pk), context=self.get_serializer_context()).data
+        )
 
     @action(detail=True, methods=["post"], url_path="raise-rate")
     def raise_rate(self, request, project_id, pk=None):
@@ -161,17 +204,29 @@ class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
         audit.sampling_rate = min(100, before + 10)
         audit.status, audit.completed_at = Audit.Status.IN_PROGRESS, None
         audit.save(update_fields=["sampling_rate", "status", "completed_at"])
-        ActivityLog.record(project=self.project, actor=request.user, action="audit.raise_rate", target=audit,
-                           before={"rate": before}, after={"rate": audit.sampling_rate})
-        return Response(AuditSerializer(self.get_queryset().get(pk=audit.pk), context=self.get_serializer_context()).data)
+        ActivityLog.record(
+            project=self.project,
+            actor=request.user,
+            action="audit.raise_rate",
+            target=audit,
+            before={"rate": before},
+            after={"rate": audit.sampling_rate},
+        )
+        return Response(
+            AuditSerializer(self.get_queryset().get(pk=audit.pk), context=self.get_serializer_context()).data
+        )
 
     def get_queryset(self):
-        queryset = Audit.objects.filter(project=self.project).select_related(
-            "batch__dataset", "created_by", "auditor", "project").prefetch_related("samples__job").annotate(
-            sample_count=Count("samples"),
-            passed=Count("samples", filter=Q(samples__result=AuditSample.Result.PASS)),
-            rejected=Count("samples", filter=Q(samples__result=AuditSample.Result.REJECT)),
-            pending=Count("samples", filter=Q(samples__result=AuditSample.Result.PENDING)),
+        queryset = (
+            Audit.objects.filter(project=self.project)
+            .select_related("batch__dataset", "created_by", "auditor", "project")
+            .prefetch_related("samples__job")
+            .annotate(
+                sample_count=Count("samples"),
+                passed=Count("samples", filter=Q(samples__result=AuditSample.Result.PASS)),
+                rejected=Count("samples", filter=Q(samples__result=AuditSample.Result.REJECT)),
+                pending=Count("samples", filter=Q(samples__result=AuditSample.Result.PENDING)),
+            )
         )
         if not self.has_cap(Cap.MANAGE_AUDITS):
             queryset = queryset.filter(samples__auditor=self.request.user).distinct()
@@ -189,17 +244,22 @@ class AuditViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
         return queryset.order_by("-created_at")
 
 
-class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
-                         viewsets.GenericViewSet):
+class AuditSampleViewSet(
+    ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin, viewsets.GenericViewSet
+):
     """Thực hiện QC2: Pass / Reject từng job được lấy mẫu."""
 
     serializer_class = AuditSampleSerializer
     required_capabilities = {"assign": Cap.MANAGE_AUDITS, "*": Cap.PERFORM_AUDIT}
 
     def get_queryset(self):
-        queryset = AuditSample.objects.filter(audit__project=self.project).select_related(
-            "audit", "job__annotator", "job__qc1_reviewer", "job__batch", "job__dataset", "auditor", "reviewed_by"
-        ).prefetch_related("errors__category", "errors__reported_by")
+        queryset = (
+            AuditSample.objects.filter(audit__project=self.project)
+            .select_related(
+                "audit", "job__annotator", "job__qc1_reviewer", "job__batch", "job__dataset", "auditor", "reviewed_by"
+            )
+            .prefetch_related("errors__category", "errors__reported_by")
+        )
         p = self.request.query_params
         if not self.has_cap(Cap.MANAGE_AUDITS) or p.get("mine") == "1":
             queryset = queryset.filter(auditor=self.request.user)
@@ -247,8 +307,15 @@ class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.R
             job.save(update_fields=["status", "status_changed_at", "updated_at"])
             push_stage_quietly(job.pk, stage="acceptance", state="completed")
             maybe_close(sample.audit)
-            ActivityLog.record(project=self.project, actor=request.user, action="qc2.pass", target=job, job=job,
-                               before={"status": JobStatus.PENDING_QC2}, after={"status": JobStatus.APPROVED})
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="qc2.pass",
+                target=job,
+                job=job,
+                before={"status": JobStatus.PENDING_QC2},
+                after={"status": JobStatus.APPROVED},
+            )
         return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
 
     @action(detail=True, methods=["post"])
@@ -264,14 +331,22 @@ class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.R
         job = sample.job
         with transaction.atomic():
             self._finish(sample, AuditSample.Result.REJECT, serializer.validated_data["comment"])
-            ReviewError.objects.bulk_create([
-                ReviewError(
-                    job=job, stage=ReviewStage.QC2, rework_round=job.rework_round, audit_sample=sample,
-                    category=e["category"], severity=e.get("severity") or e["category"].severity,
-                    location=e["location"], description=e["description"], reported_by=request.user,
-                )
-                for e in serializer.validated_data["errors"]
-            ])
+            ReviewError.objects.bulk_create(
+                [
+                    ReviewError(
+                        job=job,
+                        stage=ReviewStage.QC2,
+                        rework_round=job.rework_round,
+                        audit_sample=sample,
+                        category=e["category"],
+                        severity=e.get("severity") or e["category"].severity,
+                        location=e["location"],
+                        description=e["description"],
+                        reported_by=request.user,
+                    )
+                    for e in serializer.validated_data["errors"]
+                ]
+            )
             to_qc1 = serializer.validated_data["to"] == "qc1"
             job.status = JobStatus.PENDING_QC1 if to_qc1 else JobStatus.REWORK
             job.rework_round += 1
@@ -286,11 +361,20 @@ class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.R
             schedule_assignee_push([job.pk])  # người giữ job đổi theo bước mới
             maybe_close(sample.audit)
             ActivityLog.record(
-                project=self.project, actor=request.user, action="qc2.reject", target=job, job=job,
+                project=self.project,
+                actor=request.user,
+                action="qc2.reject",
+                target=job,
+                job=job,
                 before={"status": JobStatus.PENDING_QC2},
-                after={"status": job.status, "rework_round": job.rework_round, "to": serializer.validated_data["to"],
-                       "comment": serializer.validated_data["comment"],
-                       "errors": len(serializer.validated_data["errors"]), "escalated": job.is_escalated},
+                after={
+                    "status": job.status,
+                    "rework_round": job.rework_round,
+                    "to": serializer.validated_data["to"],
+                    "comment": serializer.validated_data["comment"],
+                    "errors": len(serializer.validated_data["errors"]),
+                    "escalated": job.is_escalated,
+                },
             )
         return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
 
@@ -301,11 +385,18 @@ class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.R
 
         sample = self.get_object()
         job = sample.job
-        if (sample.result == AuditSample.Result.PENDING and sample.auditor_id == request.user.id
-                and job.status == JobStatus.PENDING_QC2):
+        if (
+            sample.result == AuditSample.Result.PENDING
+            and sample.auditor_id == request.user.id
+            and job.status == JobStatus.PENDING_QC2
+        ):
             with transaction.atomic():
-                start_job(job, job.cvat_stage if job.cvat_stage in ("validation", "acceptance") else "validation",
-                          request.user, "QC2 mở CVAT → bắt đầu chấm (in progress)")
+                start_job(
+                    job,
+                    job.cvat_stage if job.cvat_stage in ("validation", "acceptance") else "validation",
+                    request.user,
+                    "QC2 mở CVAT → bắt đầu chấm (in progress)",
+                )
         return Response({"cvat_state": job.cvat_state, "status": job.status})
 
     @action(detail=True, methods=["post"])
@@ -325,12 +416,17 @@ class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.R
         else:
             category = None
             if v["state"] == "error":
-                category = ErrorCategory.objects.filter(project=self.project, pk=v.get("category"),
-                                                        is_active=True).first()
+                category = ErrorCategory.objects.filter(
+                    project=self.project, pk=v.get("category"), is_active=True
+                ).first()
                 if category is None:
                     raise ValidationError("Chọn danh mục lỗi.")
-            marks[key] = {"state": v["state"], "category": category.pk if category else None,
-                          "category_name": category.name if category else None, "note": v["note"]}
+            marks[key] = {
+                "state": v["state"],
+                "category": category.pk if category else None,
+                "category_name": category.name if category else None,
+                "note": v["note"],
+            }
         sample.frame_marks = marks
         sample.save(update_fields=["frame_marks"])
         return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
@@ -349,8 +445,14 @@ class AuditSampleViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.R
         sample.auditor = auditor
         sample.save(update_fields=["auditor"])
         schedule_assignee_push([sample.job_id])
-        ActivityLog.record(project=self.project, actor=request.user, action="qc2.assign_auditor", target=sample.job,
-                           job=sample.job, after={"auditor": auditor.username, "auditor_id": auditor.pk})
+        ActivityLog.record(
+            project=self.project,
+            actor=request.user,
+            action="qc2.assign_auditor",
+            target=sample.job,
+            job=sample.job,
+            after={"auditor": auditor.username, "auditor_id": auditor.pk},
+        )
         return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
 
 
@@ -374,16 +476,24 @@ class AuditStrategyView(ProjectScopedViewMixin, APIView):
             after = {k: v for k, v in (log.after or {}).items() if k in SAMPLING_FIELDS}
             if after:
                 before = {k: (log.before or {}).get(k) for k in after}
-                history.append({"at": log.created_at, "actor": UserBriefSerializer(log.actor).data if log.actor else None,
-                                "before": before, "after": after})
+                history.append(
+                    {
+                        "at": log.created_at,
+                        "actor": UserBriefSerializer(log.actor).data if log.actor else None,
+                        "before": before,
+                        "after": after,
+                    }
+                )
         samples = AuditSample.objects.filter(audit__project=project)
-        return Response({
-            "sampling_rate": project.sampling_rate,
-            "can_edit": self.has_cap(Cap.MANAGE_SETTINGS),
-            "history": history[:20],
-            "stats": {
-                "pending": samples.filter(result=AuditSample.Result.PENDING).count(),
-                "passed": samples.filter(result=AuditSample.Result.PASS).count(),
-                "rejected": samples.filter(result=AuditSample.Result.REJECT).count(),
-            },
-        })
+        return Response(
+            {
+                "sampling_rate": project.sampling_rate,
+                "can_edit": self.has_cap(Cap.MANAGE_SETTINGS),
+                "history": history[:20],
+                "stats": {
+                    "pending": samples.filter(result=AuditSample.Result.PENDING).count(),
+                    "passed": samples.filter(result=AuditSample.Result.PASS).count(),
+                    "rejected": samples.filter(result=AuditSample.Result.REJECT).count(),
+                },
+            }
+        )

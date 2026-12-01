@@ -118,7 +118,6 @@ def jobs_held_by(user):
         Job.objects.filter(
             Q(annotator=user, status__in=STAGE_STATUSES["annotation"])
             | Q(qc1_reviewer=user, status__in=STAGE_STATUSES["qc1"])
-            | Q(status=JobStatus.PENDING_QC2, audit_samples__auditor=user,
-                audit_samples__audit__status="in_progress")
+            | Q(status=JobStatus.PENDING_QC2, audit_samples__auditor=user, audit_samples__audit__status="in_progress")
         ).values("pk")
     ).distinct()

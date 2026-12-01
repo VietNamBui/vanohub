@@ -63,6 +63,10 @@ def qc1_errors(project, annotator, since):
     """Issue tính là lỗi của `annotator` từ `since`: người viết có vai trò QC1 trong organization và không phải
     chính Anno đó (ĐỀ XUẤT)."""
     qc1 = RoleAssignment.objects.filter(project=project, role=Role.QC1).values("user")
-    return (CvatIssue.objects.filter(job__project=project, annotator=annotator, created_at__gte=since, owner__in=qc1,
-                                     is_auto_qc=False)
-            .exclude(owner=annotator).select_related("job"))
+    return (
+        CvatIssue.objects.filter(
+            job__project=project, annotator=annotator, created_at__gte=since, owner__in=qc1, is_auto_qc=False
+        )
+        .exclude(owner=annotator)
+        .select_related("job")
+    )

@@ -79,8 +79,9 @@ class Job(models.Model):
     # Anno tự bật / tắt cho từng job. Bật: khi Anno chuyển completed trên CVAT, VanoHub chưa giao QC1 mà gửi job
     # qua tool; có lỗi / cảnh báo → trả lại Anno, sạch → mới giao QC1.
     auto_qc_enabled = models.BooleanField(default=False)
-    auto_qc_state = models.CharField(max_length=10, blank=True,
-                                     help_text="'' | running | issues | passed | skipped | failed")
+    auto_qc_state = models.CharField(
+        max_length=10, blank=True, help_text="'' | running | issues | passed | skipped | failed"
+    )
     auto_qc_runs = models.PositiveSmallIntegerField(default=0)
     auto_qc_errors = models.PositiveIntegerField(default=0)
     auto_qc_warnings = models.PositiveIntegerField(default=0)
@@ -150,8 +151,13 @@ class AnnotationSubmission(models.Model):
         BACKFILL = "backfill", "Bổ sung từ dữ liệu cũ"
 
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="submissions")
-    annotator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                  related_name="annotation_submissions")
+    annotator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="annotation_submissions",
+    )
     round = models.PositiveSmallIntegerField(default=0, help_text="0 = nộp lần đầu; n = nộp lại sau lần trả về thứ n")
     submitted_at = models.DateTimeField(help_text="Giờ nộp thật (theo CVAT)")
     detected_at = models.DateTimeField(auto_now_add=True, help_text="Lúc VanoHub ghi nhận")
@@ -184,8 +190,9 @@ class ObjectCountLog(models.Model):
         BACKFILL = "backfill", "Bổ sung từ dữ liệu cũ"
 
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="object_logs")
-    annotator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                  related_name="object_logs")
+    annotator = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="object_logs"
+    )
     counted_at = models.DateTimeField(help_text="Thời điểm có số object này (giờ lưu trên CVAT)")
     object_count = models.PositiveIntegerField()
     kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.WORK)
@@ -209,11 +216,23 @@ class CvatIssue(models.Model):
     job = models.ForeignKey(Job, on_delete=models.CASCADE, related_name="cvat_issues")
     cvat_issue_id = models.PositiveIntegerField(unique=True)
     frame = models.PositiveIntegerField(default=0)
-    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                              related_name="cvat_issues_written", help_text="Người viết issue (đã liên kết CVAT)")
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cvat_issues_written",
+        help_text="Người viết issue (đã liên kết CVAT)",
+    )
     owner_cvat_id = models.PositiveIntegerField(null=True, blank=True)
-    annotator = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                  related_name="cvat_issues_received", help_text="Anno giữ job khi issue được ghi")
+    annotator = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cvat_issues_received",
+        help_text="Anno giữ job khi issue được ghi",
+    )
     message = models.TextField(blank=True, help_text="Comment đầu tiên của issue")
     resolved = models.BooleanField(default=False)
     is_auto_qc = models.BooleanField(default=False, help_text="Do tool Auto QC (tài khoản bot) ghi — chỉ Anno thấy")

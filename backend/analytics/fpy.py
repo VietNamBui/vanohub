@@ -103,7 +103,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
     for tid_str, spans in raw_tracks.items():
         try:
             tid = int(tid_str)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         active = _expand_spans(spans)
         if active:
@@ -111,7 +111,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
     for sid_str, spans in raw_shapes.items():
         try:
             sid = int(sid_str)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         active = _expand_spans(spans)
         if active:
@@ -160,7 +160,9 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
 
     t_pass = t_edge = t_fail = 0
     track_rows: list[dict[str, Any]] = []
-    for (kind, obj_id), active_frames in sorted(entities.items(), key=lambda kv: (0 if kv[0][0] == "track" else 1, kv[0][1])):
+    for (kind, obj_id), active_frames in sorted(
+        entities.items(), key=lambda kv: (0 if kv[0][0] == "track" else 1, kv[0][1])
+    ):
         f_total = len(active_frames)
         f_fail_set = fail_frames_by_entity[(kind, obj_id)]
         f_edge_only_set = edge_frames_by_entity[(kind, obj_id)] - f_fail_set
@@ -178,21 +180,23 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
             status = "pass"
             t_pass += 1
 
-        track_rows.append({
-            "kind": kind,
-            "track_id": obj_id if kind == "track" else None,
-            "shape_id": obj_id if kind == "shape" else None,
-            "object_id": obj_id,
-            "status": status,
-            "active_frames": f_total,
-            "pass_frames": f_pass,
-            "edge_frames": f_edge,
-            "fail_frames": f_fail,
-            "fpy": _pct(f_pass, f_total),
-            "edge_deviance": _pct(f_edge, f_total),
-            "fail_rate": _pct(f_fail, f_total),
-            "pass_plus_edge": _pct(f_pass + f_edge, f_total),
-        })
+        track_rows.append(
+            {
+                "kind": kind,
+                "track_id": obj_id if kind == "track" else None,
+                "shape_id": obj_id if kind == "shape" else None,
+                "object_id": obj_id,
+                "status": status,
+                "active_frames": f_total,
+                "pass_frames": f_pass,
+                "edge_frames": f_edge,
+                "fail_frames": f_fail,
+                "fpy": _pct(f_pass, f_total),
+                "edge_deviance": _pct(f_edge, f_total),
+                "fail_rate": _pct(f_fail, f_total),
+                "pass_plus_edge": _pct(f_pass + f_edge, f_total),
+            }
+        )
 
     t_r0 = len(entities)
     t_missing = len(missing_issue_ids) + missing_fallback
@@ -250,10 +254,7 @@ def _is_job_edge_only_reject(job: Job) -> bool:
     if not issues:
         return False
     return all(
-        isinstance(iss, dict)
-        and not iss.get("is_missing_object")
-        and iss.get("verdict") == "edge"
-        for iss in issues
+        isinstance(iss, dict) and not iss.get("is_missing_object") and iss.get("verdict") == "edge" for iss in issues
     )
 
 
@@ -337,7 +338,9 @@ def aggregate_fpy(
     batch_acc: dict[int, dict[str, Any]] = {}
     dataset_acc: dict[int, dict[str, Any]] = {}
 
-    def _bucket(store: dict[int, dict[str, Any]], key: int, name: str, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _bucket(
+        store: dict[int, dict[str, Any]], key: int, name: str, extra: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         b = store.get(key)
         if b is None:
             b = {
@@ -415,6 +418,7 @@ def aggregate_fpy(
     }
 
     if include_breakdowns:
+
         def _serialize_groups(store: dict[int, dict[str, Any]], include_dataset: bool) -> list[dict[str, Any]]:
             rows: list[dict[str, Any]] = []
             for item in sorted(store.values(), key=lambda x: (x.get("dataset_name", ""), x["name"])):

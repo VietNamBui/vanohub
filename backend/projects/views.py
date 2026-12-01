@@ -78,6 +78,7 @@ class ProjectSettingsView(ProjectScopedViewMixin, APIView):
         if new_name and new_name != self.project.name and self.project.cvat_org_id:
             # Tên organization lấy từ CVAT → đổi trên CVAT trước, không thì lần đồng bộ sau sẽ ghi đè.
             from cvat_integration.client import CvatClient
+
             try:
                 CvatClient().update_organization(self.project.cvat_org_id, name=new_name)
             except CvatError as exc:
@@ -85,8 +86,14 @@ class ProjectSettingsView(ProjectScopedViewMixin, APIView):
         serializer.save()
         changed = {k: v for k, v in serializer.data.items() if before.get(k) != v}
         if changed:
-            ActivityLog.record(project=self.project, actor=request.user, action="project.settings",
-                               target=self.project, before={k: before[k] for k in changed}, after=changed)
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="project.settings",
+                target=self.project,
+                before={k: before[k] for k in changed},
+                after=changed,
+            )
         return Response(serializer.data)
 
 
@@ -117,21 +124,31 @@ class ProjectMembersView(ProjectScopedViewMixin, APIView):
             )
             password = credentials.set_initial_password(user)
             user.save()
-            RoleAssignment.objects.bulk_create([
-                RoleAssignment(user=user, role=role, project=self.project, granted_by=request.user)
-                for role in data["roles"]
-            ])
+            RoleAssignment.objects.bulk_create(
+                [
+                    RoleAssignment(user=user, role=role, project=self.project, granted_by=request.user)
+                    for role in data["roles"]
+                ]
+            )
             if team:
                 TeamMember.objects.create(team=team, user=user)
-            ActivityLog.record(project=self.project, actor=request.user, action="member.create", target=user,
-                               after={"roles": data["roles"], "team": team.name if team else None})
-        return Response({
-            "user": UserBriefSerializer(user).data,
-            "username": user.username,
-            "password": password,
-            "roles": sorted(expand_roles(data["roles"])),
-            "team": {"id": team.id, "name": team.name} if team else None,
-        }, status=status.HTTP_201_CREATED)
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="member.create",
+                target=user,
+                after={"roles": data["roles"], "team": team.name if team else None},
+            )
+        return Response(
+            {
+                "user": UserBriefSerializer(user).data,
+                "username": user.username,
+                "password": password,
+                "roles": sorted(expand_roles(data["roles"])),
+                "team": {"id": team.id, "name": team.name} if team else None,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
     def _add_existing(self, request):
         serializer = AddExistingMemberSerializer(data=request.data, context={"project": self.project})
@@ -139,15 +156,22 @@ class ProjectMembersView(ProjectScopedViewMixin, APIView):
         data = serializer.validated_data
         user, team = data["user"], data.get("team")
         with transaction.atomic():
-            RoleAssignment.objects.bulk_create([
-                RoleAssignment(user=user, role=role, project=self.project, granted_by=request.user)
-                for role in data["roles"]
-            ])
+            RoleAssignment.objects.bulk_create(
+                [
+                    RoleAssignment(user=user, role=role, project=self.project, granted_by=request.user)
+                    for role in data["roles"]
+                ]
+            )
             if team:
                 TeamMember.objects.filter(user=user, team__project=self.project).delete()
                 TeamMember.objects.create(team=team, user=user)
-            ActivityLog.record(project=self.project, actor=request.user, action="member.add", target=user,
-                               after={"roles": data["roles"], "team": team.name if team else None})
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="member.add",
+                target=user,
+                after={"roles": data["roles"], "team": team.name if team else None},
+            )
         row = _member_row(self.project, user.pk)
         # Thêm luôn vào CVAT organization tương ứng (nếu người này đã liên kết CVAT) để họ thấy job trên CVAT.
         row["cvat_membership"] = ensure_org_members(self.project, [user])
@@ -179,22 +203,24 @@ def member_rows(project, role=None, user_ids=None):
         output = today.get(uid, {"anno": 0, "qc1": 0, "qc2": 0})
         position = production.primary_position(direct)
         account = getattr(user, "cvat_account", None)
-        data.append({
-            "user": UserBriefSerializer(user).data,
-            "email": user.email,
-            "roles": sorted(expand_roles(direct)),
-            "direct_roles": sorted(direct),
-            "team": teams.get(uid),
-            "status": production.member_status(user, user_held["total"], project, now),
-            "last_seen_at": user.last_seen_at,
-            "held": user_held,
-            "active_jobs": user_held["total"],
-            "today": output,
-            "kpi": production.kpi_line(position, output, targets),
-            "cvat_linked": account is not None,
-            "cvat_username": account.cvat_username if account else None,
-            "has_initial_password": bool(user.initial_password_encrypted),
-        })
+        data.append(
+            {
+                "user": UserBriefSerializer(user).data,
+                "email": user.email,
+                "roles": sorted(expand_roles(direct)),
+                "direct_roles": sorted(direct),
+                "team": teams.get(uid),
+                "status": production.member_status(user, user_held["total"], project, now),
+                "last_seen_at": user.last_seen_at,
+                "held": user_held,
+                "active_jobs": user_held["total"],
+                "today": output,
+                "kpi": production.kpi_line(position, output, targets),
+                "cvat_linked": account is not None,
+                "cvat_username": account.cvat_username if account else None,
+                "has_initial_password": bool(user.initial_password_encrypted),
+            }
+        )
     if role:
         data = [m for m in data if role in m["roles"]]
     return data
@@ -236,10 +262,12 @@ class ProjectMemberDetailView(ProjectScopedViewMixin, APIView):
                     if reason:
                         raise ValidationError({"roles": f"Không gỡ được {Role(role).label}: {reason}"})
                 RoleAssignment.objects.filter(project=project, user=user, role__in=removed).delete()
-                RoleAssignment.objects.bulk_create([
-                    RoleAssignment(user=user, role=role, project=project, granted_by=request.user)
-                    for role in wanted - current
-                ])
+                RoleAssignment.objects.bulk_create(
+                    [
+                        RoleAssignment(user=user, role=role, project=project, granted_by=request.user)
+                        for role in wanted - current
+                    ]
+                )
             if "team" in request.data:
                 team_id = request.data.get("team")
                 team = None
@@ -247,18 +275,29 @@ class ProjectMemberDetailView(ProjectScopedViewMixin, APIView):
                     team = Team.objects.filter(pk=team_id, project=project).first()
                     if team is None:
                         raise ValidationError({"team": "Team không thuộc organization này."})
-                current_team = TeamMember.objects.filter(user=user, team__project=project).select_related("team").first()
+                current_team = (
+                    TeamMember.objects.filter(user=user, team__project=project).select_related("team").first()
+                )
                 if team and current_team and current_team.team_id != team.id:
                     # Chốt 2026-11-28: mỗi người một team; muốn sang team khác phải rời team hiện tại trước.
-                    raise ValidationError({"team": f"{user.get_full_name() or user.username} đang ở {current_team.team.name}. "
-                                                   f"Gỡ khỏi {current_team.team.name} trước rồi mới thêm vào team khác."})
+                    raise ValidationError(
+                        {
+                            "team": f"{user.get_full_name() or user.username} đang ở {current_team.team.name}. "
+                            f"Gỡ khỏi {current_team.team.name} trước rồi mới thêm vào team khác."
+                        }
+                    )
                 if team is None:
                     TeamMember.objects.filter(user=user, team__project=project).delete()
                 elif not current_team:
                     TeamMember.objects.create(team=team, user=user)
-            ActivityLog.record(project=project, actor=request.user, action="member.update", target=user,
-                               before={"roles": sorted(current)},
-                               after={"roles": request.data.get("roles"), "team": request.data.get("team")})
+            ActivityLog.record(
+                project=project,
+                actor=request.user,
+                action="member.update",
+                target=user,
+                before={"roles": sorted(current)},
+                after={"roles": request.data.get("roles"), "team": request.data.get("team")},
+            )
         return Response(_member_row(project, user.pk))
 
     def delete(self, request, project_id, user_id):
@@ -272,8 +311,13 @@ class ProjectMemberDetailView(ProjectScopedViewMixin, APIView):
             released = release_member_jobs(project, user)
             RoleAssignment.objects.filter(project=project, user=user).delete()
             TeamMember.objects.filter(user=user, team__project=project).delete()
-            ActivityLog.record(project=project, actor=request.user, action="member.remove", target=user,
-                               after={"released_jobs": len(released)})
+            ActivityLog.record(
+                project=project,
+                actor=request.user,
+                action="member.remove",
+                target=user,
+                after={"released_jobs": len(released)},
+            )
             schedule_assignee_push(released)
         return Response({"released_jobs": len(released)})
 
@@ -308,12 +352,15 @@ class RemindCvatLinkView(ProjectScopedViewMixin, APIView):
         link = f"{settings.FRONTEND_URL.rstrip('/')}/projects/{self.project.id}/settings?tab=cvat"
         send_mail(
             subject=f"[VanoHub] Liên kết tài khoản CVAT — {self.project.name}",
-            message=(f"Chào {user.get_full_name() or user.username},\n\n"
-                     f"PM {request.user.get_full_name() or request.user.username} nhắc bạn liên kết tài khoản CVAT "
-                     f"để nhận job trong organization {self.project.name}.\n\n"
-                     f"Mở {link} → Cài đặt → Liên kết CVAT, dán Access Token tạo trong CVAT "
-                     f"(Profile → Security → Create API Token).\n"),
-            from_email=None, recipient_list=[user.email],
+            message=(
+                f"Chào {user.get_full_name() or user.username},\n\n"
+                f"PM {request.user.get_full_name() or request.user.username} nhắc bạn liên kết tài khoản CVAT "
+                f"để nhận job trong organization {self.project.name}.\n\n"
+                f"Mở {link} → Cài đặt → Liên kết CVAT, dán Access Token tạo trong CVAT "
+                f"(Profile → Security → Create API Token).\n"
+            ),
+            from_email=None,
+            recipient_list=[user.email],
         )
         ActivityLog.record(project=self.project, actor=request.user, action="member.remind_cvat", target=user)
         return Response({"sent_to": user.email})
@@ -333,13 +380,19 @@ class UserSearchView(ProjectScopedViewMixin, APIView):
         members = set(RoleAssignment.objects.filter(project=self.project).values_list("user_id", flat=True))
         users = User.objects.filter(is_active=True, is_superuser=False)
         if term:
-            users = users.filter(Q(username__icontains=term) | Q(email__icontains=term)
-                                 | Q(first_name__icontains=term) | Q(last_name__icontains=term))
+            users = users.filter(
+                Q(username__icontains=term)
+                | Q(email__icontains=term)
+                | Q(first_name__icontains=term)
+                | Q(last_name__icontains=term)
+            )
         # Trả đủ danh sách (hộp chọn tự cuộn); chỉ chặn trần để tránh payload quá lớn.
-        return Response([
-            {**UserBriefSerializer(u).data, "email": u.email, "is_member": u.pk in members}
-            for u in users.order_by("username")[:USER_SEARCH_LIMIT]
-        ])
+        return Response(
+            [
+                {**UserBriefSerializer(u).data, "email": u.email, "is_member": u.pk in members}
+                for u in users.order_by("username")[:USER_SEARCH_LIMIT]
+            ]
+        )
 
 
 # PM gán / gỡ được các vai trò trong organization, trừ PM (PM lấy từ Owner / Maintainer của CVAT organization).
@@ -363,8 +416,9 @@ class ProjectMemberRolesView(ProjectScopedViewMixin, APIView):
         if role in expand_roles(current):
             raise ValidationError({"role": "Người này đã có vai trò này."})
         assignment = RoleAssignment.objects.create(project=project, user_id=user_id, role=role)
-        ActivityLog.record(project=project, actor=request.user, action="member.add_role", target=assignment.user,
-                           after={"role": role})
+        ActivityLog.record(
+            project=project, actor=request.user, action="member.add_role", target=assignment.user, after={"role": role}
+        )
         return Response(_roles_payload(user_id, current | {role}), status=status.HTTP_201_CREATED)
 
 
@@ -374,14 +428,22 @@ def _roles_payload(user_id, direct):
 
 def _role_removal_blocker(project, user, role):
     """Lý do KHÔNG được gỡ vai trò (None = gỡ được). ĐỀ XUẤT, chưa chốt — tránh để job / team mồ côi."""
-    if role == Role.QC1 and Job.objects.filter(
-            project=project, qc1_reviewer=user, status__in=STAGE_STATUSES["qc1"]).exists():
+    if (
+        role == Role.QC1
+        and Job.objects.filter(project=project, qc1_reviewer=user, status__in=STAGE_STATUSES["qc1"]).exists()
+    ):
         return "Đang giữ job ở bước QC1 — giao lại các job đó trước."
-    if role == Role.ANNOTATOR and Job.objects.filter(
-            project=project, annotator=user, status__in=STAGE_STATUSES["annotation"]).exists():
+    if (
+        role == Role.ANNOTATOR
+        and Job.objects.filter(project=project, annotator=user, status__in=STAGE_STATUSES["annotation"]).exists()
+    ):
         return "Đang giữ job đang annotate / rework — giao lại các job đó trước."
-    if role == Role.QC2 and AuditSample.objects.filter(
-            audit__project=project, audit__status="in_progress", auditor=user, result=AuditSample.Result.PENDING).exists():
+    if (
+        role == Role.QC2
+        and AuditSample.objects.filter(
+            audit__project=project, audit__status="in_progress", auditor=user, result=AuditSample.Result.PENDING
+        ).exists()
+    ):
         return "Đang được phân audit mẫu QC2 chưa xong — phân lại mẫu trước."
     return None
 
@@ -417,15 +479,17 @@ class ProjectMemberRoleDetailView(ProjectScopedViewMixin, APIView):
         if reason:
             raise ValidationError(reason)
         assignments.filter(role=role).delete()
-        ActivityLog.record(project=project, actor=request.user, action="member.remove_role", target=user,
-                           before={"role": role})
+        ActivityLog.record(
+            project=project, actor=request.user, action="member.remove_role", target=user, before={"role": role}
+        )
         return Response(_roles_payload(user_id, current - {role}))
 
 
 class AddExistingMemberSerializer(serializers.Serializer):
     user = serializers.PrimaryKeyRelatedField(queryset=User.objects.filter(is_active=True))
     roles = serializers.ListField(
-        child=serializers.ChoiceField(choices=GRANTABLE_ROLES), allow_empty=False,
+        child=serializers.ChoiceField(choices=GRANTABLE_ROLES),
+        allow_empty=False,
         error_messages={"empty": "Chọn ít nhất một vị trí."},
     )
     team = serializers.PrimaryKeyRelatedField(queryset=Team.objects.all(), required=False, allow_null=True)
@@ -447,12 +511,15 @@ class AddExistingMemberSerializer(serializers.Serializer):
 class CreateMemberSerializer(serializers.Serializer):
     full_name = serializers.CharField(max_length=150)
     username = serializers.RegexField(
-        r"^[A-Za-z0-9_.-]{3,150}$", required=False, allow_blank=True,
+        r"^[A-Za-z0-9_.-]{3,150}$",
+        required=False,
+        allow_blank=True,
         error_messages={"invalid": "Chỉ gồm chữ không dấu, số và . _ - (ít nhất 3 ký tự)."},
     )
     email = serializers.EmailField(required=False, allow_blank=True)
     roles = serializers.ListField(
-        child=serializers.ChoiceField(choices=GRANTABLE_ROLES), allow_empty=False,
+        child=serializers.ChoiceField(choices=GRANTABLE_ROLES),
+        allow_empty=False,
         error_messages={"empty": "Chọn ít nhất một vai trò."},
     )
     team = serializers.PrimaryKeyRelatedField(queryset=Team.objects.all(), required=False, allow_null=True)
@@ -529,10 +596,12 @@ class PermissionMatrixView(ProjectScopedViewMixin, APIView):
 
     def get(self, request, project_id):
         self.get_project()
-        return Response({
-            "capabilities": {cap: sorted(roles) for cap, roles in CAPABILITY_ROLES.items()},
-            "implied_roles": {Role.PROJECT_MANAGER: [Role.QC2]},
-        })
+        return Response(
+            {
+                "capabilities": {cap: sorted(roles) for cap, roles in CAPABILITY_ROLES.items()},
+                "implied_roles": {Role.PROJECT_MANAGER: [Role.QC2]},
+            }
+        )
 
 
 def _set_status(obj, new_status, *, project, actor, action):
@@ -543,13 +612,19 @@ def _set_status(obj, new_status, *, project, actor, action):
         raise ValidationError(f"Đối tượng đã ở trạng thái {new_status}.")
     obj.status = new_status
     obj.save(update_fields=["status"])
-    ActivityLog.record(project=project, actor=actor, action=action, target=obj,
-                       before={"status": before}, after={"status": new_status})
+    ActivityLog.record(
+        project=project, actor=actor, action=action, target=obj, before={"status": before}, after={"status": new_status}
+    )
 
 
-class DatasetViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
-                     mixins.UpdateModelMixin, viewsets.GenericViewSet):
-    """"Project" (CVAT project) của organization. Không tạo trên VanoHub: tạo trên CVAT rồi đồng bộ về."""
+class DatasetViewSet(
+    ProjectScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """ "Project" (CVAT project) của organization. Không tạo trên VanoHub: tạo trên CVAT rồi đồng bộ về."""
 
     serializer_class = DatasetSerializer
     required_capabilities = {"list": Cap.VIEW_JOBS, "retrieve": Cap.VIEW_JOBS, "*": Cap.MANAGE_DATA}
@@ -559,12 +634,18 @@ class DatasetViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retri
         return super().list(request, *args, **kwargs)
 
     def get_queryset(self):
-        queryset = Dataset.objects.filter(project=self.project).annotate(
-            task_count=Count("batches", distinct=True),
-            job_count=Count("jobs", distinct=True),
-            done_count=Count("jobs", filter=Q(jobs__status__in=[JobStatus.APPROVED, JobStatus.DELIVERED]), distinct=True),
-            delivered_count=Count("jobs", filter=Q(jobs__status=JobStatus.DELIVERED), distinct=True),
-        ).order_by("deadline", "name")
+        queryset = (
+            Dataset.objects.filter(project=self.project)
+            .annotate(
+                task_count=Count("batches", distinct=True),
+                job_count=Count("jobs", distinct=True),
+                done_count=Count(
+                    "jobs", filter=Q(jobs__status__in=[JobStatus.APPROVED, JobStatus.DELIVERED]), distinct=True
+                ),
+                delivered_count=Count("jobs", filter=Q(jobs__status=JobStatus.DELIVERED), distinct=True),
+            )
+            .order_by("deadline", "name")
+        )
         status_filter = self.request.query_params.get("status")
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -608,8 +689,9 @@ class ProjectCvatSyncView(ProjectScopedViewMixin, APIView):
 
     def post(self, request, project_id):
         try:
-            result = sync_organization(self.project, request.user,
-                                       count_objects=bool(request.data.get("count_objects")))
+            result = sync_organization(
+                self.project, request.user, count_objects=bool(request.data.get("count_objects"))
+            )
         except CvatError as exc:
             return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(result)
@@ -661,12 +743,21 @@ class ProjectMyCvatSyncView(ProjectScopedViewMixin, APIView):
         return Response({"batches": len(batches), "updated": updated, "total": total, "missing": missing})
 
 
-class BatchViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveModelMixin,
-                   mixins.UpdateModelMixin, viewsets.GenericViewSet):
-    """"Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT. PM đặt team, ngày giao, hạn, tự khoá job quá hạn."""
+class BatchViewSet(
+    ProjectScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.RetrieveModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
+    """ "Task" (CVAT task). Không tạo trên VanoHub — đồng bộ từ CVAT. PM đặt team, ngày giao, hạn, tự khoá job quá hạn."""
 
     serializer_class = BatchSerializer
-    required_capabilities = {"list": [Cap.VIEW_JOBS, Cap.MANAGE_AUDITS], "retrieve": Cap.VIEW_JOBS, "*": Cap.MANAGE_DATA}
+    required_capabilities = {
+        "list": [Cap.VIEW_JOBS, Cap.MANAGE_AUDITS],
+        "retrieve": Cap.VIEW_JOBS,
+        "*": Cap.MANAGE_DATA,
+    }
 
     def list(self, request, *args, **kwargs):
         sync_if_stale(self.project, request.user)
@@ -682,8 +773,9 @@ class BatchViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
                 done_count=Count("jobs", filter=Q(jobs__status__in=done)),
                 pending_qc2_count=Count("jobs", filter=Q(jobs__status=JobStatus.PENDING_QC2)),
                 escalated_count=Count("jobs", filter=Q(jobs__is_escalated=True)),
-                overdue_count=Count("jobs", filter=Q(jobs__deadline__lt=timezone.now(),
-                                                     jobs__status__in=OPEN_STATUSES)),
+                overdue_count=Count(
+                    "jobs", filter=Q(jobs__deadline__lt=timezone.now(), jobs__status__in=OPEN_STATUSES)
+                ),
                 in_progress_count=Count("jobs", filter=Q(jobs__status__in=OPEN_STATUSES)),
             )
             .order_by("deadline", "dataset__name", "name")
@@ -713,13 +805,23 @@ class BatchViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
             # Deadline đặt theo task → job của task nhận theo (job đã xong thì không đổi).
             batch.jobs.exclude(status__in=[JobStatus.APPROVED, JobStatus.DELIVERED]).update(deadline=batch.deadline)
         if batch.team_id != (before_team and before_team.id):
-            ActivityLog.record(project=self.project, actor=self.request.user, action="batch.assign_team", target=batch,
-                               before={"team": before_team and before_team.name},
-                               after={"team": batch.team and batch.team.name})
+            ActivityLog.record(
+                project=self.project,
+                actor=self.request.user,
+                action="batch.assign_team",
+                target=batch,
+                before={"team": before_team and before_team.name},
+                after={"team": batch.team and batch.team.name},
+            )
         if batch.deadline != before_deadline:
-            ActivityLog.record(project=self.project, actor=self.request.user, action="batch.deadline", target=batch,
-                               before={"deadline": before_deadline and before_deadline.isoformat()},
-                               after={"deadline": batch.deadline and batch.deadline.isoformat()})
+            ActivityLog.record(
+                project=self.project,
+                actor=self.request.user,
+                action="batch.deadline",
+                target=batch,
+                before={"deadline": before_deadline and before_deadline.isoformat()},
+                after={"deadline": batch.deadline and batch.deadline.isoformat()},
+            )
 
     @action(detail=True, methods=["post"])
     def lock(self, request, project_id, pk=None):
@@ -728,12 +830,19 @@ class BatchViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Retriev
 
     @action(detail=True, methods=["post"])
     def unlock(self, request, project_id, pk=None):
-        _set_status(self.get_object(), DataStatus.ACTIVE, project=self.project, actor=request.user, action="batch.unlock")
+        _set_status(
+            self.get_object(), DataStatus.ACTIVE, project=self.project, actor=request.user, action="batch.unlock"
+        )
         return Response(self.get_serializer(self.get_object()).data)
 
 
-class DeliveryViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.CreateModelMixin,
-                      mixins.UpdateModelMixin, viewsets.GenericViewSet):
+class DeliveryViewSet(
+    ProjectScopedViewMixin,
+    mixins.ListModelMixin,
+    mixins.CreateModelMixin,
+    mixins.UpdateModelMixin,
+    viewsets.GenericViewSet,
+):
     """Bàn giao theo batch. Điều kiện (ĐỀ XUẤT, L4 bỏ qua): mọi job của batch đã ở trạng thái Đã duyệt."""
 
     serializer_class = DeliverySerializer
@@ -754,14 +863,19 @@ class DeliveryViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Crea
                 open_audits=Count("audits", filter=Q(audits__status="in_progress"), distinct=True),
             )
         )
-        return Response([
-            {
-                "batch": b.id, "batch_name": b.name,
-                "job_count": b.job_count, "approved_count": b.approved_count, "open_audits": b.open_audits,
-                "ready": b.job_count > 0 and b.approved_count == b.job_count and b.open_audits == 0,
-            }
-            for b in batches
-        ])
+        return Response(
+            [
+                {
+                    "batch": b.id,
+                    "batch_name": b.name,
+                    "job_count": b.job_count,
+                    "approved_count": b.approved_count,
+                    "open_audits": b.open_audits,
+                    "ready": b.job_count > 0 and b.approved_count == b.job_count and b.open_audits == 0,
+                }
+                for b in batches
+            ]
+        )
 
     def perform_create(self, serializer):
         batch = serializer.validated_data["batch"]
@@ -779,8 +893,13 @@ class DeliveryViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Crea
             batch.save(update_fields=["status"])
             # Bàn giao xong → chốt các đợt QC2 của task.
             batch.audits.filter(status="in_progress").update(status="completed", completed_at=timezone.now())
-            ActivityLog.record(project=self.project, actor=self.request.user, action="batch.deliver", target=batch,
-                               after={"delivery": delivery.id, "jobs": jobs.count()})
+            ActivityLog.record(
+                project=self.project,
+                actor=self.request.user,
+                action="batch.deliver",
+                target=batch,
+                after={"delivery": delivery.id, "jobs": jobs.count()},
+            )
 
     def perform_update(self, serializer):
         # Sau khi bàn giao chỉ cho sửa ghi chú và phản hồi khách hàng.
@@ -810,8 +929,9 @@ class ActivityLogViewSet(ProjectScopedViewMixin, viewsets.ReadOnlyModelViewSet):
         return queryset
 
 
-class AnnouncementViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.CreateModelMixin,
-                          viewsets.GenericViewSet):
+class AnnouncementViewSet(
+    ProjectScopedViewMixin, mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet
+):
     """PM gửi thông báo; mọi người trong dự án đọc thông báo dành cho vai trò/team của mình."""
 
     serializer_class = AnnouncementSerializer
@@ -825,21 +945,28 @@ class AnnouncementViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.
         my_roles = expand_roles(
             RoleAssignment.objects.filter(user=user, project=self.project).values_list("role", flat=True)
         )
-        my_team_ids = set(TeamMember.objects.filter(user=user, team__project=self.project).values_list("team_id", flat=True))
+        my_team_ids = set(
+            TeamMember.objects.filter(user=user, team__project=self.project).values_list("team_id", flat=True)
+        )
         return [
-            a for a in queryset
+            a
+            for a in queryset
             if (not a.target_roles or set(a.target_roles) & my_roles)
             and (a.target_team_id is None or a.target_team_id in my_team_ids)
         ]
 
     def perform_create(self, serializer):
         announcement = serializer.save(project=self.project, sender=self.request.user)
-        ActivityLog.record(project=self.project, actor=self.request.user, action="announcement.send",
-                           target=announcement, after={"roles": announcement.target_roles})
+        ActivityLog.record(
+            project=self.project,
+            actor=self.request.user,
+            action="announcement.send",
+            target=announcement,
+            after={"roles": announcement.target_roles},
+        )
 
 
-class GuidelineViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.CreateModelMixin,
-                       viewsets.GenericViewSet):
+class GuidelineViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.CreateModelMixin, viewsets.GenericViewSet):
     """Mỗi lần lưu tạo phiên bản mới; không sửa phiên bản cũ → giữ được lịch sử."""
 
     serializer_class = GuidelineSerializer
@@ -854,5 +981,10 @@ class GuidelineViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.Cre
             Project.objects.select_for_update().get(pk=self.project.pk)
             last = Guideline.objects.filter(project=self.project).aggregate(v=Max("version"))["v"]
             guideline = serializer.save(project=self.project, created_by=self.request.user, version=(last or 0) + 1)
-        ActivityLog.record(project=self.project, actor=self.request.user, action="guideline.publish",
-                           target=guideline, after={"version": guideline.version})
+        ActivityLog.record(
+            project=self.project,
+            actor=self.request.user,
+            action="guideline.publish",
+            target=guideline,
+            after={"version": guideline.version},
+        )

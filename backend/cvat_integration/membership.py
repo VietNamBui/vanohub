@@ -35,8 +35,10 @@ class OrgMembers:
             return None
         members = self.members.get(project.cvat_org_id)
         if members is None:
-            members = {(m.get("user") or {}).get("id"): m.get("is_active", True)
-                       for m in self.client.list_memberships(project.cvat_org_id)}
+            members = {
+                (m.get("user") or {}).get("id"): m.get("is_active", True)
+                for m in self.client.list_memberships(project.cvat_org_id)
+            }
             self.members[project.cvat_org_id] = members
         if members.get(cvat_user_id):
             return None
@@ -45,8 +47,10 @@ class OrgMembers:
         if cvat_user_id in members:
             return f"{name} có lời mời vào organization {project.cvat_org_slug} trên CVAT nhưng chưa chấp nhận."
         if not user.get("email"):
-            return (f"Tài khoản CVAT {name} chưa có email nên không tự thêm vào organization "
-                    f"{project.cvat_org_slug} được — vào CVAT (Profile) thêm email rồi thử lại, hoặc thêm tay trên CVAT.")
+            return (
+                f"Tài khoản CVAT {name} chưa có email nên không tự thêm vào organization "
+                f"{project.cvat_org_slug} được — vào CVAT (Profile) thêm email rồi thử lại, hoặc thêm tay trên CVAT."
+            )
         self.client.invite_to_org(project.cvat_org_slug, user["email"], role="worker")
         members[cvat_user_id] = True
         self.added.append((project.cvat_org_slug, name))
@@ -78,7 +82,9 @@ def ensure_org_members(project, users=None, client=None):
         try:
             warning = orgs.ensure(project, account.cvat_user_id)
         except CvatError as exc:
-            warning = f"Không thêm được {account.cvat_username} vào organization {project.cvat_org_slug} trên CVAT: {exc}"
+            warning = (
+                f"Không thêm được {account.cvat_username} vào organization {project.cvat_org_slug} trên CVAT: {exc}"
+            )
         if warning and warning not in result["warnings"]:
             result["warnings"].append(warning)
     result["added"] = [name for _, name in orgs.added]
@@ -92,8 +98,9 @@ def ensure_user_in_orgs(user, client=None):
     from projects.models import Project
 
     result = {"added": [], "warnings": []}
-    projects = list(Project.objects.filter(role_assignments__user=user, cvat_org_id__isnull=False,
-                                           cvat_org_slug__gt="").distinct())
+    projects = list(
+        Project.objects.filter(role_assignments__user=user, cvat_org_id__isnull=False, cvat_org_slug__gt="").distinct()
+    )
     if not projects:
         return result
     try:

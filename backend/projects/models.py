@@ -44,16 +44,14 @@ class Project(models.Model):
     data_type = models.CharField(max_length=60, blank=True, help_text="Loại dữ liệu, vd. Cuboid 3D")
 
     # --- Cấu hình Rework & Sampling (PM-10) ---
-    max_rework_rounds = models.PositiveSmallIntegerField(
-        default=3, help_text="Vượt số vòng này thì job bị Escalated."
-    )
-    sampling_method = models.CharField(
-        max_length=20, choices=SamplingMethod.choices, default=SamplingMethod.RANDOM
-    )
+    max_rework_rounds = models.PositiveSmallIntegerField(default=3, help_text="Vượt số vòng này thì job bị Escalated.")
+    sampling_method = models.CharField(max_length=20, choices=SamplingMethod.choices, default=SamplingMethod.RANDOM)
     # QC2 (chốt 2026-11-25): MỌI job qua QC1 đều được audit, kiểm ngẫu nhiên sampling_rate % số frame của job.
     # sampling_method / stratify_by không còn dùng (giữ cột để không mất lịch sử cấu hình cũ).
     sampling_rate = models.PositiveSmallIntegerField(
-        default=20, validators=[MinValueValidator(1), MaxValueValidator(100)], help_text="% số frame của mỗi job được QC2 kiểm."
+        default=20,
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="% số frame của mỗi job được QC2 kiểm.",
     )
     stratify_by = models.CharField(max_length=20, choices=StratifyBy.choices, default=StratifyBy.ANNOTATOR)
 
@@ -72,7 +70,9 @@ class Project(models.Model):
     kpi_fpy_target = models.PositiveSmallIntegerField(default=90, help_text="% job qua QC1 ngay lần đầu (tối thiểu)")
     kpi_qc1_return_max = models.PositiveSmallIntegerField(default=8, help_text="% job QC1 trả về (tối đa)")
     kpi_qc2_pass_min = models.PositiveSmallIntegerField(default=95, help_text="% job đạt audit QC2 (tối thiểu)")
-    kpi_qc1_miss_max = models.PositiveSmallIntegerField(default=3, help_text="% lỗi QC2 bắt được mà QC1 cho qua (tối đa)")
+    kpi_qc1_miss_max = models.PositiveSmallIntegerField(
+        default=3, help_text="% lỗi QC2 bắt được mà QC1 cho qua (tối đa)"
+    )
     audit_fail_error_rate = models.PositiveSmallIntegerField(default=5, help_text="Audit Không đạt khi tỉ lệ lỗi > %")
     rework_warn_per_week = models.PositiveSmallIntegerField(default=3, help_text="Cảnh báo khi bị trả về > N lần/tuần")
     # Bật / tắt từng loại thông báo cho PM: {"<sự kiện>": {"app": bool, "email": bool}} (Cấu hình › Chung).
@@ -105,7 +105,8 @@ class Dataset(models.Model):
     deadline = models.DateTimeField(null=True, blank=True, help_text="Hạn bàn giao; hạn task không được muộn hơn")
     # % frame QC2 riêng cho project này (Cấu hình › Audit › Ghi đè theo Project). Trống = theo organization.
     sampling_rate_override = models.PositiveSmallIntegerField(
-        null=True, blank=True, validators=[MinValueValidator(10), MaxValueValidator(100)])
+        null=True, blank=True, validators=[MinValueValidator(10), MaxValueValidator(100)]
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
     )
@@ -136,8 +137,9 @@ class Batch(models.Model):
     # Team phụ trách batch. Chỉ ghi nhận (chưa tự giao job cho thành viên team).
     team = models.ForeignKey("teams.Team", on_delete=models.SET_NULL, null=True, blank=True, related_name="batches")
     assigned_at = models.DateTimeField(null=True, blank=True, help_text="Ngày giao task cho team")
-    priority = models.CharField(max_length=10, default="normal",
-                                choices=[("low", "Thấp"), ("normal", "Thường"), ("high", "Cao")])
+    priority = models.CharField(
+        max_length=10, default="normal", choices=[("low", "Thấp"), ("normal", "Thường"), ("high", "Cao")]
+    )
     auto_lock_overdue = models.BooleanField(default=False, help_text="Tự khoá job quá hạn để giao lại")
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
@@ -159,9 +161,7 @@ class Delivery(models.Model):
     batch = models.ForeignKey(Batch, on_delete=models.PROTECT, related_name="deliveries")
     note = models.TextField(blank=True)
     client_feedback = models.TextField(blank=True)
-    delivered_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+"
-    )
+    delivered_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     delivered_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

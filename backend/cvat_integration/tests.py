@@ -102,8 +102,15 @@ class AssigneePushTests(TestCase):
     def test_qc2_sample_holder_is_auditor(self):
         CvatAccount.objects.create(user=self.f.qc2, cvat_user_id=22, cvat_username="q2")
         job = self.f.job(status=JobStatus.PENDING_QC2, cvat_job_id=6)
-        audit = Audit.objects.create(project=self.f.project, batch=self.f.batch, method="random", sampling_rate=50,
-                                     seed=1, eligible_count=1, created_by=self.f.pm)
+        audit = Audit.objects.create(
+            project=self.f.project,
+            batch=self.f.batch,
+            method="random",
+            sampling_rate=50,
+            seed=1,
+            eligible_count=1,
+            created_by=self.f.pm,
+        )
         AuditSample.objects.create(audit=audit, job=job, auditor=self.f.qc2)
         push_assignees([job])
         self.assertEqual(FakeCvatClient.pushed, [(6, 22)])
@@ -111,8 +118,9 @@ class AssigneePushTests(TestCase):
     def test_pm_assignment_pushes_after_commit(self):
         job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=7)
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.f.client(self.f.pm).post(self.f.url(f"jobs/{job.id}/assign/"),
-                                                     {"annotator": self.f.ann1.id}, format="json")
+            response = self.f.client(self.f.pm).post(
+                self.f.url(f"jobs/{job.id}/assign/"), {"annotator": self.f.ann1.id}, format="json"
+            )
         self.assertEqual(response.status_code, 200, response.data)
         self.assertEqual(FakeCvatClient.pushed, [(7, 11)])
 
@@ -120,8 +128,9 @@ class AssigneePushTests(TestCase):
         job = self.f.job(status=JobStatus.PENDING_ANNOTATION, annotator=self.f.ann2, cvat_job_id=8)
         with mock.patch.object(FakeCvatClient, "set_job_assignee", side_effect=CvatError("down")):
             with self.captureOnCommitCallbacks(execute=True):
-                response = self.f.client(self.f.pm).post(self.f.url(f"jobs/{job.id}/assign/"),
-                                                         {"annotator": self.f.ann1.id}, format="json")
+                response = self.f.client(self.f.pm).post(
+                    self.f.url(f"jobs/{job.id}/assign/"), {"annotator": self.f.ann1.id}, format="json"
+                )
         self.assertEqual(response.status_code, 200)
         job.refresh_from_db()
         self.assertEqual((job.annotator, job.cvat_assignee_id), (self.f.ann1, None))
@@ -139,7 +148,10 @@ class FakeOrgCvat:
         return [{"user": {"id": uid}, "is_active": True} for uid in self.members]
 
     def get_user(self, user_id):
-        return {11: {"id": 11, "username": "a1", "email": "a1@example.com"}, 33: {"id": 33, "username": "q1", "email": ""}}[user_id]
+        return {
+            11: {"id": 11, "username": "a1", "email": "a1@example.com"},
+            33: {"id": 33, "username": "q1", "email": ""},
+        }[user_id]
 
     def invite_to_org(self, org_slug, email, role="worker"):
         self.invited.append((org_slug, email, role))

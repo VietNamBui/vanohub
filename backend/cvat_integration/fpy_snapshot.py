@@ -107,15 +107,16 @@ def extract_active_frame_spans(
     base_frame = resolved_start or 0
 
     deleted_set = {
-        f for f in ((meta or {}).get("deleted_frames") or ())
-        if isinstance(f, int) and not isinstance(f, bool)
+        f for f in ((meta or {}).get("deleted_frames") or ()) if isinstance(f, int) and not isinstance(f, bool)
     }
     raw_included = (meta or {}).get("included_frames")
     included_set: set[int] | None = None
     if isinstance(raw_included, list):
         included_set = {
-            f for f in raw_included
-            if isinstance(f, int) and not isinstance(f, bool)
+            f
+            for f in raw_included
+            if isinstance(f, int)
+            and not isinstance(f, bool)
             and f not in deleted_set
             and (step == 1 or (f - base_frame) % step == 0)
         }
@@ -227,10 +228,7 @@ def build_issue_snapshot_entries(
     auto_qc_bot: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
     """Lọc & chuẩn hóa danh sách issue QC1 vòng 0 của một job (loại Auto-QC, Anno tự ghi, unlinked)."""
-    annotator_cvat_ids = {
-        cid for cid, uid in cvat_user_map.items()
-        if job.annotator_id and uid == job.annotator_id
-    }
+    annotator_cvat_ids = {cid for cid, uid in cvat_user_map.items() if job.annotator_id and uid == job.annotator_id}
     valid_entries: list[dict[str, Any]] = []
     counts = {
         "raw_total": len(raw_issues),
@@ -254,9 +252,8 @@ def build_issue_snapshot_entries(
 
         owner_cvat_id = _int_or_none((issue.get("owner") or {}).get("id"))
         owner_id = cvat_user_map.get(owner_cvat_id) if owner_cvat_id is not None else None
-        if (
-            (job.annotator_id and owner_id == job.annotator_id)
-            or (owner_cvat_id is not None and owner_cvat_id in annotator_cvat_ids)
+        if (job.annotator_id and owner_id == job.annotator_id) or (
+            owner_cvat_id is not None and owner_cvat_id in annotator_cvat_ids
         ):
             counts["skipped_annotator"] += 1
             continue
@@ -290,20 +287,22 @@ def build_issue_snapshot_entries(
         counts["valid_qc1"] += 1
         if unmapped:
             counts["unmapped"] += 1
-        valid_entries.append({
-            "cvat_issue_id": issue_id,
-            "track_id": tid,
-            "shape_id": sid,
-            "frame": frame,
-            "frame_start": f_start,
-            "frame_end": f_end,
-            "verdict": verdict,
-            "is_missing_object": is_missing,
-            "unmapped": unmapped,
-            "owner_id": owner_id,
-            "owner_cvat_id": owner_cvat_id,
-            "defect_code": eff_code,
-        })
+        valid_entries.append(
+            {
+                "cvat_issue_id": issue_id,
+                "track_id": tid,
+                "shape_id": sid,
+                "frame": frame,
+                "frame_start": f_start,
+                "frame_end": f_end,
+                "verdict": verdict,
+                "is_missing_object": is_missing,
+                "unmapped": unmapped,
+                "owner_id": owner_id,
+                "owner_cvat_id": owner_cvat_id,
+                "defect_code": eff_code,
+            }
+        )
 
     return valid_entries, counts
 

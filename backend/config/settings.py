@@ -23,17 +23,17 @@ from dotenv import load_dotenv
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-load_dotenv(BASE_DIR / '.env')
+load_dotenv(BASE_DIR / ".env")
 
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ['DJANGO_SECRET_KEY']
+SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv('DJANGO_DEBUG', 'False').lower() == 'true'
+DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
 
 ALLOWED_HOSTS = []
 
@@ -41,66 +41,66 @@ ALLOWED_HOSTS = []
 # Application definition
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
-    'django.contrib.auth',
-    'django.contrib.contenttypes',
-    'django.contrib.sessions',
-    'django.contrib.messages',
-    'django.contrib.staticfiles',
-    'rest_framework',
-    'corsheaders',
-    'accounts',
-    'teams',
-    'projects',
-    'jobs',
-    'quality',
-    'analytics',
-    'cvat_integration',
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "rest_framework",
+    "corsheaders",
+    "accounts",
+    "teams",
+    "projects",
+    "jobs",
+    "quality",
+    "analytics",
+    "cvat_integration",
 ]
 
 MIDDLEWARE = [
     # Phải đứng trước CommonMiddleware để gắn header CORS cho mọi response.
-    'corsheaders.middleware.CorsMiddleware',
-    'django.middleware.security.SecurityMiddleware',
-    'django.contrib.sessions.middleware.SessionMiddleware',
-    'django.middleware.common.CommonMiddleware',
-    'django.middleware.csrf.CsrfViewMiddleware',
-    'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'django.contrib.messages.middleware.MessageMiddleware',
-    'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
+    "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
-ROOT_URLCONF = 'config.urls'
+ROOT_URLCONF = "config.urls"
 
 TEMPLATES = [
     {
-        'BACKEND': 'django.template.backends.django.DjangoTemplates',
-        'DIRS': [],
-        'APP_DIRS': True,
-        'OPTIONS': {
-            'context_processors': [
-                'django.template.context_processors.request',
-                'django.contrib.auth.context_processors.auth',
-                'django.contrib.messages.context_processors.messages',
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "DIRS": [],
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
             ],
         },
     },
 ]
 
-WSGI_APPLICATION = 'config.wsgi.application'
+WSGI_APPLICATION = "config.wsgi.application"
 
 
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
 DATABASES = {
-    'default': {
-        'ENGINE': 'django.db.backends.postgresql',
-        'NAME': os.environ['POSTGRES_DB'],
-        'USER': os.environ['POSTGRES_USER'],
-        'PASSWORD': os.environ['POSTGRES_PASSWORD'],
-        'HOST': os.getenv('POSTGRES_HOST', 'localhost'),
-        'PORT': os.getenv('POSTGRES_PORT', '5432'),
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ["POSTGRES_DB"],
+        "USER": os.environ["POSTGRES_USER"],
+        "PASSWORD": os.environ["POSTGRES_PASSWORD"],
+        "HOST": os.getenv("POSTGRES_HOST", "localhost"),
+        "PORT": os.getenv("POSTGRES_PORT", "5432"),
     }
 }
 
@@ -110,16 +110,16 @@ DATABASES = {
 
 AUTH_PASSWORD_VALIDATORS = [
     {
-        'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+        "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        "NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
+        "NAME": "django.contrib.auth.password_validation.CommonPasswordValidator",
     },
     {
-        'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator',
+        "NAME": "django.contrib.auth.password_validation.NumericPasswordValidator",
     },
 ]
 
@@ -127,9 +127,9 @@ AUTH_PASSWORD_VALIDATORS = [
 # Internationalization
 # https://docs.djangoproject.com/en/6.1/topics/i18n/
 
-LANGUAGE_CODE = 'en-us'
+LANGUAGE_CODE = "en-us"
 
-TIME_ZONE = 'UTC'
+TIME_ZONE = "UTC"
 
 USE_I18N = True
 
@@ -139,15 +139,15 @@ USE_TZ = True
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
-STATIC_URL = 'static/'
+STATIC_URL = "static/"
 
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
 MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
+    "default": {
+        "BACKEND": "django.core.mail.backends.console.EmailBackend",
     },
 }
 
@@ -160,106 +160,101 @@ AUTH_USER_MODEL = "accounts.User"
 #   đăng nhập /admin/ — tiện khi học và kiểm thử thủ công.
 # - Mặc định mọi API đều yêu cầu đăng nhập; API nào mở công khai phải tự khai báo.
 REST_FRAMEWORK = {
-    'DEFAULT_AUTHENTICATION_CLASSES': [
-        'accounts.authentication.JWTAuthenticationWithLastSeen',
-        'rest_framework.authentication.SessionAuthentication',
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "accounts.authentication.JWTAuthenticationWithLastSeen",
+        "rest_framework.authentication.SessionAuthentication",
     ],
-    'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.IsAuthenticated',
+    "DEFAULT_PERMISSION_CLASSES": [
+        "rest_framework.permissions.IsAuthenticated",
     ],
-    'EXCEPTION_HANDLER': 'config.exceptions.vanohub_exception_handler',
+    "EXCEPTION_HANDLER": "config.exceptions.vanohub_exception_handler",
 }
 
 SIMPLE_JWT = {
-    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=30),
-    'REFRESH_TOKEN_LIFETIME': timedelta(days=1),
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30),
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=1),
 }
 
 
 # CVAT
 # CVAT_URL: địa chỉ backend Django gọi API CVAT.
 # CVAT_PUBLIC_URL: địa chỉ trình duyệt mở CVAT (link "Mở trong CVAT"). Thường giống CVAT_URL.
-CVAT_URL = os.getenv('CVAT_URL', '')
-CVAT_PUBLIC_URL = os.getenv('CVAT_PUBLIC_URL', CVAT_URL)
+CVAT_URL = os.getenv("CVAT_URL", "")
+CVAT_PUBLIC_URL = os.getenv("CVAT_PUBLIC_URL", CVAT_URL)
 
 # Tool Auto QC 2D (cvat-auto-qc): VanoHub gửi webhook có chữ ký (WEBHOOK_SECRET của tool) để chạy QC một job,
 # rồi hỏi kết quả ở /qc-api/status. Để trống AUTO_QC_URL = tắt tính năng (nút bật Auto QC bị ẩn).
-AUTO_QC_URL = os.getenv('AUTO_QC_URL', '')
-AUTO_QC_SECRET = os.getenv('AUTO_QC_SECRET', '')
-AUTO_QC_BOT = os.getenv('AUTO_QC_BOT', 'qc_bot')  # tài khoản CVAT tool dùng để ghi issue / đổi state
-AUTO_QC_TIMEOUT_MINUTES = int(os.getenv('AUTO_QC_TIMEOUT_MINUTES', '10'))  # quá lâu → cho qua QC1
+AUTO_QC_URL = os.getenv("AUTO_QC_URL", "")
+AUTO_QC_SECRET = os.getenv("AUTO_QC_SECRET", "")
+AUTO_QC_BOT = os.getenv("AUTO_QC_BOT", "qc_bot")  # tài khoản CVAT tool dùng để ghi issue / đổi state
+AUTO_QC_TIMEOUT_MINUTES = int(os.getenv("AUTO_QC_TIMEOUT_MINUTES", "10"))  # quá lâu → cho qua QC1
 
 # ClickHouse của CVAT (CHỈ ĐỌC): sự kiện send:working_time = giờ làm thực tế → tốc độ object/giờ trên Dashboard PM.
 # Để trống CLICKHOUSE_URL = không hiện tốc độ. Nên dùng một tài khoản ClickHouse chỉ có quyền SELECT.
-CLICKHOUSE_URL = os.getenv('CLICKHOUSE_URL', '')
-CLICKHOUSE_DB = os.getenv('CLICKHOUSE_DB', 'cvat')
-CLICKHOUSE_USER = os.getenv('CLICKHOUSE_USER', '')
-CLICKHOUSE_PASSWORD = os.getenv('CLICKHOUSE_PASSWORD', '')
-CVAT_ACCESS_TOKEN = os.getenv('CVAT_ACCESS_TOKEN', '')
+CLICKHOUSE_URL = os.getenv("CLICKHOUSE_URL", "")
+CLICKHOUSE_DB = os.getenv("CLICKHOUSE_DB", "cvat")
+CLICKHOUSE_USER = os.getenv("CLICKHOUSE_USER", "")
+CLICKHOUSE_PASSWORD = os.getenv("CLICKHOUSE_PASSWORD", "")
+CVAT_ACCESS_TOKEN = os.getenv("CVAT_ACCESS_TOKEN", "")
 # Tên miền gửi kèm (header Host) khi CVAT_URL là địa chỉ IP/nội bộ mà CVAT (traefik) chỉ nhận theo tên miền.
 # Vd. CVAT_URL=http://127.0.0.1:8080 + CVAT_HOST_HEADER=localhost:8080. Để trống = không gửi.
-CVAT_HOST_HEADER = os.getenv('CVAT_HOST_HEADER', '')
-CVAT_USERNAME = os.getenv('CVAT_USERNAME', '')
+CVAT_HOST_HEADER = os.getenv("CVAT_HOST_HEADER", "")
+CVAT_USERNAME = os.getenv("CVAT_USERNAME", "")
 
 # Email (nhắc liên kết CVAT, thông báo cho PM). Django 6.1 cấu hình bằng MAILERS (xem phía trên):
 # đặt EMAIL_HOST trong backend/.env → gửi qua SMTP; không đặt → in email ra console của backend.
-if os.getenv('EMAIL_HOST'):
+if os.getenv("EMAIL_HOST"):
     MAILERS = {
-        'default': {
-            'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
-            'OPTIONS': {
-                'host': os.getenv('EMAIL_HOST'),
-                'port': int(os.getenv('EMAIL_PORT', '587')),
-                'username': os.getenv('EMAIL_HOST_USER', ''),
-                'password': os.getenv('EMAIL_HOST_PASSWORD', ''),
-                'use_tls': os.getenv('EMAIL_USE_TLS', '1') == '1',
+        "default": {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "OPTIONS": {
+                "host": os.getenv("EMAIL_HOST"),
+                "port": int(os.getenv("EMAIL_PORT", "587")),
+                "username": os.getenv("EMAIL_HOST_USER", ""),
+                "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
+                "use_tls": os.getenv("EMAIL_USE_TLS", "1") == "1",
             },
         },
     }
-DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'VanoHub <no-reply@vanohub.local>')
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "VanoHub <no-reply@vanohub.local>")
 # Địa chỉ giao diện VanoHub (đặt link trong email).
-FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173')
-if 'test' in sys.argv[1:2]:
-    CVAT_URL = ''  # test dùng CVAT giả; không bao giờ gọi / sửa CVAT thật
-    AUTO_QC_URL = ''  # test không gọi tool Auto QC thật
-    CLICKHOUSE_URL = ''  # test không đọc ClickHouse thật
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+if "test" in sys.argv[1:2]:
+    CVAT_URL = ""  # test dùng CVAT giả; không bao giờ gọi / sửa CVAT thật
+    AUTO_QC_URL = ""  # test không gọi tool Auto QC thật
+    CLICKHOUSE_URL = ""  # test không đọc ClickHouse thật
     # Hash mật khẩu nhanh khi chạy test (mỗi test tạo nhiều user) — không dùng ngoài test.
-    PASSWORD_HASHERS = ['django.contrib.auth.hashers.MD5PasswordHasher']
-CVAT_PASSWORD = os.getenv('CVAT_PASSWORD', '')
+    PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
+CVAT_PASSWORD = os.getenv("CVAT_PASSWORD", "")
 
 
 # CORS: cho phép frontend Vite (khác cổng) gọi API.
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
-    for origin in os.getenv(
-        'CORS_ALLOWED_ORIGINS', 'http://localhost:5173,http://127.0.0.1:5173'
-    ).split(',')
+    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
     if origin.strip()
 ]
 
 # Logging: che giấu token / mật khẩu và gom log ngoại lệ API có cấu trúc (config.exceptions).
 _AUTH_HEADER_RE = re.compile(r'(?i)(authorization\s*[:=]\s*)(?:bearer|token|basic)\s+[^\s,;\]"\']+')
-_BEARER_RE = re.compile(r'(?i)(\b(?:bearer|token)\s+)[A-Za-z0-9._~+/=-]{8,}')
-_JWT_RE = re.compile(r'\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b')
+_BEARER_RE = re.compile(r"(?i)(\b(?:bearer|token)\s+)[A-Za-z0-9._~+/=-]{8,}")
+_JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")
 _KV_SECRET_RE = re.compile(
     r'(?i)(\b(?:password|passwd|secret|api_key|apikey|access_token|refresh_token|cvat_access_token|webhook_secret)\b\s*[:=]\s*[\'"]?)([^\s,&;\'"\]]+)'
 )
 _SECRET_ATTRS = (
-    'SECRET_KEY',
-    'CVAT_ACCESS_TOKEN',
-    'CVAT_PASSWORD',
-    'AUTO_QC_SECRET',
-    'CLICKHOUSE_PASSWORD',
+    "SECRET_KEY",
+    "CVAT_ACCESS_TOKEN",
+    "CVAT_PASSWORD",
+    "AUTO_QC_SECRET",
+    "CLICKHOUSE_PASSWORD",
 )
 
 
 def _iter_secret_literals() -> list[str]:
-    candidates = [
-        globals().get(attr, '')
-        for attr in _SECRET_ATTRS
-    ] + [
-        os.getenv('POSTGRES_PASSWORD', ''),
-        os.getenv('EMAIL_HOST_PASSWORD', ''),
+    candidates = [globals().get(attr, "") for attr in _SECRET_ATTRS] + [
+        os.getenv("POSTGRES_PASSWORD", ""),
+        os.getenv("EMAIL_HOST_PASSWORD", ""),
     ]
     return sorted({c for c in candidates if isinstance(c, str) and len(c) >= 6}, key=len, reverse=True)
 
@@ -267,13 +262,13 @@ def _iter_secret_literals() -> list[str]:
 def redact_secrets(text: str) -> str:
     if not text:
         return text
-    redacted = _AUTH_HEADER_RE.sub(r'\g<1>[REDACTED]', text)
-    redacted = _BEARER_RE.sub(r'\g<1>[REDACTED]', redacted)
-    redacted = _JWT_RE.sub('[REDACTED_JWT]', redacted)
-    redacted = _KV_SECRET_RE.sub(r'\g<1>[REDACTED]', redacted)
+    redacted = _AUTH_HEADER_RE.sub(r"\g<1>[REDACTED]", text)
+    redacted = _BEARER_RE.sub(r"\g<1>[REDACTED]", redacted)
+    redacted = _JWT_RE.sub("[REDACTED_JWT]", redacted)
+    redacted = _KV_SECRET_RE.sub(r"\g<1>[REDACTED]", redacted)
     for secret in _iter_secret_literals():
         if secret in redacted:
-            redacted = redacted.replace(secret, '[REDACTED]')
+            redacted = redacted.replace(secret, "[REDACTED]")
     return redacted
 
 
@@ -314,50 +309,50 @@ class RedactingFormatter(logging.Formatter):
         return redact_secrets(super().format(record))
 
 
-_LOG_LEVEL = os.getenv('DJANGO_LOG_LEVEL', 'INFO')
+_LOG_LEVEL = os.getenv("DJANGO_LOG_LEVEL", "INFO")
 
 LOGGING = {
-    'version': 1,
-    'disable_existing_loggers': False,
-    'filters': {
-        'redact_secrets': {
-            '()': SecretRedactionFilter,
+    "version": 1,
+    "disable_existing_loggers": False,
+    "filters": {
+        "redact_secrets": {
+            "()": SecretRedactionFilter,
         },
-        'skip_logged_api': {
-            '()': 'config.exceptions.SkipAlreadyLoggedApiResponseFilter',
-        },
-    },
-    'formatters': {
-        'standard': {
-            '()': RedactingFormatter,
-            'format': '[%(asctime)s] %(levelname)s %(name)s: %(message)s',
+        "skip_logged_api": {
+            "()": "config.exceptions.SkipAlreadyLoggedApiResponseFilter",
         },
     },
-    'handlers': {
-        'console': {
-            'class': 'logging.StreamHandler',
-            'formatter': 'standard',
-            'filters': ['redact_secrets'],
+    "formatters": {
+        "standard": {
+            "()": RedactingFormatter,
+            "format": "[%(asctime)s] %(levelname)s %(name)s: %(message)s",
         },
     },
-    'root': {
-        'handlers': ['console'],
-        'level': _LOG_LEVEL,
-    },
-    'loggers': {
-        'django': {'level': os.getenv('DJANGO_FRAMEWORK_LOG_LEVEL', 'WARNING'), 'propagate': True},
-        'django.request': {
-            'level': 'WARNING',
-            'filters': ['skip_logged_api', 'redact_secrets'],
-            'propagate': True,
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+            "filters": ["redact_secrets"],
         },
-        'config': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
-        'accounts': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
-        'projects': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
-        'teams': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
-        'jobs': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
-        'quality': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
-        'analytics': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
-        'cvat_integration': {'level': _LOG_LEVEL, 'filters': ['redact_secrets'], 'propagate': True},
+    },
+    "root": {
+        "handlers": ["console"],
+        "level": _LOG_LEVEL,
+    },
+    "loggers": {
+        "django": {"level": os.getenv("DJANGO_FRAMEWORK_LOG_LEVEL", "WARNING"), "propagate": True},
+        "django.request": {
+            "level": "WARNING",
+            "filters": ["skip_logged_api", "redact_secrets"],
+            "propagate": True,
+        },
+        "config": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
+        "accounts": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
+        "projects": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
+        "teams": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
+        "jobs": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
+        "quality": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
+        "analytics": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
+        "cvat_integration": {"level": _LOG_LEVEL, "filters": ["redact_secrets"], "propagate": True},
     },
 }
