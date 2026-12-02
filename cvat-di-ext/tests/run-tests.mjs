@@ -1,4 +1,4 @@
-// Runs the 3D issue & lifecycle unit tests without a browser or a test framework in cvat-ui:
+// Runs the 2D/3D issue-logger unit tests without a browser or a test framework in cvat-ui:
 // transpiles real source files using TypeScript from CVAT_DIR (default: ../cvat-base),
 // stubs heavy CVAT modules, and runs node:test.
 //
@@ -45,23 +45,6 @@ const sources = {
     'utils/canvas3d-issue-bridge': path.join(extRoot, 'ui/plugin/src/ts/utils/canvas3d-issue-bridge.ts'),
     './utils/canvas3d-issue-bridge': path.join(extRoot, 'ui/plugin/src/ts/utils/canvas3d-issue-bridge.ts'),
     './canvas3d-issue-bridge': path.join(extRoot, 'ui/plugin/src/ts/utils/canvas3d-issue-bridge.ts'),
-    'utils/qc-audit-logger': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-audit-logger.ts'),
-    './utils/qc-audit-logger': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-audit-logger.ts'),
-    'utils/tier1-patch-client': path.join(extRoot, 'ui/plugin/src/ts/utils/tier1-patch-client.ts'),
-    './utils/tier1-patch-client': path.join(extRoot, 'ui/plugin/src/ts/utils/tier1-patch-client.ts'),
-    'utils/qc-integrations': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-integrations.ts'),
-    'utils/qc-activity-client': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-activity-client.ts'),
-    'utils/precedents-client': path.join(extRoot, 'ui/plugin/src/ts/utils/precedents-client.ts'),
-    './utils/precedents-client': path.join(extRoot, 'ui/plugin/src/ts/utils/precedents-client.ts'),
-    './precedents-client': path.join(extRoot, 'ui/plugin/src/ts/utils/precedents-client.ts'),
-    './utils/qc-integrations': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-integrations.ts'),
-    'utils/qc-cuboid-inspector': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-cuboid-inspector.ts'),
-    './utils/qc-cuboid-inspector': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-cuboid-inspector.ts'),
-    '../utils/qc-cuboid-inspector': path.join(extRoot, 'ui/plugin/src/ts/utils/qc-cuboid-inspector.ts'),
-    '../utils/issue-track': path.join(extRoot, 'ui/plugin/src/ts/utils/issue-track.ts'),
-    '../utils/issue-resolution': path.join(extRoot, 'ui/plugin/src/ts/utils/issue-resolution.ts'),
-    '../utils/issue-taxonomy': path.join(extRoot, 'ui/plugin/src/ts/utils/issue-taxonomy.ts'),
-    'sidebar/qc-types': path.join(extRoot, 'ui/plugin/src/ts/sidebar/qc-types.ts'),
     'utils/redux': path.join(cvatDir, 'cvat-ui/src/utils/redux.ts'),
     'actions/review-actions': path.join(cvatDir, 'cvat-ui/src/actions/review-actions.ts'),
     'actions/review-qc-actions': path.join(extRoot, 'ui/plugin/src/ts/review-qc-actions.ts'),
@@ -95,14 +78,13 @@ for (const [name, sourceAbs] of Object.entries(sources)) {
 }
 
 const registeredTestSuites = [
+    'canvas3d-di-bridge.test.cjs',
     'issue-params.test.cjs',
     'issue-resolution.test.cjs',
     'issue-taxonomy.test.cjs',
     'issue-track.test.cjs',
-    'permissions-rbac.test.cjs',
-    'qc-integrations.test.cjs',
+    'quick-issue-logger.test.cjs',
     'start-issue.test.cjs',
-    'tier1-patch-client.test.cjs',
 ];
 const discoveredTestSuites = fs.readdirSync(testsDir).filter((file) => file.endsWith('.test.cjs')).sort();
 const testFiles = Array.from(new Set([...registeredTestSuites, ...discoveredTestSuites]));

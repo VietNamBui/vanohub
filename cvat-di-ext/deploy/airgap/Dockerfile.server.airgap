@@ -26,17 +26,10 @@ COPY supervisord /opt/cvat/supervisord
 COPY utils /opt/cvat/utils
 COPY backend_entrypoint.sh manage.py rqscheduler.py wait_for_deps.sh /opt/cvat/
 COPY components/analytics/clickhouse/init.py /opt/cvat/components/analytics/clickhouse/init.py
-COPY --from=di_ext backend/cvat_ext /opt/cvat_ext/cvat_ext
-COPY --from=di_ext backend/10-cvat-ext.sh /etc/cvat/init.d/10-cvat-ext.sh
 
-ENV CVAT_BASE_SETTINGS_MODULE="cvat.settings.production" \
-    DJANGO_SETTINGS_MODULE="cvat_ext.settings"
-
-RUN chmod +x /etc/cvat/init.d/10-cvat-ext.sh && \
-    python -m compileall -q /opt/cvat /opt/cvat_ext && \
+RUN python -m compileall -q /opt/cvat && \
     ln -sf /opt/cvat/manage.py ${CVAT_BASE_DIR}/manage.py && \
-    echo "/opt/cvat" > /opt/venv/lib/python3.12/site-packages/cvat.pth && \
-    echo "/opt/cvat_ext" > /opt/venv/lib/python3.12/site-packages/cvat_ext.pth
+    echo "/opt/cvat" > /opt/venv/lib/python3.12/site-packages/cvat.pth
 
 ARG COVERAGE_PROCESS_START
 RUN if [ "${COVERAGE_PROCESS_START}" ]; then \

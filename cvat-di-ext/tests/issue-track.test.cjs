@@ -11,8 +11,6 @@ const {
     getIssueShapeServerID,
     extractIssueFrameSpan,
     filter3DFrameIssues,
-    syncOpenIssueBaselines,
-    detectReworkedIssueIdsAfterSave,
 } = require(path.join(__dirname, '.build/utils/issue-track.cjs'));
 
 // [x, y, z, rx, ry, rz, sx, sy, sz] followed by 7 zeros, as the 3D canvas creates cuboids
@@ -178,99 +176,4 @@ test('track-bound TRK-FRAG / outside issue propagates across all outside frames 
     };
     assert.deepEqual(filter3DFrameIssues([gapSpan], 15, [track(1042, { outside: true })]), [gapSpan]);
     assert.deepEqual(filter3DFrameIssues([gapSpan], 21, [track(1042, { outside: true })]), [gapSpan]);
-});
-
-test('Edit-to-Rework detects pose/label/delete edits and missing-box spawns across rounds', async () => {
-    const byFrame = new Map([
-        [10, [{
-            objectType: 'track',
-            shapeType: 'cuboid',
-            serverID: 55,
-            outside: false,
-            label: { id: 1, name: 'Car' },
-            points: [10, 2, 0.5, 0, 0, 0.2, 4.5, 1.9, 1.5],
-            attributes: { 1: 'moving' },
-        }]],
-        [11, [{
-            objectType: 'track',
-            shapeType: 'cuboid',
-            serverID: 55,
-            outside: false,
-            label: { id: 1, name: 'Car' },
-            points: [11, 2, 0.5, 0, 0, 0.2, 4.5, 1.9, 1.5],
-            attributes: { 1: 'moving' },
-        }]],
-        [20, []],
-    ]);
-    const fakeJob = {
-        startFrame: 0,
-        stopFrame: 25,
-        annotations: {
-            get: async (f) => byFrame.get(f) || [],
-        },
-    };
-
-    const trackIssue = {
-        id: 101,
-        frame: 10,
-        position: bindIssuePositionToTrack(cuboidPose(10), 55),
-        resolved: false,
-        comments: [{ message: '[E3][major] Wrong yaw [FRAMES:10-11]' }],
-    };
-    const missingPinIssue = {
-        id: 102,
-        frame: 20,
-        position: [30, -4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-        resolved: false,
-        comments: [{ message: '[E1][major] Missing Car' }],
-    };
-
-    const baselines = new Map();
-    await syncOpenIssueBaselines(fakeJob, [trackIssue, missingPinIssue], baselines);
-    assert.equal(baselines.size, 2);
-
-    // No changes yet -> nothing marked reworked
-    assert.deepEqual(await detectReworkedIssueIdsAfterSave(fakeJob, [trackIssue, missingPinIssue], baselines), []);
-
-    // Spawn a cuboid far away (> 2.5m) on frame 20 -> still should NOT mark #102 reworked
-    byFrame.set(20, [{
-        objectType: 'shape',
-        shapeType: 'cuboid',
-        serverID: 88,
-        outside: false,
-        label: { id: 1, name: 'Car' },
-        points: [40, -4, 0, 0, 0, 0, 4.2, 1.8, 1.5],
-        attributes: {},
-    }]);
-    assert.deepEqual(await detectReworkedIssueIdsAfterSave(fakeJob, [trackIssue, missingPinIssue], baselines), []);
-
-    // Edit track #55 on frame 11 AND spawn cuboid within 2.5m of missing pin on frame 20
-    byFrame.get(11)[0].points = [11, 2, 0.5, 0, 0, 1.57, 4.5, 1.9, 1.5];
-    byFrame.get(20).push({
-        objectType: 'shape',
-        shapeType: 'cuboid',
-        serverID: 89,
-        outside: false,
-        label: { id: 1, name: 'Car' },
-        points: [31.2, -3.5, 0, 0, 0, 0, 4.2, 1.8, 1.5],
-        attributes: {},
-    });
-
-    const reworkedRound1 = await detectReworkedIssueIdsAfterSave(fakeJob, [trackIssue, missingPinIssue], baselines);
-    assert.deepEqual(reworkedRound1, [101, 102]);
-    assert.equal(baselines.size, 0);
-
-    // Simulate #101 transitioning to Reworked, then Reopened by QC in Round 2
-    trackIssue.comments.push({ message: '[ADDRESSED]' });
-    await syncOpenIssueBaselines(fakeJob, [trackIssue], baselines);
-    assert.equal(baselines.size, 0);
-
-    trackIssue.comments.push({ message: '[REOPENED]' });
-    await syncOpenIssueBaselines(fakeJob, [trackIssue], baselines);
-    assert.equal(baselines.size, 1);
-
-    // Deleting extra track #55 in Round 2 marks #101 reworked again
-    byFrame.set(10, []);
-    byFrame.set(11, []);
-    assert.deepEqual(await detectReworkedIssueIdsAfterSave(fakeJob, [trackIssue], baselines), [101]);
 });

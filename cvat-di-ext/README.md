@@ -1,42 +1,36 @@
-# `cvat-di-ext` — Drop-In 3D Issue & QC Lifecycle Extension for CVAT
+# `cvat-di-ext` — UI-Only 2D/3D Issue Logger Extension for CVAT
 
-Standalone extension repository for upstream CVAT (`v2.82.0+`, checked out cleanly at `../cvat-base`). Keeps `cvat-base` 100% clean on disk by applying thin Canvas3D/UI plugin seams only inside the Docker UI build context (or on demand via `scripts/apply_seams.mjs`).
+UI-only `CLIENT_PLUGINS` issue-logging extension for upstream CVAT (`v2.82.0+`, checked out cleanly at `../cvat-base`). Keeps `cvat-base` 100% clean on disk by applying thin Canvas3D/UI plugin seams only inside the Docker UI build context (or on demand via `scripts/apply_seams.mjs`).
+
+Strictly scoped to **issue logging**:
+- 2D/3D structured issue creation (`QuickIssueLoggerHost` + `DefectContextMenu3D`) using VanoHub's `E1`–`E6` & `CLS-UNK`/`CLS-UNCL` comment envelope via stock CVAT `POST /api/issues`.
+- 3D issue markers (`IssueMarkers3D`) and a read-only issue list with jump-to-frame / 3D camera focus (`IssuesListQCComponent`, `ReviewWorkspace3DComponent`, `Review3dDiHost`).
+- Zero custom CVAT backend app, zero CVAT-side workflow/stage transitions, gates, rulings, pre-QC, or dashboards — all lifecycle state and authorization live in VanoHub and stock CVAT OPA.
 
 ## Repository Layout
 
 | Path | Purpose |
 | :--- | :--- |
-| `backend/cvat_ext/` | Django drop-in app (`IssueGateEnforcer`, `JobIssueClearView`, `IssueQcTransitionView`, `core_3d`, `tests/`) |
-| `backend/10-cvat-ext.sh` | Container init hook (`/etc/cvat/init.d/10-cvat-ext.sh`) |
-| `ui/plugin/` | `CLIENT_PLUGINS` entry (`DefectContextMenu3D` `E1`–`E6`, `IssuesListQCComponent`, `ReviewWorkspace3DComponent`, `IssueMarkers3D`) |
-| `patches/` | Minimal unified diffs (`01-issues-3d.patch`, `02-di-ext-ui-seams.patch`, `03-server-id-sidebar.patch`, `04-tsconfig-bundler.patch`) |
+| `ui/plugin/` | `CLIENT_PLUGINS` entry (`QuickIssueLoggerHost`, `DefectContextMenu3D`, `IssueMarkers3D`, `IssuesListQCComponent`, `ReviewWorkspace3DComponent`, `Review3dDiHost`) |
+| `patches/` | Minimal UI/Canvas3D seams (`01-issues-3d.patch`, `02-di-ext-ui-seams.patch`, `03-server-id-sidebar.patch`, `04-tsconfig-bundler.patch`) |
 | `scripts/apply_seams.mjs` | Zero-dependency Node patch applier (`apply` \| `reverse` \| `check`) |
-| `scripts/sync_core3d.py` | Vendors `backend/cvat_ext/core_3d/` into `../P-004` |
-| `scripts/export_defect_matrix.py` | CLI exporter for per-track 3D defect matrix CSV |
 | `deploy/airgap/` | Offline BuildKit Dockerfiles + `rebuild_offline.sh` (`--build-context di_ext=...`) |
-| `tests/` | Standalone Node unit runner (`52` assertions) + Playwright WebGL E2E suite (`24` checks) |
+| `tests/` | Standalone Node unit runner (`node tests/run-tests.mjs`) |
 
 ## Quick Start (Zero Changes to `../cvat-base`)
 
-### 1. Run Unit & E2E Tests
+### 1. Run Unit Tests
 ```bash
-node tests/run-tests.mjs
-python3 tests/e2e_qc_full_pipeline.py
+node tests/run-tests.mjs --cvat-dir=../cvat-base
 ```
 
 ### 2. Build & Deploy Offline Against Clean `../cvat-base`
 ```bash
-./deploy/airgap/rebuild_offline.sh all     # rebuild server + ui & restart stack
-./deploy/airgap/rebuild_offline.sh ui      # rebuild cvat_ui only
-./deploy/airgap/rebuild_offline.sh server  # rebuild cvat_server only
+./deploy/airgap/rebuild_offline.sh ui      # rebuild cvat_ui with issue-logger plugin & seams
+./deploy/airgap/rebuild_offline.sh all     # rebuild stock cvat_server + cvat_ui & restart stack
 ```
 
-### 3. Run Backend Test Suite Inside `cvat_server`
-```bash
-docker exec cvat_server python3 manage.py test cvat_ext.tests --no-input
-```
-
-### 4. Optional Local Seam Toggle (For Host IDE Type-Checking Only)
+### 3. Optional Local Seam Toggle (For Host IDE Type-Checking Only)
 ```bash
 node scripts/apply_seams.mjs check   --cvat-dir=../cvat-base
 node scripts/apply_seams.mjs apply   --cvat-dir=../cvat-base

@@ -28,10 +28,6 @@ import type { CombinedState } from 'reducers';
 
 import { useQuickIssueLoggerGateway } from './quick-issue-logger-di';
 import {
-    deriveRoleCapabilities,
-    type IssueTaxonomy,
-} from './utils/issue-taxonomy';
-import {
     QUICK_CLARIFICATION_OPTIONS,
     QUICK_DEFECT_OPTIONS,
     QUICK_PRIMARY_CATEGORIES,
@@ -72,9 +68,6 @@ export default function QuickIssueLoggerHost({
     const jobInstance = useSelector(
         (state: CombinedState) => state.annotation.job.instance,
     ) as Job | null | undefined;
-    const currentUserId = useSelector(
-        (state: CombinedState) => state.auth.user?.id,
-    ) as number | undefined;
     const frameNumber = useSelector(
         (state: CombinedState) => state.annotation.player.frame.number,
     );
@@ -91,7 +84,6 @@ export default function QuickIssueLoggerHost({
         (state: CombinedState) => state.review.issues,
     ) as Issue[] | undefined;
 
-    const [taxonomy, setTaxonomy] = useState<IssueTaxonomy | null>(null);
     const [modalOpen, setModalOpen] = useState<boolean>(false);
     const [mode, setMode] = useState<QuickIssueMode>('defect');
     const [code, setCode] = useState<string>(QUICK_DEFECT_OPTIONS[0].code);
@@ -120,35 +112,6 @@ export default function QuickIssueLoggerHost({
         };
     }, []);
 
-    useEffect(() => {
-        let cancelled = false;
-        if (!jobInstance?.id) {
-            setTaxonomy(null);
-            return () => {
-                cancelled = true;
-            };
-        }
-        gateway.fetchTaxonomy(jobInstance.id, currentUserId ?? null)
-            .then((tax) => {
-                if (!cancelled && mountedRef.current) {
-                    setTaxonomy(tax);
-                }
-            })
-            .catch(() => {
-                if (!cancelled && mountedRef.current) {
-                    setTaxonomy(null);
-                }
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [gateway, jobInstance?.id, currentUserId]);
-
-    const roleCaps = useMemo(
-        () => deriveRoleCapabilities(taxonomy?.userRole ?? null, taxonomy),
-        [taxonomy],
-    );
-
     const boundObject = useMemo(
         () => resolveBoundObjectForQuickLogger(activatedStateID, annotations, jobInstance?.dimension),
         [activatedStateID, annotations, jobInstance?.dimension],
@@ -160,17 +123,12 @@ export default function QuickIssueLoggerHost({
     );
 
     const openModal = useCallback(() => {
-        if (!roleCaps.canFlag) {
-            message.warning('Bạn chưa được phân công vai trò ghi lỗi trên job này.');
-            return;
-        }
-        const initialMode: QuickIssueMode = roleCaps.canFlagDefects ? 'defect' : 'clarification';
         const firstDefect = availableDefectOptions[0]?.code || QUICK_DEFECT_OPTIONS[0].code;
-        setMode(initialMode);
+        setMode('defect');
         setCode(firstDefect);
         setClarificationCode(QUICK_CLARIFICATION_OPTIONS[0].code);
         setUnclearAspect('both');
-        setSeverity(getQuickSeverityFloor(initialMode === 'clarification' ? QUICK_CLARIFICATION_OPTIONS[0].code : firstDefect));
+        setSeverity(getQuickSeverityFloor(firstDefect));
         setFrameStart(null);
         setFrameEnd(null);
         setDescription('');
@@ -181,7 +139,7 @@ export default function QuickIssueLoggerHost({
             navBlockedRef.current = true;
             targetPropsRef.current?.switchNavigationBlocked?.(true);
         }
-    }, [roleCaps.canFlag, roleCaps.canFlagDefects, availableDefectOptions]);
+    }, [availableDefectOptions]);
 
     const closeModal = useCallback(() => {
         setModalOpen(false);
@@ -194,30 +152,26 @@ export default function QuickIssueLoggerHost({
 
     useEffect(() => subscribeOpenQuickLogger(openModal), [openModal]);
 
-    const effectiveMode: QuickIssueMode = roleCaps.canFlagDefects ? mode : 'clarification';
-    const effectiveCode = effectiveMode === 'clarification' ? clarificationCode : code;
+    const effectiveCode = mode === 'clarification' ? clarificationCode : code;
     const severityFloor = getQuickSeverityFloor(effectiveCode);
     const effectiveSeverity = clampQuickSeverity(severity, severityFloor);
 
     const handleModeChange = useCallback((nextMode: QuickIssueMode) => {
-        if (nextMode === 'defect' && !roleCaps.canFlagDefects) {
-            return;
-        }
         setMode(nextMode);
         const nextCode = nextMode === 'clarification' ? clarificationCode : code;
         setSeverity((prev) => clampQuickSeverity(prev, getQuickSeverityFloor(nextCode)));
         setSubmitError(null);
-    }, [roleCaps.canFlagDefects, clarificationCode, code]);
+    }, [clarificationCode, code]);
 
     const handleCodeChange = useCallback((nextCode: string) => {
-        if (effectiveMode === 'clarification') {
+        if (mode === 'clarification') {
             setClarificationCode(nextCode);
         } else {
             setCode(nextCode);
         }
         setSeverity((prev) => clampQuickSeverity(prev, getQuickSeverityFloor(nextCode)));
         setSubmitError(null);
-    }, [effectiveMode]);
+    }, [mode]);
 
     const startFrame = typeof targetProps?.startFrame === 'number' ?
         targetProps.startFrame :
@@ -246,8 +200,8 @@ export default function QuickIssueLoggerHost({
     }, [frameStart, frameEnd, startFrame, stopFrame]);
 
     const summary = useMemo(
-        () => summarizeQuickIssues(reviewIssues || [], frameNumber, taxonomy),
-        [reviewIssues, frameNumber, taxonomy],
+        () => summarizeQuickIssues(reviewIssues || [], frameNumber, null),
+        [reviewIssues, frameNumber],
     );
 
     const handleSubmit = useCallback(async () => {
@@ -265,7 +219,7 @@ export default function QuickIssueLoggerHost({
                 frameWidth: frameData?.width ?? null,
                 frameHeight: frameData?.height ?? null,
                 boundObject,
-                mode: effectiveMode,
+                mode,
                 code: effectiveCode,
                 severity: effectiveSeverity,
                 description,
@@ -305,7 +259,7 @@ export default function QuickIssueLoggerHost({
         frameData?.width,
         frameData?.height,
         boundObject,
-        effectiveMode,
+        mode,
         effectiveCode,
         effectiveSeverity,
         description,
@@ -317,12 +271,11 @@ export default function QuickIssueLoggerHost({
         closeModal,
     ]);
 
-    if (!jobInstance || jobInstance.mediaType === 'audio' || !roleCaps.canFlag) {
+    if (!jobInstance || jobInstance.mediaType === 'audio') {
         return null;
     }
 
     const showSliderTrigger = shouldShowQuickIssueSliderTrigger(jobInstance.dimension);
-    const triggerLabel = roleCaps.canFlagDefects ? '+ Issue' : '+ Hỏi làm rõ';
     const tooltipTitle = summary.openCount > 0 ?
         `Ghi lỗi / làm rõ (${summary.frameOpenCount} mở tại frame #${frameNumber}, ${summary.openCount} mở toàn job)` :
         'Ghi lỗi / yêu cầu làm rõ nhanh (2D / 3D)';
@@ -359,7 +312,7 @@ export default function QuickIssueLoggerHost({
                                     gap: '3px',
                                 }}
                             >
-                                {triggerLabel}
+                                + Issue
                             </Button>
                         </Badge>
                     </Tooltip>
@@ -367,7 +320,7 @@ export default function QuickIssueLoggerHost({
             )}
 
             <Modal
-                title={roleCaps.canFlagDefects ? 'Ghi lỗi / Yêu cầu làm rõ (QC)' : 'Gửi yêu cầu làm rõ (CLS-UNK / CLS-UNCL)'}
+                title='Ghi lỗi / Yêu cầu làm rõ'
                 open={modalOpen}
                 destroyOnClose
                 onCancel={closeModal}
@@ -406,26 +359,24 @@ export default function QuickIssueLoggerHost({
                         />
                     )}
 
-                    {roleCaps.canFlagDefects && (
-                        <Form.Item label='Chế độ' style={{ marginBottom: 12 }}>
-                            <Radio.Group
-                                value={effectiveMode}
-                                onChange={(event) => handleModeChange(event.target.value as QuickIssueMode)}
-                                optionType='button'
-                                buttonStyle='solid'
-                            >
-                                <Radio.Button value='defect' data-testid='cvat-ext-quick-mode-defect'>
-                                    Lỗi QC (E1–E6)
-                                </Radio.Button>
-                                <Radio.Button value='clarification' data-testid='cvat-ext-quick-mode-clarification'>
-                                    Làm rõ (CLS-UNK / CLS-UNCL)
-                                </Radio.Button>
-                            </Radio.Group>
-                        </Form.Item>
-                    )}
+                    <Form.Item label='Chế độ' style={{ marginBottom: 12 }}>
+                        <Radio.Group
+                            value={mode}
+                            onChange={(event) => handleModeChange(event.target.value as QuickIssueMode)}
+                            optionType='button'
+                            buttonStyle='solid'
+                        >
+                            <Radio.Button value='defect' data-testid='cvat-ext-quick-mode-defect'>
+                                Lỗi QC (E1–E6)
+                            </Radio.Button>
+                            <Radio.Button value='clarification' data-testid='cvat-ext-quick-mode-clarification'>
+                                Làm rõ (CLS-UNK / CLS-UNCL)
+                            </Radio.Button>
+                        </Radio.Group>
+                    </Form.Item>
 
                     <Form.Item label='Mã phân loại' style={{ marginBottom: 12 }}>
-                        {effectiveMode === 'clarification' ? (
+                        {mode === 'clarification' ? (
                             <Select
                                 value={clarificationCode}
                                 onChange={(val) => handleCodeChange(val)}
@@ -448,7 +399,7 @@ export default function QuickIssueLoggerHost({
                         )}
                     </Form.Item>
 
-                    {effectiveMode === 'clarification' && clarificationCode === 'CLS-UNCL' && (
+                    {mode === 'clarification' && clarificationCode === 'CLS-UNCL' && (
                         <Form.Item label='Khía cạnh chưa rõ' style={{ marginBottom: 12 }}>
                             <Radio.Group
                                 value={unclearAspect}

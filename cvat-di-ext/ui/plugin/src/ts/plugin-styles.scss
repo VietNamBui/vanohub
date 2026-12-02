@@ -2,80 +2,13 @@
 //
 // SPDX-License-Identifier: MIT
 
-@import '@root/base';
-
-$cvat-issue-accent-color: #ff7300;
-$cvat-conflict-accent-color: #e10602;
 $qc-surface: #ffffff;
-$qc-surface-muted: #fafafa;
-$qc-surface-subtle: #f5f7fa;
-$qc-border: #e5e7eb;
-$qc-border-strong: #d1d5db;
-$qc-text-primary: #111827;
-$qc-text-secondary: #4b5563;
-$qc-text-muted: #6b7280;
-
-// ---------------------------------------------------------------------------
-// 1. CVAT Workspace Sidebar Flex Layout & Global Guards
-// ---------------------------------------------------------------------------
-.cvat-objects-sidebar > .ant-layout-sider-children {
-    display: flex !important;
-    flex-direction: column !important;
-    height: 100% !important;
-    overflow: hidden !important;
-
-    > .cvat-objects-sidebar-tabs {
-        flex: 1 1 0 !important;
-        min-height: 0 !important;
-        height: 0 !important;
-        overflow: hidden !important;
-
-        .ant-tabs-content-holder,
-        .ant-tabs-content,
-        .ant-tabs-tabpane-active {
-            height: 100% !important;
-            min-height: 0 !important;
-            overflow: hidden !important;
-        }
-    }
-
-    > .cvat-objects-appearance-collapse {
-        flex-shrink: 0 !important;
-        border-top: 1px solid $border-color-1 !important;
-        background: $background-color-2 !important;
-        position: relative !important;
-        z-index: 5 !important;
-
-        > .ant-collapse-item {
-            border: none !important;
-
-            > .ant-collapse-header {
-                height: 26px !important;
-                line-height: 20px !important;
-                padding: 3px 10px !important;
-                background: $header-color !important;
-                border-bottom: 1px solid $border-color-1 !important;
-                font-size: 11px !important;
-                font-weight: 600 !important;
-                color: $text-color !important;
-
-                .ant-collapse-arrow {
-                    top: 6px !important;
-                    font-size: 10px !important;
-                }
-            }
-
-            > .ant-collapse-content {
-                background: $background-color-2 !important;
-                border-bottom: none !important;
-
-                > .ant-collapse-content-box {
-                    padding: $grid-unit-size 10px !important;
-                }
-            }
-        }
-    }
-}
+$qc-surface-subtle: #f8fafc;
+$qc-surface-muted: #f1f5f9;
+$qc-border: #e2e8f0;
+$qc-border-strong: #cbd5e1;
+$qc-text-primary: #0f172a;
+$qc-text-secondary: #475569;
 
 body[data-qc-defect-menu-active='true'] {
     .cvat-canvas-context-menu:not(.cvat-qc-simple-context-menu) {
@@ -83,7 +16,6 @@ body[data-qc-defect-menu-active='true'] {
     }
 }
 
-// Strict read-only annotation guard for QC reviewers / Dept Head / submitted annotators
 body[data-qc-readonly-annotations='true'] {
     .cvat-annotation-header-save-button,
     .cvat-annotation-header-undo-button,
@@ -108,1104 +40,142 @@ body[data-qc-readonly-annotations='true'] {
     }
 }
 
-.cvat-task-qc-dashboard-card ~ .cvat-jobs-list-wrapper,
-.cvat-task-qc-dashboard-card ~ .cvat-task-job-list,
-.cvat-task-qc-dashboard-card ~ .ant-row:has(.cvat-tasks-pagination) {
-    display: none;
-}
-
 // ---------------------------------------------------------------------------
-// 2. QC Sidebar Shell & Sticky Compact Header
+// 1. Read-Only Issue List Sidebar
 // ---------------------------------------------------------------------------
 .cvat-qc-sidebar-container {
     display: flex;
     flex-direction: column;
     height: 100%;
-    width: 100%;
-    background: $background-color-2;
-    overflow: hidden;
+    background: $qc-surface;
     color: $qc-text-primary;
-
-    .cvat-qc-console-header,
-    .cvat-qc-role-panel,
-    .cvat-qc-rejection-banner,
-    .cvat-qc-escalation-warning-banner,
-    .cvat-qc-lot-reject-banner,
-    .cvat-qc-job-progress-strip,
-    .cvat-qc-triage-toolbar,
-    .cvat-qc-bulk-complete-bar {
-        flex-shrink: 0;
-    }
-
-    .cvat-objects-sidebar-issues-list {
-        flex: 1 1 0;
-        min-height: 0;
-        overflow-y: auto;
-        padding: 6px 8px 16px;
-        background: $background-color-2;
-    }
+    font-size: 12px;
 }
 
-.cvat-qc-console-header {
+.cvat-qc-sidebar-header {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    padding: 7px 9px;
-    background: $qc-surface;
-    border-bottom: 1px solid $qc-border;
-}
-
-.cvat-qc-header-row0,
-.cvat-qc-header-row1,
-.cvat-qc-header-row2 {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    min-width: 0;
-}
-
-.cvat-qc-role-header-pills {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-    min-width: 0;
-}
-
-.cvat-qc-header-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-}
-
-.cvat-qc-role-badge,
-.cvat-qc-stage-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 7px;
-    border-radius: 4px;
-    font-size: 11px;
-    font-weight: 600;
-    line-height: 18px;
-    border: 1px solid $qc-border;
+    gap: 8px;
+    padding: 8px 10px;
     background: $qc-surface-subtle;
-    color: $qc-text-primary;
-    white-space: nowrap;
-
-    &.is-l1 {
-        background: #eff6ff;
-        border-color: #bfdbfe;
-        color: #1d4ed8;
-    }
-
-    &.is-l2 {
-        background: #f5f3ff;
-        border-color: #ddd6fe;
-        color: #6d28d9;
-    }
-
-    &.is-dept {
-        background: #ecfeff;
-        border-color: #a5f3fc;
-        color: #0e7490;
-    }
-
-    &.is-annotator {
-        background: #f0fdf4;
-        border-color: #bbf7d0;
-        color: #15803d;
-    }
-}
-
-.cvat-qc-cap-pill {
-    font-size: 10.5px;
-    padding: 1px 6px;
-    border-radius: 99px;
-    background: #fef3c7;
-    color: #92400e;
-    border: 1px solid #fde68a;
-    font-weight: 600;
-    white-space: nowrap;
-}
-
-// ---------------------------------------------------------------------------
-// 3. Pipeline Stepper (Sidebar Header + Workspace Topbar)
-// ---------------------------------------------------------------------------
-.cvat-qc-stepper {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 10.5px;
-    line-height: 16px;
-    white-space: nowrap;
-
-    &.compact {
-        gap: 2px;
-        font-size: 10px;
-    }
-}
-
-.cvat-qc-stepper-step {
-    padding: 0 5px;
-    border-radius: 9px;
-    border: 1px solid $qc-border-strong;
-    background: $qc-surface;
-    color: $qc-text-muted;
-
-    .compact > & {
-        padding: 0 2px;
-        border: none;
-        background: transparent;
-        border-radius: 3px;
-    }
-
-    &.done {
-        border-color: #bbf7d0;
-        background: #f0fdf4;
-        color: #15803d;
-
-        .compact > & {
-            background: transparent;
-            color: #16a34a;
-        }
-    }
-
-    &.current {
-        border-color: #1677ff;
-        background: #1677ff;
-        color: #ffffff;
-        font-weight: 700;
-
-        .compact > & {
-            padding: 0 5px;
-            background: #1677ff;
-            color: #ffffff;
-        }
-    }
-
-    &.current.rejected {
-        border-color: #ef4444;
-        background: #ef4444;
-
-        .compact > & {
-            background: #ef4444;
-            color: #ffffff;
-        }
-    }
-
-    &.skipped {
-        border-style: dashed;
-        text-decoration: line-through;
-        opacity: 0.6;
-    }
-}
-
-.cvat-qc-stepper-sep {
-    color: #bfbfbf;
-}
-
-.cvat-qc-console-header .cvat-qc-header-stepper {
-    display: flex;
-    min-width: 0;
-    flex: 1 1 auto;
-
-    .cvat-qc-stepper {
-        flex-wrap: nowrap;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
-}
-
-.cvat-qc-header-nav-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-}
-
-.cvat-qc-view-radios {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-
-    .ant-radio-group {
-        display: inline-flex;
-        flex-wrap: nowrap;
-        white-space: nowrap;
-    }
-
-    .ant-radio-button-wrapper {
-        padding: 0 6px !important;
-        font-size: 11px !important;
-        height: 22px !important;
-        line-height: 20px !important;
-    }
-}
-
-.cvat-qc-header-frame-nav {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    flex-shrink: 0;
-}
-
-.cvat-qc-header-pipeline-status {
-    display: inline-flex;
-    align-items: center;
-    margin-right: 12px;
-}
-
-@media (max-width: 1279px) {
-    .cvat-qc-header-pipeline-status {
-        display: none;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 4. Role Panels (QC Reviewer & Annotator Rework), Banners & Progress Strip
-// ---------------------------------------------------------------------------
-.cvat-qc-role-panel,
-.cvat-qc-annotator-panel,
-.cvat-qc-reviewer-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 7px 9px;
-    background: $qc-surface-muted;
     border-bottom: 1px solid $qc-border;
 }
 
-.cvat-qc-audit-progress-row {
+.cvat-qc-sidebar-title-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
 }
 
-.cvat-qc-audit-progress-main {
-    flex: 1;
-    min-width: 0;
-}
-
-// Annotator: progress bar on its own line, count tags below (prevents label/tag overlap
-// in the narrow sidebar).
-.cvat-qc-annotator-panel .cvat-qc-audit-progress-row {
+.cvat-qc-sidebar-filters {
+    display: flex;
     flex-direction: column;
-    align-items: stretch;
-    gap: 4px;
-
-    .cvat-qc-audit-progress-main {
-        width: 100%;
-    }
-
-    .cvat-qc-audit-progress-labels > span {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-}
-
-.cvat-qc-severity-readonly {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 6px;
-    height: 18px;
-    border-radius: 4px;
-    font-size: 10.5px;
-    font-weight: 600;
-    text-transform: none;
-    border: 1px solid $qc-border;
-    color: $qc-text-secondary;
-    background: $qc-surface;
-
-    &.sev-critical {
-        color: #b91c1c;
-        border-color: #fca5a5;
-        background: #fef2f2;
-    }
-
-    &.sev-major {
-        color: #c2410c;
-        border-color: #fdba74;
-        background: #fff7ed;
-    }
-}
-
-.cvat-qc-audit-progress-labels {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
     gap: 6px;
-    font-size: 11px;
-    color: $qc-text-secondary;
-    margin-bottom: 3px;
 }
 
-.cvat-qc-audit-progress-numbers {
-    font-weight: 700;
-    color: $qc-text-primary;
-}
-
-.cvat-qc-audit-progress-meta {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-size: 10.5px;
-    color: $qc-text-muted;
-}
-
-.cvat-qc-sample-badge {
-    display: inline-flex;
-    align-items: center;
-    padding: 0 5px;
-    height: 16px;
-    border-radius: 99px;
-    font-size: 10px;
-    font-weight: 600;
-    background: #eff6ff;
-    color: #1d4ed8;
-    border: 1px solid #bfdbfe;
-    white-space: nowrap;
-}
-
-.cvat-qc-quick-filter-pills {
-    display: grid;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    border: 1px solid $qc-border;
-    border-radius: 5px;
-    overflow: hidden;
-    background: $qc-surface;
-}
-
-.cvat-qc-annotator-counts-strip {
+.cvat-qc-sidebar-filter-row {
     display: flex;
     align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 6px;
 }
 
-.cvat-qc-filter-pill {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 2px;
-    padding: 3px 2px;
-    border: none;
-    border-right: 1px solid $qc-border;
-    background: $qc-surface;
-    color: $qc-text-secondary;
-    font-size: 10.5px;
-    line-height: 15px;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background 0.15s, color 0.15s;
+.cvat-qc-sidebar-list {
+    flex: 1;
+    overflow-y: auto;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
 
-    &:last-child {
-        border-right: none;
-    }
+.cvat-qc-issue-card {
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid $qc-border;
+    background: $qc-surface;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
 
     &:hover {
+        border-color: #93c5fd;
         background: $qc-surface-subtle;
-        color: $qc-text-primary;
     }
 
-    &.active {
-        background: #1677ff;
-        color: #ffffff;
-        font-weight: 600;
+    &.focused {
+        border-color: #1677ff;
+        background: #eff6ff;
     }
 
-    &.has-alert {
-        color: #b91c1c;
-
-        &.active {
-            background: #dc2626;
-            color: #ffffff;
-        }
+    &.resolved {
+        opacity: 0.75;
     }
 }
 
-.cvat-qc-count-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
-    border-radius: 5px;
-    border: 1px solid $qc-border;
-    background: $qc-surface;
-    color: $qc-text-secondary;
-    font-size: 11px;
-    line-height: 16px;
-}
-
-.cvat-qc-role-panel-actions {
+.cvat-qc-issue-card-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    flex-wrap: wrap;
+    margin-bottom: 4px;
 }
 
-.cvat-qc-reviewer-tools-bar {
-    display: flex;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 5px;
-}
-
-.cvat-qc-reviewer-actions-row {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: nowrap;
-
-    .ant-btn-sm {
-        padding: 0 6px;
-        font-size: 11px;
-    }
-}
-
-.cvat-qc-annotator-escalate-strip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 4px 7px;
-    background: $qc-surface;
-    border: 1px dashed $qc-border-strong;
-    border-radius: 5px;
-    font-size: 11px;
-}
-
-.cvat-qc-rejection-banner,
-.cvat-qc-escalation-warning-banner,
-.cvat-qc-lot-reject-banner {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 6px 9px;
-    font-size: 11.5px;
+.cvat-qc-issue-card-title {
+    font-weight: 600;
+    color: $qc-text-primary;
     line-height: 1.35;
-    border-bottom: 1px solid $qc-border;
 }
 
-.cvat-qc-rejection-banner {
-    background: #fef2f2;
-    border-left: 3px solid #dc2626;
-    color: #991b1b;
-}
-
-.cvat-qc-escalation-warning-banner,
-.cvat-qc-lot-reject-banner {
-    background: #fffbeb;
-    border-left: 3px solid #d97706;
-    color: #92400e;
-}
-
-.cvat-qc-job-progress-strip {
-    padding: 5px 9px;
-    background: $qc-surface;
-    border-bottom: 1px solid $qc-border;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.cvat-qc-job-progress-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    flex-wrap: wrap;
+.cvat-qc-issue-card-note {
+    margin-top: 2px;
+    color: $qc-text-secondary;
     font-size: 11px;
-}
-
-.cvat-qc-job-progress-title {
-    font-weight: 600;
-    color: $qc-text-secondary;
-}
-
-.cvat-qc-job-progress-counts {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
-}
-
-.cvat-qc-prog-pill {
-    font-size: 10px;
-    padding: 0 5px;
-    border-radius: 4px;
-    font-weight: 600;
-    border: 1px solid $qc-border;
-    background: $qc-surface-subtle;
-    color: $qc-text-secondary;
-
-    &.is-open {
-        background: #fef2f2;
-        border-color: #fecaca;
-        color: #b91c1c;
-    }
-
-    &.is-fixed {
-        background: #fffbeb;
-        border-color: #fde68a;
-        color: #b45309;
-    }
-
-    &.is-closed {
-        background: #f0fdf4;
-        border-color: #bbf7d0;
-        color: #15803d;
-    }
-}
-
-.cvat-qc-job-progress-bar-track {
-    width: 100%;
-    height: 4px;
-    border-radius: 2px;
-    background: #fee2e2;
-    overflow: hidden;
-    display: flex;
-}
-
-.cvat-qc-job-progress-bar-closed {
-    height: 100%;
-    background: #22c55e;
-}
-
-.cvat-qc-job-progress-bar-fixed {
-    height: 100%;
-    background: #f59e0b;
-}
-
-// ---------------------------------------------------------------------------
-// 5. Search / Sort / Track Group Toolbar & Bulk Bar
-// ---------------------------------------------------------------------------
-.cvat-qc-triage-toolbar {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding: 6px 9px;
-    background: $qc-surface;
-    border-bottom: 1px solid $qc-border;
-}
-
-.cvat-qc-triage-search-row {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-}
-
-.cvat-qc-triage-search {
-    flex: 1;
-    min-width: 0;
-}
-
-.cvat-qc-triage-controls {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: nowrap;
-}
-
-.cvat-qc-triage-category {
-    flex: 1;
-    min-width: 68px;
-}
-
-.cvat-qc-triage-sort {
-    width: 88px;
-    flex-shrink: 0;
-}
-
-.cvat-qc-triage-filter-toggle {
-    flex-shrink: 0;
-    position: relative;
-
-    &.has-active:not(.ant-btn-primary) {
-        border-color: #1677ff;
-        color: #1677ff;
-    }
-}
-
-.cvat-qc-triage-group-btn {
-    flex-shrink: 0;
-    padding: 0 6px !important;
-    font-size: 11px !important;
-}
-
-.cvat-qc-create-defect-btn,
-.cvat-qc-create-escalation-btn {
-    flex-shrink: 0;
-}
-
-.cvat-qc-bulk-complete-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 5px 9px;
-    background: #eff6ff;
-    border-bottom: 1px solid #bfdbfe;
-    font-size: 11px;
-}
-
-.cvat-qc-bulk-complete-actions {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-}
-
-// ---------------------------------------------------------------------------
-// 6. Track Groups & Compact / Expanded Issue Cards
-// ---------------------------------------------------------------------------
-.cvat-qc-track-group {
-    margin-bottom: 8px;
-    border: 1px solid $qc-border;
-    border-radius: 6px;
-    background: $qc-surface;
-    overflow: hidden;
-}
-
-.cvat-qc-track-group-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    padding: 5px 8px;
-    background: $qc-surface-subtle;
-    border-bottom: 1px solid $qc-border;
-    cursor: pointer;
-    font-size: 11.5px;
-    font-weight: 600;
-}
-
-.cvat-qc-track-group-left {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    min-width: 0;
-}
-
-.cvat-qc-track-group-title {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.cvat-qc-track-group-count {
-    font-size: 10.5px;
-    color: $qc-text-muted;
-    flex-shrink: 0;
-}
-
-.cvat-qc-track-group-body {
-    padding: 5px;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.cvat-simple-issue-card {
-    background: $qc-surface;
-    border: 1px solid $qc-border;
-    border-left-width: 3px;
-    border-radius: 6px;
-    padding: 6px 8px;
-    margin-bottom: 6px;
-    transition: border-color 0.15s, box-shadow 0.15s;
-
-    &.is-open {
-        border-left-color: #ef4444;
-    }
-
-    &.is-addressed {
-        border-left-color: #f59e0b;
-    }
-
-    &.is-resolved {
-        border-left-color: #22c55e;
-        opacity: 0.85;
-    }
-
-    &.is-not-an-issue {
-        border-left-color: #9ca3af;
-        opacity: 0.8;
-    }
-
-    &.is-unclear {
-        border-left-color: #8b5cf6;
-    }
-
-    &.is-active {
-        box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.25);
-        border-color: #1677ff;
-    }
-}
-
-.cvat-qc-issue-row-compact {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    cursor: pointer;
-    min-width: 0;
-}
-
-.cvat-qc-sev-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex-shrink: 0;
-
-    &.sev-critical {
-        background: #dc2626;
-    }
-
-    &.sev-major {
-        background: #ea580c;
-    }
-
-    &.sev-minor {
-        background: #d97706;
-    }
-}
-
-.cvat-issue-code-mono-pill,
-.cvat-qc-row-code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 10.5px;
-    font-weight: 600;
-    padding: 0 5px;
-    border-radius: 3px;
-    background: $qc-surface-subtle;
-    border: 1px solid $qc-border;
-    color: $qc-text-primary;
-    flex-shrink: 0;
-}
-
-.cvat-qc-row-loc {
-    font-size: 10.5px;
-    color: $qc-text-muted;
-    flex-shrink: 0;
-}
-
-.cvat-qc-row-summary {
-    flex: 1;
-    min-width: 0;
-    font-size: 11.5px;
-    color: $qc-text-primary;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.cvat-qc-row-status {
-    font-size: 10px;
-    font-weight: 600;
-    padding: 0 5px;
-    border-radius: 4px;
-    flex-shrink: 0;
-    background: $qc-surface-subtle;
-    color: $qc-text-secondary;
-}
-
-.cvat-qc-issue-expanded {
-    margin-top: 6px;
-    padding-top: 6px;
-    border-top: 1px solid #f3f4f6;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-}
-
-.cvat-qc-expanded-top,
-.cvat-simple-issue-submeta,
-.cvat-qc-expanded-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    flex-wrap: wrap;
-}
-
-.cvat-qc-expanded-badges,
-.cvat-simple-issue-pills,
-.cvat-qc-action-cluster {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    flex-wrap: wrap;
-}
-
-.cvat-issue-severity-pill {
-    font-size: 10px;
-    font-weight: 700;
-    padding: 0 5px;
-    border-radius: 4px;
-    text-transform: none;
-
-    &.is-critical {
-        background: #fee2e2;
-        color: #b91c1c;
-    }
-
-    &.is-major {
-        background: #ffedd5;
-        color: #c2410c;
-    }
-
-    &.is-minor {
-        background: #fef3c7;
-        color: #b45309;
-    }
-}
-
-.cvat-issue-param-pill,
-.cvat-issue-frame-badge,
-.cvat-issue-source-badge,
-.cvat-issue-scope-pill,
-.cvat-qc-inspect-view-pill,
-.cvat-issue-within-bounds-pill {
-    font-size: 10px;
-    padding: 0 5px;
-    border-radius: 3px;
-    border: 1px solid $qc-border;
-    background: $qc-surface-subtle;
-    color: $qc-text-secondary;
-}
-
-.cvat-qc-expanded-notes {
-    font-size: 11.5px;
-    color: $qc-text-primary;
     line-height: 1.4;
     word-break: break-word;
 }
 
-.cvat-qc-rework-diff-row {
+.cvat-qc-issue-card-meta {
+    margin-top: 6px;
     display: flex;
-    align-items: center;
-    gap: 4px;
     flex-wrap: wrap;
-    padding: 3px 6px;
-    border-radius: 4px;
-    background: #eff6ff;
-    border: 1px solid #dbeafe;
-    font-size: 10.5px;
-}
-
-.cvat-qc-rework-diff-pill {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    color: #1e40af;
-    font-weight: 600;
-
-    &.is-extra {
-        flex-basis: 100%;
-        color: #6d28d9;
-        font-weight: 500;
-    }
-
-    &.is-zero {
-        color: $qc-text-muted;
-    }
-}
-
-.cvat-qc-micro-edit-badge {
-    padding: 0 5px;
-    border-radius: 3px;
-    background: #fef2f2;
-    color: #b91c1c;
-    border: 1px solid #fecaca;
-    font-weight: 700;
-    font-size: 10px;
-}
-
-.cvat-qc-root-cause-pill {
-    font-size: 10px;
-    padding: 0 5px;
-    border-radius: 4px;
-    background: #f5f3ff;
-    color: #6d28d9;
-    border: 1px solid #ddd6fe;
-    font-weight: 600;
-}
-
-.cvat-qc-root-cause-select {
-    min-width: 115px;
-}
-
-.cvat-simple-issue-ruling-banner,
-.cvat-simple-issue-dispute-banner,
-.cvat-simple-issue-promoted-banner,
-.cvat-qc-precedent-inline-banner {
-    padding: 5px 7px;
-    border-radius: 4px;
+    gap: 4px;
     font-size: 11px;
-    line-height: 1.35;
+    color: $qc-text-secondary;
 }
 
-.cvat-simple-issue-ruling-banner {
-    background: #f5f3ff;
-    border: 1px solid #ddd6fe;
-    color: #4c1d95;
-}
-
-.cvat-simple-issue-dispute-banner {
-    background: #fffbeb;
-    border: 1px solid #fde68a;
-    color: #78350f;
-}
-
-.cvat-qc-precedent-inline-banner {
-    background: #f0fdf4;
-    border: 1px solid #bbf7d0;
-    color: #166534;
-}
-
-.cvat-simple-issue-thread {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding-top: 4px;
+.cvat-qc-issue-card-thread {
+    margin-top: 6px;
+    padding-top: 6px;
     border-top: 1px dashed $qc-border;
 }
 
-.cvat-simple-issue-comment {
+.cvat-qc-thread-toggle {
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #1677ff;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.cvat-qc-thread-items {
+    margin-top: 4px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.cvat-qc-thread-item {
     font-size: 11px;
     color: $qc-text-secondary;
-    background: $qc-surface-subtle;
-    padding: 3px 6px;
+    background: $qc-surface-muted;
+    padding: 4px 6px;
     border-radius: 4px;
-}
-
-.cvat-qc-empty-state {
-    padding: 20px 10px;
-    text-align: center;
-    color: $qc-text-muted;
-    font-size: 12px;
+    word-break: break-word;
 }
 
 // ---------------------------------------------------------------------------
-// 7. Create Defect Modal & Precedent Suggestions
-// ---------------------------------------------------------------------------
-.cvat-qc-create-defect-body {
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-}
-
-.cvat-qc-modal-field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.cvat-qc-modal-field-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    font-size: 12px;
-    font-weight: 600;
-    color: $qc-text-primary;
-}
-
-.cvat-qc-modal-category-tabs {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-}
-
-.cvat-qc-modal-subdefect-list {
-    max-height: 210px;
-    overflow-y: auto;
-    border: 1px solid $qc-border;
-    border-radius: 6px;
-    padding: 4px;
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-}
-
-.cvat-qc-modal-subdefect-item {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    text-align: left;
-    padding: 5px 8px;
-    border-radius: 4px;
-    border: 1px solid transparent;
-    background: $qc-surface;
-    cursor: pointer;
-    font-size: 12px;
-
-    &:hover {
-        background: $qc-surface-subtle;
-    }
-
-    &.selected {
-        background: #eff6ff;
-        border-color: #1677ff;
-    }
-}
-
-.cvat-qc-modal-subdefect-main,
-.cvat-qc-modal-subdefect-badges {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.cvat-qc-modal-coords-row {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-}
-
-.cvat-qc-modal-warn-banner {
-    padding: 6px 8px;
-    border-radius: 5px;
-    background: #fffbeb;
-    border: 1px solid #fde68a;
-    color: #92400e;
-    font-size: 11.5px;
-}
-
-.cvat-qc-precedent-suggest-box {
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-    padding: 8px;
-    border-radius: 6px;
-    background: #f0fdf4;
-    border: 1px solid #bbf7d0;
-}
-
-.cvat-qc-precedent-suggest-card {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 6px 8px;
-    border-radius: 5px;
-    background: $qc-surface;
-    border: 1px solid $qc-border;
-    cursor: pointer;
-
-    &.selected {
-        border-color: #16a34a;
-        background: #f0fdf4;
-        box-shadow: 0 0 0 1px #16a34a;
-    }
-}
-
-// ---------------------------------------------------------------------------
-// 8. 3D Canvas Defect Context Menu
+// 2. 3D Canvas Defect Context Menu
 // ---------------------------------------------------------------------------
 .cvat-qc-simple-context-menu {
     position: fixed;
@@ -1243,15 +213,6 @@ body[data-qc-readonly-annotations='true'] {
     gap: 8px;
 }
 
-.cvat-qc-simple-menu-warn {
-    padding: 5px 8px;
-    border-radius: 4px;
-    background: #fef2f2;
-    border: 1px solid #fecaca;
-    color: #991b1b;
-    font-size: 11px;
-}
-
 .cvat-qc-simple-existing-list {
     display: flex;
     flex-direction: column;
@@ -1265,10 +226,18 @@ body[data-qc-readonly-annotations='true'] {
     align-items: center;
     justify-content: space-between;
     gap: 6px;
+    width: 100%;
     padding: 4px 6px;
     border-radius: 4px;
     background: $qc-surface-muted;
     border: 1px solid $qc-border;
+    cursor: pointer;
+    text-align: left;
+
+    &:hover {
+        border-color: #93c5fd;
+        background: #eff6ff;
+    }
 }
 
 .cvat-qc-tab-chips,
@@ -1329,79 +298,36 @@ body[data-qc-readonly-annotations='true'] {
     }
 }
 
-.cvat-qc-hotkey-kbd {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 10px;
-    padding: 0 4px;
-    border-radius: 3px;
-    border: 1px solid $qc-border-strong;
-    background: $qc-surface-subtle;
-    color: $qc-text-secondary;
-}
-
 .cvat-qc-simple-menu-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 10px;
-    border-top: 1px solid $qc-border;
-    background: $qc-surface-subtle;
-}
-
-// ---------------------------------------------------------------------------
-// 9. Outcomes, Precedents, Taxonomy & Dashboards
-// ---------------------------------------------------------------------------
-.cvat-qc-outcomes-kpis {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 8px;
-}
-
-.cvat-qc-kpi-card {
     padding: 8px 10px;
-    border-radius: 6px;
-    border: 1px solid $qc-border;
-    background: $qc-surface-muted;
-}
-
-.cvat-qc-kpi-label {
-    font-size: 11px;
-    color: $qc-text-muted;
-}
-
-.cvat-qc-kpi-value {
-    font-size: 18px;
-    font-weight: 700;
-    color: $qc-text-primary;
-}
-
-.cvat-qc-lineage-step {
-    padding: 6px 8px;
-    border-left: 2px solid #1677ff;
     background: $qc-surface-subtle;
-    border-radius: 0 4px 4px 0;
-    margin-bottom: 6px;
+    border-top: 1px solid $qc-border;
 }
 
-.cvat-qc-dashboard-shell {
-    max-width: 1380px;
-    margin: 0 auto;
-    padding: 20px 24px 40px;
-}
+.cvat-qc-severity-readonly {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 600;
 
-.cvat-task-qc-dashboard-card {
-    margin-bottom: 16px;
-}
+    &.sev-critical {
+        background: #fef2f2;
+        color: #b91c1c;
+    }
 
-.cvat-qc-taxonomy-manager {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
+    &.sev-major {
+        background: #fff7ed;
+        color: #c2410c;
+    }
 
-.cvat-qc-automation-panel {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    &.sev-minor {
+        background: #f1f5f9;
+        color: #475569;
+    }
 }

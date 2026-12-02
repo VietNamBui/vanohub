@@ -6,7 +6,7 @@
 
 import { Issue } from 'cvat-core-wrapper';
 import {
-    DOMAIN_DEFECT_CATEGORIES, DomainDefectCategory, isValidQcRole, IssueTaxonomy,
+    DOMAIN_DEFECT_CATEGORIES, DomainDefectCategory, IssueTaxonomy,
     PLAIN_TITLES_BY_CODE, SubDefectChoice, parseIssueComment,
 } from './issue-taxonomy';
 import { getIssueShapeServerID, getIssueTrackServerID } from './issue-track';
@@ -16,7 +16,6 @@ export interface MenuCategory extends Omit<DomainDefectCategory, 'defects'> {
     defects: SubDefectChoice[];
 }
 
-// Taxonomy code prefix -> menu category id
 const PREFIX_TO_CATEGORY: Record<string, string> = {
     GEO: 'GEOMETRY',
     TRK: 'TRACKING',
@@ -28,11 +27,8 @@ const PREFIX_TO_CATEGORY: Record<string, string> = {
 const SEVERITIES = new Set(['critical', 'major', 'minor']);
 
 /**
- * The menu's defect catalog, reconciled with the server taxonomy for this job:
- *  - only codes the server accepts are offered (an unknown code is rejected on save);
- *  - the severity shown is the server's (the menu used to show "minor" but file "major");
- *  - server codes the catalog does not describe are still offered, under their category.
- * Without a taxonomy (gate off / not loaded) the built-in catalog is returned unchanged.
+ * Reconciles the built-in defect catalog with an optional custom taxonomy.
+ * Without a custom taxonomy, returns the built-in E1-E6 catalog unchanged.
  */
 export function buildMenuCatalog(
     taxonomy: IssueTaxonomy | null,
@@ -58,7 +54,7 @@ export function buildMenuCatalog(
         if (seen.has(entry.code)) continue;
         const catId = PREFIX_TO_CATEGORY[entry.code.split('-')[0]];
         const cat = out.find((c) => c.id === catId);
-        if (!cat) continue; // pipeline-only codes (FMT-*) are not flagged by hand
+        if (!cat) continue;
         const codeUpper = entry.code.trim().toUpperCase();
         const readable = (entry.name || entry.code).replace(/_/g, ' ');
         const localizedLabel = PLAIN_TITLES_BY_CODE[codeUpper] || (readable.charAt(0).toUpperCase() + readable.slice(1));
@@ -124,8 +120,6 @@ export function nearbyMissingIssues(
     return (issues || []).filter((issue) => {
         if (issue.frame !== frame) return false;
         if (!UNRESOLVED.has(getIssueStatus(issue))) return false;
-        // Manual issues carry EXI-MISS; auto-filed ones use the broad category code (E1 also
-        // covers duplicates/ghosts), so they are recognised by their `exi_miss` ref instead.
         const { code, ref } = parseIssueComment(issue.comments?.[0]?.message || '');
         const isUnboundPin = (code === 'E1' || code === 'CLS-UNK') &&
             getIssueTrackServerID(issue.position) === null &&
@@ -140,148 +134,31 @@ export function nearbyMissingIssues(
     });
 }
 
-export function normalizePipelineStep(rawStep?: string | null): string | null {
-    if (typeof rawStep !== 'string') return null;
-    const trimmed = rawStep.trim().toLowerCase();
-    if (!trimmed) return null;
-    return trimmed === 'team_lead' ? 'l1_qc' : trimmed;
-}
-
-export function inferPipelineStepFromJobStage(
-    stage?: string | null,
-    state?: string | null,
-): string | null {
-    const normStage = typeof stage === 'string' ? stage.trim().toLowerCase() : '';
-    const normState = typeof state === 'string' ? state.trim().toLowerCase() : '';
-    if (normStage === 'validation') return 'l1_qc';
-    if (normStage === 'l2_qc') return 'l2_qc';
-    if (normStage === 'acceptance') {
-        return normState === 'completed' ? 'completed' : 'dept_head';
-    }
-    if (normStage === 'annotation') return 'annotator';
-    return null;
-}
-
 export interface DefectContextMenuAccessInput {
     is3D: boolean;
-    taxonomyLoaded: boolean;
-    taxonomy?: Partial<IssueTaxonomy> | null;
-    activeJobCtx?: {
-        roleResolved?: boolean;
-        userRole?: string | null;
-        pipelineStep?: string | null;
-        canEditAnnotations?: boolean;
-        canFlagDefects?: boolean;
-    } | null;
-    jobStage?: string | null;
-    jobState?: string | null;
     workspace?: string | null;
 }
 
 export interface DefectContextMenuAccessResult {
-    userRole: string | null;
-    activePipelineStep: string | null;
-    isQcReviewer: boolean;
-    isAnnotator: boolean;
-    canAdjudicateEscalation: boolean;
     shapeMenuAllowed: boolean;
     pointMenuAllowed: boolean;
 }
 
+/**
+ * Pure UI-only access guard for 3D right-click issue logging:
+ * - In `Review` workspace: right-click on any cuboid or point-cloud opens the defect logger menu.
+ * - In `Standard 3D` workspace: right-click on empty point-cloud opens point-cloud issue logging,
+ *   while cuboid right-click stays untouched so native CVAT cuboid editing actions remain usable.
+ * Stock CVAT OPA enforces `POST /api/issues` authorization; VanoHub enforces role/four-eyes on import.
+ */
 export function deriveDefectContextMenuAccess(
     input: DefectContextMenuAccessInput,
 ): DefectContextMenuAccessResult {
-    const {
-        is3D,
-        taxonomyLoaded,
-        taxonomy,
-        activeJobCtx,
-        jobStage,
-        jobState,
-        workspace,
-    } = input;
-
-    const rawRole = activeJobCtx?.userRole ||
-        (taxonomy ? (taxonomy.userRole || (taxonomy.canFlag ? 'l1_qc' : null)) : null);
-    const normRoleRaw = typeof rawRole === 'string' ? rawRole.trim().toLowerCase() : '';
-    const userRole = isValidQcRole(normRoleRaw) ? normRoleRaw : null;
-
-    const activePipelineStep = normalizePipelineStep(activeJobCtx?.pipelineStep) ??
-        inferPipelineStepFromJobStage(jobStage, jobState);
-
-    const canFlagDefects = Boolean(
-        (activeJobCtx?.roleResolved && typeof activeJobCtx.canFlagDefects === 'boolean') ?
-            activeJobCtx.canFlagDefects :
-            (taxonomy?.canFlagDefects ?? ['l1_qc', 'l2_qc', 'dept_head'].includes(userRole || '')),
-    );
-
-    const isQcReviewer = Boolean(
-        taxonomyLoaded &&
-        (userRole === 'l1_qc' || userRole === 'l2_qc' || userRole === 'dept_head') &&
-        canFlagDefects &&
-        (!activePipelineStep || (
-            activePipelineStep !== 'completed' && (
-                (userRole === 'l1_qc' && (
-                    activePipelineStep === 'pre_qc' ||
-                    activePipelineStep === 'annotator' ||
-                    activePipelineStep === 'l1_qc'
-                )) ||
-                (userRole === 'l2_qc' && (
-                    activePipelineStep === 'pre_qc' ||
-                    activePipelineStep === 'annotator' ||
-                    activePipelineStep === 'l1_qc' ||
-                    activePipelineStep === 'l2_qc'
-                )) ||
-                (userRole === 'dept_head')
-            )
-        )),
-    );
-
-    const isAnnotator = Boolean(
-        taxonomyLoaded &&
-        userRole === 'annotator' &&
-        Boolean(activeJobCtx ? activeJobCtx.canEditAnnotations : taxonomy?.canMutateAnnotations) &&
-        (!activePipelineStep || activePipelineStep === 'annotator'),
-    );
-
-    const canAdjudicateEscalation = Boolean(
-        taxonomyLoaded &&
-        userRole &&
-        (
-            (taxonomy as any)?.canAdjudicateEscalation ??
-            ['l1_qc', 'l2_qc', 'dept_head'].includes(userRole)
-        ),
-    );
-
+    const { is3D, workspace } = input;
     const isReviewWs = workspace === 'Review';
     const isStandard3DWs = workspace === 'Standard 3D';
-    const in3DWorkspace = isReviewWs || isStandard3DWs;
-
-    const shapeMenuAllowed = Boolean(
-        is3D &&
-        taxonomyLoaded &&
-        userRole &&
-        (
-            (isQcReviewer && in3DWorkspace) ||
-            (isAnnotator && isReviewWs)
-        ),
-    );
-
-    const pointMenuAllowed = Boolean(
-        is3D &&
-        taxonomyLoaded &&
-        userRole &&
-        in3DWorkspace &&
-        (isQcReviewer || isAnnotator),
-    );
-
     return {
-        userRole,
-        activePipelineStep,
-        isQcReviewer,
-        isAnnotator,
-        canAdjudicateEscalation,
-        shapeMenuAllowed,
-        pointMenuAllowed,
+        shapeMenuAllowed: Boolean(is3D && isReviewWs),
+        pointMenuAllowed: Boolean(is3D && (isReviewWs || isStandard3DWs)),
     };
 }

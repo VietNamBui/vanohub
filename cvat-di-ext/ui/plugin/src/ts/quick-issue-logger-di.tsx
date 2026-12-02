@@ -7,11 +7,9 @@ import React, {
 } from 'react';
 import { getCore, type Issue, type Job } from 'cvat-core-wrapper';
 
-import { fetchIssueTaxonomy } from './utils/issue-taxonomy';
 import type { QuickIssueLoggerGateway } from './utils/quick-issue-logger-core';
 
 export const defaultQuickIssueLoggerGateway: QuickIssueLoggerGateway = {
-    fetchTaxonomy: (jobId, userKey) => fetchIssueTaxonomy(jobId, userKey),
     openIssue: async (job: Job, payload: { frame: number; position: number[]; message: string }): Promise<Issue> => {
         const core = getCore();
         // CRITICAL (cvat-core/src/issue.ts:75): pass position via constructor ONLY.

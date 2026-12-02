@@ -74,207 +74,6 @@ index a1bf79ba8..5cd37cde2 100644
 +}
 +
 +export default IssuesListComponentWrap;
-diff --git a/cvat-ui/src/components/annotation-page/top-bar/annotation-menu.tsx b/cvat-ui/src/components/annotation-page/top-bar/annotation-menu.tsx
-index e1722b3ca..08958c054 100644
---- a/cvat-ui/src/components/annotation-page/top-bar/annotation-menu.tsx
-+++ b/cvat-ui/src/components/annotation-page/top-bar/annotation-menu.tsx
-@@ -14,7 +14,7 @@ import Icon from '@ant-design/icons';
- import { MenuProps } from 'antd/lib/menu';
- 
- import { MainMenuIcon } from 'icons';
--import { Job, JobState } from 'cvat-core-wrapper';
-+import { DimensionType, Job, JobState } from 'cvat-core-wrapper';
- import { usePlugins } from 'utils/hooks';
- 
- import { openAnnotationsActionModal } from 'components/annotation-page/annotations-actions/annotations-actions-modal';
-@@ -55,6 +55,18 @@ function AnnotationMenuComponent(props: Props): JSX.Element {
-         { jobInstance },
-     );
-     const { stopFrame } = jobInstance;
-+    const is3DJob = jobInstance?.dimension === DimensionType.DIMENSION_3D;
-+    const [, setQcCtxTick] = useState(0);
-+
-+    useEffect(() => {
-+        if (!is3DJob) return undefined;
-+        const onQcCtx = (): void => setQcCtxTick((v) => v + 1);
-+        window.addEventListener('cvat-ext:job-context-updated', onQcCtx);
-+        return () => window.removeEventListener('cvat-ext:job-context-updated', onQcCtx);
-+    }, [is3DJob]);
-+
-+    const qcCtx = is3DJob && (window as any).__cvat3DQcJobContext?.jobId === jobInstance?.id ?
-+        (window as any).__cvat3DQcJobContext : null;
- 
-     useEffect(() => {
-         setJobState(jobInstance.state);
-@@ -106,32 +118,43 @@ function AnnotationMenuComponent(props: Props): JSX.Element {
-     };
- 
-     const menuItems: [NonNullable<MenuProps['items']>[0], number][] = [];
--
--    menuItems.push([{
--        key: Actions.LOAD_JOB_ANNO,
--        label: 'Upload annotations',
--        onClick: uploadAnnotations,
--    }, 10]);
--
--    menuItems.push([{
--        key: Actions.EXPORT_JOB_DATASET,
--        label: 'Export job dataset',
--        onClick: exportDataset,
--    }, 20]);
--
--    menuItems.push([{
--        key: Actions.REMOVE_ANNOTATIONS,
--        label: 'Remove annotations',
--        onClick: () => setRemoveAnnotationsConfirmOpen(true),
--    }, 30]);
--
--    menuItems.push([{
--        key: Actions.RUN_ACTIONS,
--        label: 'Run actions',
--        onClick: () => {
--            openAnnotationsActionModal();
--        },
--    }, 40]);
-+    const canMutate3DAnno = !is3DJob || Boolean(qcCtx?.canEditAnnotations);
-+    const canExport3DDataset = !is3DJob || Boolean(qcCtx?.canExportDataset);
-+    const finish3DLabel: string | null = is3DJob ?
-+        (qcCtx?.isStepActor ? qcCtx?.primaryTransitionLabel || null : null) :
-+        'Finish the job';
-+
-+    if (canMutate3DAnno) {
-+        menuItems.push([{
-+            key: Actions.LOAD_JOB_ANNO,
-+            label: 'Upload annotations',
-+            onClick: uploadAnnotations,
-+        }, 10]);
-+    }
-+
-+    if (canExport3DDataset) {
-+        menuItems.push([{
-+            key: Actions.EXPORT_JOB_DATASET,
-+            label: 'Export job dataset',
-+            onClick: exportDataset,
-+        }, 20]);
-+    }
-+
-+    if (canMutate3DAnno) {
-+        menuItems.push([{
-+            key: Actions.REMOVE_ANNOTATIONS,
-+            label: 'Remove annotations',
-+            onClick: () => setRemoveAnnotationsConfirmOpen(true),
-+        }, 30]);
-+
-+        menuItems.push([{
-+            key: Actions.RUN_ACTIONS,
-+            label: 'Run actions',
-+            onClick: () => {
-+                openAnnotationsActionModal();
-+            },
-+        }, 40]);
-+    }
- 
-     menuItems.push([{
-         key: Actions.OPEN_TASK,
-@@ -139,47 +162,57 @@ function AnnotationMenuComponent(props: Props): JSX.Element {
-         onClick: openTask,
-     }, 50]);
- 
--    menuItems.push([{
--        key: 'job-state-submenu',
--        popupClassName: 'cvat-annotation-menu-job-state-submenu',
--        label: 'Change job state',
--        children: [{
--            key: `state:${JobState.NEW}`,
--            label: JobState.NEW,
--            className: computeClassName(JobState.NEW),
--            onClick: changeJobState(JobState.NEW),
--        }, {
--            key: `state:${JobState.IN_PROGRESS}`,
--            label: JobState.IN_PROGRESS,
--            className: computeClassName(JobState.IN_PROGRESS),
--            onClick: changeJobState(JobState.IN_PROGRESS),
--        }, {
--            key: `state:${JobState.REJECTED}`,
--            label: JobState.REJECTED,
--            className: computeClassName(JobState.REJECTED),
--            onClick: changeJobState(JobState.REJECTED),
--        }, {
--            key: `state:${JobState.COMPLETED}`,
--            label: JobState.COMPLETED,
--            className: computeClassName(JobState.COMPLETED),
--            onClick: changeJobState(JobState.COMPLETED),
--        }],
--    }, 60]);
--
--    menuItems.push([{
--        key: Actions.FINISH_JOB,
--        label: 'Finish the job',
--        onClick: () => {
--            Modal.confirm({
--                title: 'Would you like to finish the job?',
--                content: 'It will save annotations and set the job state to "completed"',
--                okText: 'Continue',
--                cancelText: 'Cancel',
--                className: 'cvat-modal-content-finish-job',
--                onOk: finishJob,
--            });
--        },
--    }, 70]);
-+    if (!is3DJob) {
-+        menuItems.push([{
-+            key: 'job-state-submenu',
-+            popupClassName: 'cvat-annotation-menu-job-state-submenu',
-+            label: 'Change job state',
-+            children: [{
-+                key: `state:${JobState.NEW}`,
-+                label: JobState.NEW,
-+                className: computeClassName(JobState.NEW),
-+                onClick: changeJobState(JobState.NEW),
-+            }, {
-+                key: `state:${JobState.IN_PROGRESS}`,
-+                label: JobState.IN_PROGRESS,
-+                className: computeClassName(JobState.IN_PROGRESS),
-+                onClick: changeJobState(JobState.IN_PROGRESS),
-+            }, {
-+                key: `state:${JobState.REJECTED}`,
-+                label: JobState.REJECTED,
-+                className: computeClassName(JobState.REJECTED),
-+                onClick: changeJobState(JobState.REJECTED),
-+            }, {
-+                key: `state:${JobState.COMPLETED}`,
-+                label: JobState.COMPLETED,
-+                className: computeClassName(JobState.COMPLETED),
-+                onClick: changeJobState(JobState.COMPLETED),
-+            }],
-+        }, 60]);
-+    }
-+
-+    if (finish3DLabel) {
-+        menuItems.push([{
-+            key: Actions.FINISH_JOB,
-+            label: finish3DLabel,
-+            onClick: () => {
-+                if (is3DJob) {
-+                    window.dispatchEvent(new CustomEvent('cvat-ext:trigger-primary-transition', {
-+                        detail: { jobId: jobInstance.id },
-+                    }));
-+                    return;
-+                }
-+                Modal.confirm({
-+                    title: 'Would you like to finish the job?',
-+                    content: 'It will save annotations and set the job state to "completed"',
-+                    okText: 'Continue',
-+                    cancelText: 'Cancel',
-+                    className: 'cvat-modal-content-finish-job',
-+                    onOk: finishJob,
-+                });
-+            },
-+        }, 70]);
-+    }
- 
-     menuItems.push(
-         ...pluginActions.map(({ component: Component, weight }, index) => {
 diff --git a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx b/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
 index 45bdc2eab..1079d6e48 100644
 --- a/cvat-ui/src/components/annotation-page/top-bar/right-group.tsx
@@ -283,8 +82,7 @@ index 45bdc2eab..1079d6e48 100644
  //
  // SPDX-License-Identifier: MIT
  
--import React, { useEffect, useCallback } from 'react';
-+import React, { useEffect, useCallback, useState } from 'react';
+ import React, { useEffect, useCallback } from 'react';
 +import { useSelector } from 'react-redux';
  import { Col } from 'antd/lib/grid';
  import Icon, { InfoCircleOutlined } from '@ant-design/icons';
@@ -299,17 +97,10 @@ index 45bdc2eab..1079d6e48 100644
  
  import MDEditor from '@uiw/react-md-editor';
  import rehypeSanitize from 'rehype-sanitize';
-@@ -43,6 +45,20 @@ function RightGroup(props: Props): JSX.Element {
+@@ -43,6 +45,13 @@ function RightGroup(props: Props): JSX.Element {
      } = props;
  
      const filters = annotationFilters.length;
-+    const [, setQcCtxTick] = useState(0);
-+    useEffect(() => {
-+        if (jobInstance?.dimension !== DimensionType.DIMENSION_3D) return undefined;
-+        const onQcCtx = (): void => setQcCtxTick((v) => v + 1);
-+        window.addEventListener('cvat-ext:job-context-updated', onQcCtx);
-+        return () => window.removeEventListener('cvat-ext:job-context-updated', onQcCtx);
-+    }, [jobInstance?.dimension]);
 +    const headerPlugins = usePlugins(
 +        (state: CombinedState) => state.plugins.components.annotationPage.header.rightGroup.items,
 +        props,
@@ -320,7 +111,7 @@ index 45bdc2eab..1079d6e48 100644
  
      const openGuide = useCallback(() => {
          const PADDING = Math.min(window.screen.availHeight, window.screen.availWidth) * 0.4;
-@@ -141,6 +157,11 @@ function RightGroup(props: Props): JSX.Element {
+@@ -141,6 +150,11 @@ function RightGroup(props: Props): JSX.Element {
                  <InfoCircleOutlined />
                  Info
              </Button>
@@ -332,17 +123,12 @@ index 45bdc2eab..1079d6e48 100644
              <Button
                  type='link'
                  className={`cvat-annotation-header-filters-button cvat-annotation-header-button ${filters ?
-@@ -166,8 +187,19 @@ function RightGroup(props: Props): JSX.Element {
+@@ -166,8 +180,14 @@ function RightGroup(props: Props): JSX.Element {
                              if (ws === Workspace.STANDARD) {
                                  return null;
                              }
-+                            const qcCtx = (window as any).__cvat3DQcJobContext?.jobId === jobInstance.id ?
-+                                (window as any).__cvat3DQcJobContext : null;
-+                            const defaultAllowed = ws === Workspace.STANDARD3D ||
++                            const wsAllowed = ws === Workspace.STANDARD3D ||
 +                                (ws === Workspace.REVIEW && hasReviewWorkspace3D);
-+                            const wsAllowed = typeof qcCtx?.isWorkspaceAllowed === 'function' ?
-+                                Boolean(qcCtx.isWorkspaceAllowed(ws)) :
-+                                defaultAllowed;
                              return (
 -                                <Select.Option disabled={ws !== Workspace.STANDARD3D} key={ws} value={ws}>
 +                                <Select.Option
@@ -353,319 +139,6 @@ index 45bdc2eab..1079d6e48 100644
                                      {ws}
                                  </Select.Option>
                              );
-diff --git a/cvat-ui/src/components/header/header.tsx b/cvat-ui/src/components/header/header.tsx
-index 69cf18c6d..ce9e341db 100644
---- a/cvat-ui/src/components/header/header.tsx
-+++ b/cvat-ui/src/components/header/header.tsx
-@@ -289,6 +289,10 @@ function HeaderComponent(props: Props): JSX.Element {
-     };
- 
-     const plugins = usePlugins((state: CombinedState) => state.plugins.components.header.userMenu.items, props);
-+    const navigationPlugins = usePlugins(
-+        (state: CombinedState) => state.plugins.components.header.navigation.items,
-+        props,
-+    );
- 
-     const menuItems: [NonNullable<MenuProps['items']>[0], number][] = [];
-     if (user.isStaff) {
-@@ -489,6 +493,11 @@ function HeaderComponent(props: Props): JSX.Element {
-                         Analytics
-                     </Button>
-                 ) : null}
-+                {navigationPlugins
-+                    .sort((item1, item2) => item1.weight - item2.weight)
-+                    .map(({ component: Component }, index) => (
-+                        <Component key={index} targetProps={props} />
-+                    ))}
-             </div>
-             <div className='cvat-right-header'>
-                 <CVATTooltip overlay='Click to open repository'>
-diff --git a/cvat-ui/src/components/job-item/job-item.tsx b/cvat-ui/src/components/job-item/job-item.tsx
-index ea926335a..d510f49be 100644
---- a/cvat-ui/src/components/job-item/job-item.tsx
-+++ b/cvat-ui/src/components/job-item/job-item.tsx
-@@ -20,10 +20,10 @@ import {
- } from '@ant-design/icons/lib/icons';
- import { DurationIcon, FramesIcon } from 'icons';
- import {
--    Job, JobStage, JobState, JobType, Task, User, MediaType,
-+    DimensionType, Job, JobStage, JobState, JobType, Task, User, MediaType,
- } from 'cvat-core-wrapper';
- import { formatTimeShort } from 'audio/utils/format-audio-time';
--import { useIsMounted, useContextMenuClick } from 'utils/hooks';
-+import { useIsMounted, useContextMenuClick, usePlugins } from 'utils/hooks';
- import UserSelector from 'components/task-page/user-selector';
- import CVATTooltip from 'components/common/cvat-tooltip';
- import { CombinedState } from 'reducers';
-@@ -116,6 +116,11 @@ function JobItem(props: Readonly<Props>): JSX.Element {
-     const { itemRef, handleContextMenuClick, handleContextMenuCapture } = useContextMenuClick<HTMLDivElement>();
- 
-     const { stage, state } = job;
-+    const is3DJob = job.dimension === DimensionType.DIMENSION_3D;
-+    const jobItemPlugins = usePlugins(
-+        (state: CombinedState) => state.plugins.components.jobItem.items,
-+        props,
-+    );
-     const created = dayjs(job.createdDate);
-     const updated = dayjs(job.updatedDate);
-     const now = dayjs();
-@@ -200,14 +205,19 @@ function JobItem(props: Readonly<Props>): JSX.Element {
-                                     <Row>
-                                         <Text>Assignee:</Text>
-                                     </Row>
--                                    <UserSelector
--                                        className='cvat-job-assignee-selector'
--                                        value={job.assignee}
--                                        onSelect={(user: User | null): void => {
--                                            if (job?.assignee?.id === user?.id) return;
--                                            onJobUpdate(job, { assignee: user });
--                                        }}
--                                    />
-+                                    <div
-+                                        style={is3DJob ? { pointerEvents: 'none', opacity: 0.9 } : undefined}
-+                                        title={is3DJob ? 'Managed by 3D QC Pipeline' : undefined}
-+                                    >
-+                                        <UserSelector
-+                                            className='cvat-job-assignee-selector'
-+                                            value={job.assignee}
-+                                            onSelect={(user: User | null): void => {
-+                                                if (is3DJob || job?.assignee?.id === user?.id) return;
-+                                                onJobUpdate(job, { assignee: user });
-+                                            }}
-+                                        />
-+                                    </div>
-                                 </Col>
-                                 <Col className='cvat-job-item-select'>
-                                     <Row justify='space-between' align='middle'>
-@@ -215,12 +225,17 @@ function JobItem(props: Readonly<Props>): JSX.Element {
-                                             <Text>Stage:</Text>
-                                         </Col>
-                                     </Row>
--                                    <JobStageSelector
--                                        value={stage}
--                                        onSelect={(newValue: JobStage) => {
--                                            onJobUpdate(job, { stage: newValue });
--                                        }}
--                                    />
-+                                    <div
-+                                        style={is3DJob ? { pointerEvents: 'none', opacity: 0.9 } : undefined}
-+                                        title={is3DJob ? 'Managed by 3D QC Pipeline' : undefined}
-+                                    >
-+                                        <JobStageSelector
-+                                            value={stage}
-+                                            onSelect={(newValue: JobStage) => {
-+                                                if (!is3DJob) onJobUpdate(job, { stage: newValue });
-+                                            }}
-+                                        />
-+                                    </div>
-                                 </Col>
-                                 <Col className='cvat-job-item-select'>
-                                     <Row justify='space-between' align='middle'>
-@@ -228,12 +243,17 @@ function JobItem(props: Readonly<Props>): JSX.Element {
-                                             <Text>State:</Text>
-                                         </Col>
-                                     </Row>
--                                    <JobStateSelector
--                                        value={state}
--                                        onSelect={(newValue: JobState) => {
--                                            onJobUpdate(job, { state: newValue });
--                                        }}
--                                    />
-+                                    <div
-+                                        style={is3DJob ? { pointerEvents: 'none', opacity: 0.9 } : undefined}
-+                                        title={is3DJob ? 'Managed by 3D QC Pipeline' : undefined}
-+                                    >
-+                                        <JobStateSelector
-+                                            value={state}
-+                                            onSelect={(newValue: JobState) => {
-+                                                if (!is3DJob) onJobUpdate(job, { state: newValue });
-+                                            }}
-+                                        />
-+                                    </div>
-                                 </Col>
-                             </Row>
-                         </Col>
-@@ -281,6 +301,11 @@ function JobItem(props: Readonly<Props>): JSX.Element {
-                     </Row>
-                 </Col>
-             </Row>
-+            {jobItemPlugins
-+                .sort((item1, item2) => item1.weight - item2.weight)
-+                .map(({ component: Component }, index) => (
-+                    <Component key={index} targetProps={{ job, task, variant: 'item' }} />
-+                ))}
-             <div
-                 onClick={handleContextMenuClick}
-                 className='cvat-job-item-more-button cvat-actions-menu-button'
-diff --git a/cvat-ui/src/components/jobs-page/actions-menu-items.tsx b/cvat-ui/src/components/jobs-page/actions-menu-items.tsx
-index 9d2364476..ff9ba5c5c 100644
---- a/cvat-ui/src/components/jobs-page/actions-menu-items.tsx
-+++ b/cvat-ui/src/components/jobs-page/actions-menu-items.tsx
-@@ -8,7 +8,7 @@ import { LoadingOutlined } from '@ant-design/icons';
- import { usePlugins } from 'utils/hooks';
- import { CVATMenuEditLabel } from 'components/common/cvat-menu-edit-label';
- import { LabelWithCountHOF } from 'components/common/label-with-count';
--import { Job, JobType } from 'cvat-core-wrapper';
-+import { DimensionType, Job, JobType } from 'cvat-core-wrapper';
- 
- interface MenuItemsData {
-     jobId: number;
-@@ -73,6 +73,8 @@ export default function JobActionsItems(
-     } = menuItemsData;
- 
-     const isBulkMode = jobsToAct.length > 1;
-+    const has3DJob = jobsToAct.some((j) => j.dimension === DimensionType.DIMENSION_3D) ||
-+        (jobMenuProps as { jobInstance?: Job } | null)?.jobInstance?.dimension === DimensionType.DIMENSION_3D;
-     const bulkAllowedKeys = [
-         MenuKeys.EDIT_ASSIGNEE, MenuKeys.EDIT_STATE, MenuKeys.EDIT_STAGE, MenuKeys.EXPORT_JOB,
-         MenuKeys.DELETE, MenuKeys.GO_TO_PARENT, MenuKeys.GO_TO_REPLICAS, MenuKeys.ADD_REPLICAS,
-@@ -175,14 +177,7 @@ export default function JobActionsItems(
-         }, 75]);
-     }
- 
--    menuItems.push([{
--        key: MenuKeys.EDIT_ASSIGNEE,
--        onClick: () => startEditField('assignee'),
--        label: <CVATMenuEditLabel>{withCount('Assignee', MenuKeys.EDIT_ASSIGNEE)}</CVATMenuEditLabel>,
--        disabled: isDisabled(MenuKeys.EDIT_ASSIGNEE),
--    }, 80]);
--
--    if (onDistributeJobs) {
-+    if (onDistributeJobs && !has3DJob) {
-         menuItems.push([{
-             key: MenuKeys.DISTRIBUTE_JOBS,
-             onClick: onDistributeJobs,
-@@ -191,19 +186,28 @@ export default function JobActionsItems(
-         }, 85]);
-     }
- 
--    menuItems.push([{
--        key: MenuKeys.EDIT_STATE,
--        onClick: () => startEditField('state'),
--        label: <CVATMenuEditLabel>{withCount('State', MenuKeys.EDIT_STATE)}</CVATMenuEditLabel>,
--        disabled: isDisabled(MenuKeys.EDIT_STATE),
--    }, 90]);
-+    if (!has3DJob) {
-+        menuItems.push([{
-+            key: MenuKeys.EDIT_ASSIGNEE,
-+            onClick: () => startEditField('assignee'),
-+            label: <CVATMenuEditLabel>{withCount('Assignee', MenuKeys.EDIT_ASSIGNEE)}</CVATMenuEditLabel>,
-+            disabled: isDisabled(MenuKeys.EDIT_ASSIGNEE),
-+        }, 80]);
- 
--    menuItems.push([{
--        key: MenuKeys.EDIT_STAGE,
--        onClick: () => startEditField('stage'),
--        label: <CVATMenuEditLabel>{withCount('Stage', MenuKeys.EDIT_STAGE)}</CVATMenuEditLabel>,
--        disabled: isDisabled(MenuKeys.EDIT_STAGE),
--    }, 100]);
-+        menuItems.push([{
-+            key: MenuKeys.EDIT_STATE,
-+            onClick: () => startEditField('state'),
-+            label: <CVATMenuEditLabel>{withCount('State', MenuKeys.EDIT_STATE)}</CVATMenuEditLabel>,
-+            disabled: isDisabled(MenuKeys.EDIT_STATE),
-+        }, 90]);
-+
-+        menuItems.push([{
-+            key: MenuKeys.EDIT_STAGE,
-+            onClick: () => startEditField('stage'),
-+            label: <CVATMenuEditLabel>{withCount('Stage', MenuKeys.EDIT_STAGE)}</CVATMenuEditLabel>,
-+            disabled: isDisabled(MenuKeys.EDIT_STAGE),
-+        }, 100]);
-+    }
- 
-     menuItems.push([{
-         key: MenuKeys.VIEW_ANALYTICS,
-@@ -221,12 +225,12 @@ export default function JobActionsItems(
-         }, 120]);
-     }
- 
--    menuItems.push(
--        ...pluginActions.map(({ component: Component, weight }, index) => {
--            const menuItem = Component({ key: index, targetProps: jobMenuProps });
--            return [menuItem, weight] as [NonNullable<MenuProps['items']>[0], number];
--        }),
--    );
-+    pluginActions.forEach(({ component: Component, weight }, index) => {
-+        const menuItem = Component({ key: index, targetProps: jobMenuProps });
-+        if (menuItem) {
-+            menuItems.push([menuItem, weight] as [NonNullable<MenuProps['items']>[0], number]);
-+        }
-+    });
- 
-     // Sort and return menu items
-     const sortedMenuItems = [...menuItems].sort((menuItem1, menuItem2) => menuItem1[1] - menuItem2[1]);
-diff --git a/cvat-ui/src/components/jobs-page/job-card.tsx b/cvat-ui/src/components/jobs-page/job-card.tsx
-index 688c1e7df..8f1a06dad 100644
---- a/cvat-ui/src/components/jobs-page/job-card.tsx
-+++ b/cvat-ui/src/components/jobs-page/job-card.tsx
-@@ -11,7 +11,7 @@ import Text from 'antd/lib/typography/Text';
- import { MoreOutlined } from '@ant-design/icons';
- 
- import { Job, JobType } from 'cvat-core-wrapper';
--import { useCardHeightHOC, useContextMenuClick } from 'utils/hooks';
-+import { useCardHeightHOC, useContextMenuClick, usePlugins } from 'utils/hooks';
- import Preview from 'components/common/preview';
- import ResourceCard from 'components/common/resource-card';
- import { CombinedState } from 'reducers';
-@@ -44,6 +44,10 @@ function JobCardComponent(props: Readonly<Props>): JSX.Element {
-     const history = useHistory();
-     const height = useCardHeight();
-     const { itemRef, handleContextMenuClick, handleContextMenuCapture } = useContextMenuClick<HTMLDivElement>();
-+    const jobItemPlugins = usePlugins(
-+        (state: CombinedState) => state.plugins.components.jobItem.items,
-+        props,
-+    );
-     const jobURL = `/tasks/${job.taskId}/jobs/${job.id}`;
-     const assigneeName = job.assignee?.username;
-     const handleCardClick = useCallback((event: React.MouseEvent): void => {
-@@ -92,6 +96,11 @@ function JobCardComponent(props: Readonly<Props>): JSX.Element {
-             mediaOverlay={(
-                 <div className='cvat-job-page-list-item-status'>
-                     <JobStageStateBadges stage={job.stage} state={job.state} />
-+                    {jobItemPlugins
-+                        .sort((item1, item2) => item1.weight - item2.weight)
-+                        .map(({ component: Component }, index) => (
-+                            <Component key={index} targetProps={{ job, variant: 'card' }} />
-+                        ))}
-                 </div>
-             )}
-             descriptions={[
-diff --git a/cvat-ui/src/components/task-page/task-page.tsx b/cvat-ui/src/components/task-page/task-page.tsx
-index 6ca3e2839..7595cf868 100644
---- a/cvat-ui/src/components/task-page/task-page.tsx
-+++ b/cvat-ui/src/components/task-page/task-page.tsx
-@@ -24,6 +24,7 @@ import CVATLoadingSpinner from 'components/common/loading-spinner';
- import MoveTaskModal from 'components/move-task-modal/move-task-modal';
- import AddReplicasModal from 'components/jobs-page/add-replicas-modal';
- import { CombinedState } from 'reducers';
-+import { usePlugins } from 'utils/hooks';
- import { updateTaskAsync, updateTaskMetadataAsync } from 'actions/tasks-actions';
- import TopBarComponent from './top-bar';
- import DetailsComponent from './details';
-@@ -54,6 +55,10 @@ function TaskPageComponent(): JSX.Element {
-         bulkFetching: state.bulkActions.fetching,
-     }), shallowEqual);
-     const isTaskUpdating = (updates[id] || jobsFetching) && !bulkFetching;
-+    const jobListPlugins = usePlugins(
-+        (state: CombinedState) => state.plugins.components.taskPage.jobList.items,
-+        { task: taskInstance },
-+    );
- 
-     const receiveTask = async (): Promise<void> => {
-         try {
-@@ -151,6 +156,11 @@ function TaskPageComponent(): JSX.Element {
-                         onUpdateTaskMeta={onUpdateTaskMeta}
-                         labelsEditorProps={labelsEditorProps}
-                     />
-+                    {jobListPlugins
-+                        .sort((item1, item2) => item1.weight - item2.weight)
-+                        .map(({ component: Component }, index) => (
-+                            <Component key={index} targetProps={{ task: taskInstance }} />
-+                        ))}
-                     <JobListComponent task={taskInstance} onJobUpdate={onJobUpdate} />
-                 </Col>
-             </Row>
 diff --git a/cvat-ui/src/reducers/index.ts b/cvat-ui/src/reducers/index.ts
 index 9597a38a5..a8e7bd655 100644
 --- a/cvat-ui/src/reducers/index.ts
@@ -679,17 +152,7 @@ index 9597a38a5..a8e7bd655 100644
          };
          qualityControlPage: {
              task: {
-@@ -456,6 +458,9 @@ export interface PluginsState {
-             };
-         };
-         header: {
-+            navigation: {
-+                items: PluginComponent[];
-+            };
-             userMenu: {
-                 items: PluginComponent[];
-             };
-@@ -464,6 +469,11 @@ export interface PluginsState {
+@@ -464,6 +466,11 @@ export interface PluginsState {
              loginForm: PluginComponent[];
          };
          annotationPage: {
@@ -701,26 +164,6 @@ index 9597a38a5..a8e7bd655 100644
              player: {
                  slider: PluginComponent[];
              };
-@@ -472,6 +482,9 @@ export interface PluginsState {
-             };
-         }
-         taskPage: {
-+            jobList: {
-+                items: PluginComponent[];
-+            };
-             details: {
-                 topBar: {
-                     extras: PluginComponent[];
-@@ -504,6 +517,9 @@ export interface PluginsState {
-         jobActions: {
-             items: PluginComponent[];
-         };
-+        jobItem: {
-+            items: PluginComponent[];
-+        };
-         settings: {
-             player: PluginComponent[];
-         };
 diff --git a/cvat-ui/src/reducers/plugins-reducer.ts b/cvat-ui/src/reducers/plugins-reducer.ts
 index 20a0cf224..20ccb614b 100644
 --- a/cvat-ui/src/reducers/plugins-reducer.ts
@@ -734,17 +177,7 @@ index 20a0cf224..20ccb614b 100644
          },
          qualityControlPage: {
              task: {
-@@ -56,6 +58,9 @@ const defaultState: PluginsState = {
-             },
-         },
-         header: {
-+            navigation: {
-+                items: [],
-+            },
-             userMenu: {
-                 items: [],
-             },
-@@ -64,6 +69,11 @@ const defaultState: PluginsState = {
+@@ -64,6 +66,11 @@ const defaultState: PluginsState = {
              loginForm: [],
          },
          annotationPage: {
@@ -756,23 +189,3 @@ index 20a0cf224..20ccb614b 100644
              player: {
                  slider: [],
              },
-@@ -72,6 +82,9 @@ const defaultState: PluginsState = {
-             },
-         },
-         taskPage: {
-+            jobList: {
-+                items: [],
-+            },
-             details: {
-                 topBar: {
-                     extras: [],
-@@ -104,6 +117,9 @@ const defaultState: PluginsState = {
-         jobActions: {
-             items: [],
-         },
-+        jobItem: {
-+            items: [],
-+        },
-         router: [],
-         settings: {
-             player: [],

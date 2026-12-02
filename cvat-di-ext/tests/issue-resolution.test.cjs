@@ -14,9 +14,6 @@ const {
 } = require(
     path.join(__dirname, '.build/utils/issue-resolution.cjs'),
 );
-const { compute9DofDelta, formatParamsDeltaTag } = require(
-    path.join(__dirname, '.build/utils/qc-audit-logger.cjs'),
-);
 
 const issue = (resolved, ...messages) => ({ resolved, comments: messages.map((message) => ({ message })) });
 
@@ -124,7 +121,7 @@ test('getIssueDisputeInfo parses [ADDRESSED] Dispute comments correctly', () => 
     );
 });
 
-test('isIssueQcFixed detects [QC-FIXED] comments and compute9DofDelta formats parameter deltas', () => {
+test('isIssueQcFixed detects [QC-FIXED] comments', () => {
     assert.equal(isResolutionComment('[QC-FIXED] Flipped 180 deg'), true);
     assert.equal(
         isIssueQcFixed(issue(true, '[GEO-HDG][minor] Flipped', '[QC-FIXED] Flipped 180 deg [PARAMS:action=flip_180]')),
@@ -134,15 +131,6 @@ test('isIssueQcFixed detects [QC-FIXED] comments and compute9DofDelta formats pa
         isIssueQcFixed(issue(false, '[GEO-HDG][minor] Flipped', '[QC-FIXED] Flipped 180 deg', '[REOPENED]')),
         false,
     );
-
-    const beforePts = [10, 2, 0.5, 0, 0, 0, 4.5, 1.9, 1.6];
-    const afterPts = [10.15, 2, 0.4, 0, 0, Math.PI, 4.6, 1.9, 1.6];
-    const summary = compute9DofDelta(beforePts, afterPts);
-    assert.equal(summary.dl_m, 0.1);
-    assert.equal(summary.dx_m, 0.15);
-    const tag = formatParamsDeltaTag('flip_180', summary);
-    assert.equal(tag.fix, 'flip_180');
-    assert.equal(tag.lwh_m, '4.50x1.90x1.60->4.60x1.90x1.60');
 });
 
 test('prelabel false-positive dismissal [PRELABEL-FP] resolves status and parses audit details', () => {

@@ -52,7 +52,7 @@ export const QUICK_SEVERITY_RANK: Readonly<Record<QuickSeverityLevel, number>> =
     critical: 3,
 });
 
-// Aligned strictly with cvat-di-ext SSoT taxonomy (E1..E6)
+// Aligned strictly with VanoHub E1..E6 taxonomy
 export const QUICK_DEFECT_OPTIONS: readonly QuickIssueOption[] = Object.freeze([
     Object.freeze({ code: 'EXI-MISS', label: 'Thiếu đối tượng (Missing object)', category: 'E1', floor: 'major', mode: 'defect' }),
     Object.freeze({ code: 'EXI-EXTRA', label: 'Thừa / đối tượng ảo (Extra / false positive)', category: 'E1', floor: 'major', mode: 'defect' }),
@@ -315,7 +315,6 @@ export function formatQuickSubmissionError(error: unknown): string {
     return `Không thể ghi lỗi: ${rawDetail}`;
 }
 
-/** Group CVAT issues by `frame` (ported from Swarm Issue Logger Rework `issuesDi.tsx`). */
 export function groupIssuesByFrame<T extends { frame: number }>(
     issues: readonly T[],
 ): Map<number, T[]> {
@@ -337,7 +336,6 @@ export interface QuickIssuesSummary {
     bound3dCount: number;
 }
 
-/** Summarize open, frame-local, escalation, and disputed counts for quick-logger badges. */
 export function summarizeQuickIssues(
     issues: readonly (Pick<Issue, 'frame' | 'resolved' | 'comments'> & { position?: number[] })[],
     currentFrame?: number | null,
@@ -390,7 +388,6 @@ export function summarizeQuickIssues(
 
 /** Injectable gateway contract for QuickIssueLoggerHost (React Context DI pattern). */
 export interface QuickIssueLoggerGateway {
-    fetchTaxonomy: (jobId: number, userKey?: number | string | null) => Promise<IssueTaxonomy>;
     openIssue: (
         job: Job,
         payload: { frame: number; position: number[]; message: string },

@@ -17,9 +17,10 @@ const {
     getDefectBadgeInfo,
     formatIssueFrameLabel,
     formatIssueObjectLabel,
-    formatRulingAttributes,
-    parseRulingAttributes,
 } = require(path.join(__dirname, '.build/utils/issue-taxonomy.cjs'));
+const { deriveDefectContextMenuAccess } = require(
+    path.join(__dirname, '.build/utils/defect-menu.cjs'),
+);
 
 const {
     resolveBoundObjectForQuickLogger,
@@ -93,7 +94,7 @@ test('VanoHub taxonomy aliases and BDD_/DMS_ prefixes map onto cvat-di-ext SSoT 
     assert.equal(badge.categoryCode, 'E4');
 });
 
-test('ruling attribute & label formatting helpers round-trip and enforce limits', () => {
+test('frame/object label helpers and 3D context-menu workspace access rules', () => {
     assert.equal(formatIssueFrameLabel({ frameNumber: 5 }), 'Frame #5');
     assert.equal(formatIssueFrameLabel({ frameNumber: 5, frameStart: 5, frameEnd: 5 }), 'Frame #5');
     assert.equal(formatIssueFrameLabel({ frameNumber: 5, frameStart: 2, frameEnd: 9 }), 'Frame #2–9 (tại #5)');
@@ -101,27 +102,21 @@ test('ruling attribute & label formatting helpers round-trip and enforce limits'
     assert.equal(formatIssueObjectLabel({ shapeId: 7 }), 'Shape #7');
     assert.equal(formatIssueObjectLabel({}), null);
 
-    const parsed = parseRulingAttributes('occluded=true\ncount=3\nratio=0.5\nempty=\nnote=pedestrian');
-    assert.equal(parsed.valid, true);
-    assert.deepEqual(parsed.value, {
-        occluded: true,
-        count: 3,
-        ratio: 0.5,
-        empty: null,
-        note: 'pedestrian',
-    });
-    assert.equal(
-        formatRulingAttributes({ occluded: true, note: 'pedestrian' }),
-        'occluded=true\nnote=pedestrian',
+    // Review workspace: cuboid + point-cloud defect logging enabled
+    assert.deepEqual(
+        deriveDefectContextMenuAccess({ is3D: true, workspace: 'Review' }),
+        { shapeMenuAllowed: true, pointMenuAllowed: true },
     );
-
-    const invalidLine = parseRulingAttributes('missing_equals');
-    assert.equal(invalidLine.valid, false);
-
-    const tooMany = parseRulingAttributes(
-        Array.from({ length: 33 }, (_, i) => `k${i}=v`).join('\n'),
+    // Standard 3D: point-cloud logging enabled, cuboid right-click stays native CVAT
+    assert.deepEqual(
+        deriveDefectContextMenuAccess({ is3D: true, workspace: 'Standard 3D' }),
+        { shapeMenuAllowed: false, pointMenuAllowed: true },
     );
-    assert.equal(tooMany.valid, false);
+    // 2D job: 3D context menu disabled
+    assert.deepEqual(
+        deriveDefectContextMenuAccess({ is3D: false, workspace: 'Review' }),
+        { shapeMenuAllowed: false, pointMenuAllowed: false },
+    );
 });
 
 test('resolveBoundObjectForQuickLogger and buildQuickIssuePayload work for both 2D and 3D', () => {
