@@ -5,8 +5,12 @@ import {
   CheckCircle,
   ChevronDown,
   Clock,
+  ClockRewind,
   Cube01,
+  File02,
   File04,
+  FileCheck02,
+  Folder,
   LogOut01,
   SearchLg,
   Settings01,
@@ -14,6 +18,7 @@ import {
   Sliders04,
   User01,
   Users01,
+  XClose,
 } from '@untitledui/icons'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Button as AriaButton, Dialog, DialogTrigger, Popover } from 'react-aria-components'
@@ -26,6 +31,14 @@ import { useAuth } from '../auth/useAuth'
 import { listProjects } from '../projects/api'
 import type { ProjectDetail } from '../projects/types'
 import { listAlerts, searchOrg, type Alert, type AlertKind, type SearchResult } from './api'
+import {
+  addHistory,
+  clearHistory,
+  loadHistory,
+  removeHistory,
+  type SearchHistoryItem,
+  type SearchKind,
+} from './searchHistory'
 
 const POPOVER = `rounded-2xl border border-[#ECEBEC] bg-white shadow-lg outline-none ${POPOVER_ANIM}`
 /** Phản hồi khi rê / bấm nút trên thanh trên cùng: nổi nhẹ, lún khi bấm, vòng sáng khi menu đang mở. */
@@ -98,12 +111,32 @@ export function OrgSwitcher({ current }: { current: ProjectDetail }) {
 
 // ------------------------------------------------------------------ Tìm kiếm
 
-/** mine = Anno: chỉ tìm trong job của mình, bấm kết quả mở ở "Job của tôi". */
+const KIND_META: Record<SearchKind, { label: string; icon: ReactNode; tone: string }> = {
+  project: { label: 'Project', icon: <Folder className="size-4" />, tone: 'bg-[#F0EBFD] text-[#6938EF]' },
+  task: { label: 'Task', icon: <File02 className="size-4" />, tone: 'bg-[#EFEFEF] text-[#525252]' },
+  job: { label: 'Job', icon: <FileCheck02 className="size-4" />, tone: 'bg-[#EAF2FD] text-[#1570EF]' },
+  member: { label: 'Nhân sự', icon: <User01 className="size-4" />, tone: 'bg-[#E7F6EC] text-[#17B26A]' },
+}
+
+/**
+ * mine = Anno: chỉ tìm trong job của mình, bấm kết quả mở ở "Job của tôi".
+ * Ô còn trống mà bấm vào → "Đã xem gần đây": các kết quả đã mở từ ô tìm kiếm (lưu theo tài khoản + organization).
+ */
 export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const userId = user?.id ?? 0
   const [term, setTerm] = useState('')
   const [result, setResult] = useState<SearchResult | null>(null)
   const [open, setOpen] = useState(false)
+  const scopeKey = `${userId}:${orgId}`
+  const [historyScope, setHistoryScope] = useState(scopeKey)
+  const [history, setHistory] = useState<SearchHistoryItem[]>(() => loadHistory(userId, orgId))
+  if (historyScope !== scopeKey) {
+    // Đổi organization / tài khoản → đọc lịch sử của phạm vi mới.
+    setHistoryScope(scopeKey)
+    setHistory(loadHistory(userId, orgId))
+  }
 
   useEffect(() => {
     const q = term.trim()
@@ -119,8 +152,14 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
     setTerm('')
     navigate(`/projects/${orgId}/${path}`)
   }
+  /** Mở một kết quả tìm kiếm và ghi vào lịch sử. */
+  const pick = (kind: SearchKind, label: string, path: string, sub?: string) => {
+    setHistory(addHistory(userId, orgId, { kind, label, sub, path }))
+    go(path)
+  }
   const empty =
     result && !result.projects.length && !result.tasks.length && !result.jobs.length && !result.members.length
+  const typing = Boolean(term.trim())
 
   return (
     <div className="relative hidden md:block">
@@ -141,7 +180,67 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
         />
         <SearchLg className="size-4 text-[#6B6B6B]" />
       </div>
-      {open && term.trim() && result && (
+      {open && !typing && (
+        <div
+          className={cx(
+            POPOVER,
+            'absolute right-0 top-12 z-40 w-85 p-2 animate-in fade-in slide-in-from-top-1 duration-150',
+          )}>
+          <div className="flex items-center justify-between px-3 py-1">
+            <p className="flex items-center gap-1.5 text-xs font-semibold uppercase text-[#A3A3A3]">
+              <ClockRewind className="size-3.5" /> Đã xem gần đây
+            </p>
+            {history.length > 0 && (
+              <button
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => setHistory(clearHistory(userId, orgId))}
+                className="rounded-md px-1.5 py-0.5 text-xs font-semibold text-[#6B6B6B] hover:bg-[#F1F0F1] hover:text-[#C11574]">
+                Xoá lịch sử
+              </button>
+            )}
+          </div>
+          {history.length === 0 ? (
+            <p className="px-3 pb-2 pt-1 text-sm text-[#6B6B6B]">
+              Chưa có lịch sử. Gõ mã job (vd. J-123), tên task{mine ? '' : ' hoặc tên nhân sự'} để tìm — kết quả bạn mở
+              sẽ hiện ở đây.
+            </p>
+          ) : (
+            history.map((h) => (
+              <div key={h.path} className="group flex items-center rounded-lg hover:bg-[#F7F7F7]">
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pick(h.kind, h.label, h.path, h.sub)}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 text-left text-sm">
+                  <span
+                    className={cx(
+                      'flex size-7 shrink-0 items-center justify-center rounded-lg',
+                      KIND_META[h.kind].tone,
+                    )}>
+                    {KIND_META[h.kind].icon}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-semibold text-[#141414]">{h.label}</span>
+                    <span className="block truncate text-xs text-[#6B6B6B]">
+                      {[KIND_META[h.kind].label, h.sub, ago(h.at)].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Xoá ${h.label} khỏi lịch sử`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => setHistory(removeHistory(userId, orgId, h.path))}
+                  className="mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-full text-[#A3A3A3] opacity-0 hover:bg-[#ECEBEC] hover:text-[#141414] focus-visible:opacity-100 group-hover:opacity-100">
+                  <XClose className="size-4" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+      {open && typing && result && (
         <div
           className={cx(
             POPOVER,
@@ -150,14 +249,17 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
           {empty && <p className="p-3 text-sm text-[#6B6B6B]">Không tìm thấy kết quả.</p>}
           <SearchGroup title="Project">
             {result.projects.map((r) => (
-              <SearchItem key={r.id} onClick={() => go(`data/tasks?project=${r.id}`)}>
+              <SearchItem key={r.id} onClick={() => pick('project', r.name, `data/tasks?project=${r.id}`)}>
                 {r.name}
               </SearchItem>
             ))}
           </SearchGroup>
           <SearchGroup title="Task">
             {result.tasks.map((r) => (
-              <SearchItem key={r.id} sub={r.dataset_name} onClick={() => go(`data/jobs?task=${r.id}`)}>
+              <SearchItem
+                key={r.id}
+                sub={r.dataset_name}
+                onClick={() => pick('task', r.name, `data/jobs?task=${r.id}`, r.dataset_name)}>
                 {r.name}
               </SearchItem>
             ))}
@@ -167,14 +269,24 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
               <SearchItem
                 key={r.id}
                 sub={r.task_name}
-                onClick={() => go(r.path ?? (mine ? `anno/jobs?job=${r.id}` : `data/jobs?task=${r.task}&job=${r.id}`))}>
+                onClick={() =>
+                  pick(
+                    'job',
+                    r.code,
+                    r.path ?? (mine ? `anno/jobs?job=${r.id}` : `data/jobs?task=${r.task}&job=${r.id}`),
+                    r.task_name,
+                  )
+                }>
                 {r.code}
               </SearchItem>
             ))}
           </SearchGroup>
           <SearchGroup title="Nhân sự">
             {result.members.map((r) => (
-              <SearchItem key={r.id} sub={`@${r.username}`} onClick={() => go(`people/members?user=${r.id}`)}>
+              <SearchItem
+                key={r.id}
+                sub={`@${r.username}`}
+                onClick={() => pick('member', r.full_name, `people/members?user=${r.id}`, `@${r.username}`)}>
                 {r.full_name}
               </SearchItem>
             ))}
