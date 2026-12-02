@@ -1,0 +1,23 @@
+diff --git a/changelog.d/20261024_000000_display_server_id_in_sidebar.md b/changelog.d/20261024_000000_display_server_id_in_sidebar.md
+new file mode 100644
+index 000000000..0a4c81a38
+--- /dev/null
++++ b/changelog.d/20261024_000000_display_server_id_in_sidebar.md
+@@ -0,0 +1,4 @@
++### Changed
++
++- Displayed server ID alongside client ID in objects sidebar item header
++  (<https://github.com/cvat-ai/cvat/pull/11310>)
+diff --git a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
+index 9b270b503..bbc366dd4 100644
+--- a/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
++++ b/cvat-ui/src/components/annotation-page/standard-workspace/objects-side-bar/object-item-basics.tsx
+@@ -295,7 +295,7 @@ function ItemTopComponent(props: Props): JSX.Element {
+     return (
+         <Row align='middle'>
+             <Col span={10}>
+-                <Text style={{ fontSize: 12 }}>{clientID}</Text>
++                <Text style={{ fontSize: 12 }}>#{clientID} {serverID ? `(ID: ${serverID})` : '(unsaved)'}</Text>
+                 {isGroundTruth ? <Text style={{ fontSize: 12 }}>&nbsp;GT</Text> : null}
+                 <br />
+                 <Text

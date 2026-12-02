@@ -1,0 +1,9 @@
+/.git
+/deploy/airgap/images
+/deploy/airgap/wheels
+/deploy/airgap/sources
+/deploy/airgap/yarn-cache
+/tests/.build
+/tests/output
+**/__pycache__
+**/*.pyc

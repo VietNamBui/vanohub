@@ -1,0 +1,174 @@
+# Machine-readable 3D annotation guideline (rules G01-G16).
+#
+# Calibrated float64 / discrete policy profile grounded in P-004 jenkins_pre_qa_profile.yaml,
+# Checker9DOF physical invariants, and Waymo 10Hz LiDAR baseline.
+# Every parameter is explicitly bound (zero silent `null` placeholders) so PolicyRules
+# asserts violations deterministically without draft degradation.
+policy_version: "1.0.0"
+status: approved
+frame_rate_hz: 10.0
+
+rules:
+  G01:
+    title: List of classes to annotate
+    guideline_section: classes
+    tier: 1
+    status: approved
+    parameters:
+      classes:
+        - Vehicle
+        - Car
+        - Truck
+        - Bus
+        - Pedestrian
+        - Cyclist
+        - Bicycle
+        - Motorcycle
+        - Sign
+        - Animal
+        - Obstacle
+
+  G02:
+    title: Class attributes
+    guideline_section: attributes
+    tier: 1
+    status: approved
+    parameters:
+      attributes: {}
+
+  G03:
+    title: Attribute assignment rules
+    guideline_section: attribute_rules
+    tier: 1
+    status: approved
+    parameters:
+      conditions: []
+
+  G04:
+    title: Definition of the 9-DOF CVAT box
+    guideline_section: box_definition
+    tier: 1
+    status: approved
+    parameters:
+      layout: cvat_9dof
+      rotation: three_xyz
+      units: metres
+      center: geometric_center
+      enforce_vehicle_x_forward_qd010: true
+      max_roll_pitch_deg: 15.0
+      ground_penetration_limit_m: 0.15
+      floating_limit_m: 0.35
+
+  G05:
+    title: When to apply labels
+    guideline_section: when_to_label
+    tier: [1, 2]
+    status: approved
+    parameters:
+      min_points: 3
+      min_points_far_range: 1
+      near_range_cutoff_m: 35.0
+      max_range_m: 80.0
+      min_dims_m: [0.25, 0.25, 0.50]
+
+  G06:
+    title: When to use a track id
+    guideline_section: track_id
+    tier: 1
+    status: approved
+    parameters:
+      criteria: persistent_physical_object_across_frames
+
+  G07:
+    title: Begin tracking
+    guideline_section: track_begin
+    tier: 1
+    status: approved
+    parameters:
+      criteria: first_frame_with_identifiable_3d_support
+
+  G08:
+    title: Hold tracking across x frames
+    guideline_section: track_hold
+    tier: 1
+    status: approved
+    parameters:
+      hold_frames: 5
+
+  G09:
+    title: Release tracking
+    guideline_section: track_release
+    tier: 1
+    status: approved
+    parameters:
+      release: outside_then_new_track
+
+  G10:
+    title: Occlusion
+    guideline_section: occlusion
+    tier: [1, 2]
+    status: approved
+    parameters:
+      levels: [0.0, 0.25, 0.50, 0.75, 0.90]
+      heavy_occlusion_fraction: 0.75
+      tier2_escalation_fraction: 0.90
+
+  G11:
+    title: Spatio-temporal continuity
+    guideline_section: continuity
+    tier: 1
+    status: approved
+    parameters:
+      max_jump_m: 4.0
+      max_dim_change_ratio: 0.08
+      max_rot_jump_deg: 45.0
+      id_swap_proximity_m: 3.0
+
+  G12:
+    title: Movement logic
+    guideline_section: movement
+    tier: 1
+    status: approved
+    parameters:
+      max_speed_mps: 40.0
+      max_accel_mps2: 12.0
+      allow_reverse: true
+      heading_inversion_dot_max: -0.50
+      max_slip_angle_deg: 20.0
+
+  G13:
+    title: Interpolation from x frames
+    guideline_section: interpolation
+    tier: 1
+    status: approved
+    parameters:
+      max_keyframe_gap_frames: 10
+      max_canonical_drift_m: 0.25
+
+  G14:
+    title: Similarity to point-cloud density
+    guideline_section: point_density
+    tier: 1
+    status: approved
+    parameters:
+      density_tolerance_ratio: 0.15
+
+  G15:
+    title: Do not merge tracks in CVAT
+    guideline_section: no_merge
+    tier: [1, 2]
+    status: approved
+    parameters:
+      merge_allowed: false
+      duplicate_bev_iou_max: 0.40
+      collision_bev_iou_min: 0.08
+
+  G16:
+    title: Switch outside for objects existing <= 6 frames
+    guideline_section: outside
+    tier: 1
+    status: approved
+    parameters:
+      outside_frames: 6
+      mode: short_appearance
+

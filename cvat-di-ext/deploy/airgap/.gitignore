@@ -1,0 +1,8 @@
+# Ignore heavy air-gapped binary archives in git while keeping Dockerfiles & scripts trackable
+images/
+wheels/
+sources/
+yarn-cache/
+*.tar
+*.tar.zst
+*.tar.gz

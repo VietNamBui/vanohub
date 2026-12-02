@@ -1,0 +1,336 @@
+{
+  "version": "2.0.0",
+  "simplified_categories": [
+    {
+      "code": "E1",
+      "name": "Missing / Extra Object",
+      "description": "Object is missing, duplicated, or incorrectly included",
+      "category": "E1",
+      "owner": "annotator",
+      "default_severity": "major",
+      "short_code": "X",
+      "target_scope": "object"
+    },
+    {
+      "code": "E2",
+      "name": "Incorrect Class",
+      "description": "Wrong object class or subclass",
+      "category": "E2",
+      "owner": "annotator",
+      "default_severity": "major",
+      "short_code": "C",
+      "target_scope": "object"
+    },
+    {
+      "code": "E3",
+      "name": "Incorrect Geometry",
+      "description": "Incorrect position, length, width, height, or rotation",
+      "category": "E3",
+      "owner": "annotator",
+      "default_severity": "major",
+      "short_code": "K",
+      "target_scope": "object"
+    },
+    {
+      "code": "E4",
+      "name": "Incorrect Attribute / Parameter",
+      "description": "Missing, incorrect, or invalid attribute or parameter",
+      "category": "E4",
+      "owner": "annotator",
+      "default_severity": "major",
+      "short_code": "A",
+      "target_scope": "object"
+    },
+    {
+      "code": "E5",
+      "name": "Rule / Logic Violation",
+      "description": "Inconsistent relationship between class, dimensions, attributes, or context",
+      "category": "E5",
+      "owner": "annotator",
+      "default_severity": "major",
+      "short_code": "R",
+      "target_scope": "object"
+    },
+    {
+      "code": "E6",
+      "name": "Tracking Error",
+      "description": "Incorrect ID, ID switch, or inconsistent track",
+      "category": "E6",
+      "owner": "annotator",
+      "default_severity": "major",
+      "short_code": "T",
+      "target_scope": "track"
+    }
+  ],
+  "code_to_primary_category": {
+    "E1": "E1",
+    "E2": "E2",
+    "E3": "E3",
+    "E4": "E4",
+    "E5": "E5",
+    "E6": "E6",
+    "EXI-MISS": "E1",
+    "EXI-EXTRA": "E1",
+    "EXI-DUP": "E1",
+    "CLS-LABEL": "E2",
+    "CLS-UNK": "E2",
+    "CLS-UNCL": "E2",
+    "GEO-POS": "E3",
+    "GEO-SIZE": "E3",
+    "GEO-YAW": "E3",
+    "GEO-HDG": "E3",
+    "GEO-TILT": "E3",
+    "GEO-GND": "E3",
+    "GEO-FIT": "E3",
+    "CLS-ATTR": "E4",
+    "LOG-REL": "E5",
+    "LOG-RULE": "E5",
+    "TRK-IDSW": "E6",
+    "TRK-FRAG": "E6",
+    "TRK-JUMP": "E6",
+    "TRK-SIZE": "E6",
+    "TRK-CLS": "E6"
+  },
+  "taxonomy_to_short": {
+    "E1": "X",
+    "E2": "C",
+    "E3": "K",
+    "E4": "A",
+    "E5": "R",
+    "E6": "T",
+    "TRK-SIZE": "S",
+    "GEO-SIZE": "K",
+    "GEO-FIT": "K",
+    "GEO-GND": "Z",
+    "GEO-HDG": "H",
+    "GEO-YAW": "H",
+    "GEO-TILT": "H",
+    "TRK-JUMP": "H",
+    "EXI-DUP": "O",
+    "GEO-POS": "D",
+    "EXI-EXTRA": "X",
+    "EXI-MISS": "M",
+    "CLS-LABEL": "C",
+    "CLS-UNK": "U",
+    "CLS-UNCL": "Q",
+    "CLS-ATTR": "A",
+    "LOG-REL": "R",
+    "LOG-RULE": "R",
+    "TRK-CLS": "C",
+    "TRK-IDSW": "T",
+    "TRK-FRAG": "T"
+  },
+  "code_order": ["S", "K", "Z", "H", "O", "D", "C", "U", "Q", "A", "R", "X", "M", "T", "I"],
+  "category_titles": {
+    "E1": "E1 – Missing / Extra Object",
+    "E2": "E2 – Incorrect Class",
+    "E3": "E3 – Incorrect Geometry",
+    "E4": "E4 – Incorrect Attribute / Parameter",
+    "E5": "E5 – Rule / Logic Violation",
+    "E6": "E6 – Tracking Error",
+    "EXI": "Existence",
+    "CLS": "Class",
+    "GEO": "Geometry",
+    "TRK": "Track",
+    "FMT": "Format"
+  },
+  "point_cloud_codes": ["E1", "EXI-MISS", "CLS-UNK", "CLS-UNCL"],
+  "escalation_codes": ["CLS-UNK", "CLS-UNCL"],
+  "track_only_categories": ["E6", "TRK"],
+  "legend_row": "Ký hiệu: S = Scale không đồng bộ | K = Kích thước ngoài ngưỡng | Z = Z ngoài ngưỡng | H = Đổi hướng đột ngột | O = Chồng lấn | D = Quá xa | A = Sai thuộc tính | R = Vi phạm quy tắc logic",
+  "color_guide_row": "Màu ô: xanh nhạt = track có mặt, không issue | vàng = 1 loại issue | cam = từ 2 loại issue trở lên | trống = track không có ở frame đó",
+  "default_thresholds": {
+    "enable_auto_checks": true,
+    "use_simplified_taxonomy": true,
+    "scale_tolerance_pct": 10.0,
+    "enable_size_bounds": true,
+    "enforce_vehicle_x_forward": true,
+    "enforce_valid_classes": false,
+    "valid_classes": [
+      "vehicle",
+      "car",
+      "truck",
+      "bus",
+      "pedestrian",
+      "cyclist",
+      "bicycle",
+      "motorcycle",
+      "sign"
+    ],
+    "class_priors": {
+      "vehicle": {
+        "length": [2.0, 15.0],
+        "width": [1.2, 4.0],
+        "height": [1.0, 4.2]
+      },
+      "car": {
+        "length": [2.2, 6.5],
+        "width": [1.3, 2.6],
+        "height": [1.1, 2.6]
+      },
+      "truck": {
+        "length": [3.5, 22.0],
+        "width": [1.6, 4.5],
+        "height": [1.6, 4.8]
+      },
+      "bus": {
+        "length": [6.0, 18.0],
+        "width": [2.0, 3.6],
+        "height": [2.2, 4.5]
+      },
+      "pedestrian": {
+        "length": [0.25, 1.5],
+        "width": [0.25, 1.5],
+        "height": [0.9, 2.3]
+      },
+      "cyclist": {
+        "length": [0.8, 2.8],
+        "width": [0.35, 1.5],
+        "height": [0.9, 2.3]
+      },
+      "bicycle": {
+        "length": [0.8, 2.5],
+        "width": [0.3, 1.2],
+        "height": [0.8, 2.0]
+      },
+      "motorcycle": {
+        "length": [1.0, 2.8],
+        "width": [0.4, 1.4],
+        "height": [0.8, 2.2]
+      },
+      "sign": {
+        "length": [0.05, 4.0],
+        "width": [0.05, 4.0],
+        "height": [0.2, 5.0]
+      }
+    },
+    "aspect_ratio_priors": {
+      "car": [1.3, 3.8],
+      "truck": [1.3, 6.8],
+      "bus": [1.8, 6.8],
+      "bicycle": [1.2, 4.5],
+      "motorcycle": [1.2, 4.5]
+    },
+    "volume_priors": {
+      "vehicle": [4.0, 150.0],
+      "car": [4.0, 22.0],
+      "truck": [10.0, 130.0],
+      "bus": [25.0, 110.0],
+      "pedestrian": [0.1, 2.0],
+      "cyclist": [0.3, 5.0],
+      "bicycle": [0.3, 3.0],
+      "motorcycle": [0.5, 4.5]
+    },
+    "height_width_ratio_priors": {
+      "vehicle": [0.4, 2.2],
+      "car": [0.5, 1.4],
+      "truck": [0.6, 2.2],
+      "bus": [0.9, 1.8]
+    },
+    "enable_track_continuity_check": true,
+    "max_track_gap_frames": 3,
+    "track_link_distance_m": 2.5,
+    "keyframe_yaw_max_span_frames": 5,
+    "min_z": -3.0,
+    "max_z": 3.0,
+    "max_tilt_deg": 15.0,
+    "enable_min_points_check": true,
+    "min_points_in_box": 3,
+    "point_check_max_distance_m": 50.0,
+    "max_empty_hold_frames": 5,
+    "max_yaw_jump_deg": 20.0,
+    "max_step_m": 8.0,
+    "enable_tier1_engine": true,
+    "tier1_use_point_clouds": false,
+    "tier1_max_cloud_frames": 20,
+    "tier1_cloud_block_len": 10,
+    "enable_lane_neighbor_heading_check": false,
+    "neighbor_longitudinal_m": 12.0,
+    "neighbor_lateral_m": 1.8,
+    "min_agreeing_neighbors": 2,
+    "overlap_radius_ratio": 0.35,
+    "max_distance_m": 70.0,
+    "enable_attribute_checks": true,
+    "enable_temporal_attribute_check": true,
+    "annotator_cuboid_rate": 1.0,
+    "annotator_policy": "block",
+    "annotator_require_all_track_frames": true,
+    "qc_round_cuboid_rates": [1.0, 1.0, 1.0],
+    "l1_qc_policy": null,
+    "l1_qc_require_all_track_frames": true,
+    "l1_qc_require_all_job_frames": true,
+    "l2_qc_round_cuboid_rates": [1.0, 1.0],
+    "l2_qc_job_sample_rate": 0.5,
+    "l2_qc_policy": null,
+    "dept_head_cuboid_rate": 1.0,
+    "dept_head_policy": null,
+    "qc_round_policy": "warn",
+    "qc_min_dwell_ms": 600,
+    "max_rework_count": 1,
+    "required_attributes": {},
+    "validation_rules": [
+      {
+        "id": "car_large_height_class_review",
+        "enabled": true,
+        "code": "E5",
+        "severity": "major",
+        "description": "Car height > 2.6m or length > 6.5m suggests possible Truck/Bus class mismatch",
+        "when": {
+          "classes": ["car"],
+          "min_height": 2.6
+        },
+        "require": {
+          "max_height": 2.6
+        }
+      },
+      {
+        "id": "car_large_length_class_review",
+        "enabled": true,
+        "code": "E5",
+        "severity": "major",
+        "description": "Car length > 6.5m suggests possible Truck/Bus class mismatch",
+        "when": {
+          "classes": ["car"],
+          "min_length": 6.5
+        },
+        "require": {
+          "max_length": 6.5
+        }
+      },
+      {
+        "id": "bicycle_rider_state_consistency",
+        "enabled": true,
+        "code": "E5",
+        "severity": "major",
+        "description": "Bicycle/Motorcycle with human rider within 1.2m requires state = Ridden/Moving (when state attribute exists)",
+        "when": {
+          "classes": ["bicycle", "motorcycle"],
+          "nearby_classes": ["pedestrian", "person", "rider", "cyclist"],
+          "nearby_max_distance_m": 1.2
+        },
+        "require": {
+          "attribute_in": {
+            "state": ["ridden", "moving", "active"]
+          },
+          "strict_schema": false
+        }
+      },
+      {
+        "id": "sparse_points_occlusion_consistency",
+        "enabled": true,
+        "code": "E5",
+        "severity": "minor",
+        "description": "Cuboid with <= 2 LiDAR points should not be marked fully visible / unoccluded (when occlusion attribute exists)",
+        "when": {
+          "max_points_in_box": 2
+        },
+        "require": {
+          "attribute_not_in": {
+            "occlusion": ["none", "0", "0%", "fully_visible", "visible"]
+          },
+          "strict_schema": false
+        }
+      }
+    ]
+  }
+}

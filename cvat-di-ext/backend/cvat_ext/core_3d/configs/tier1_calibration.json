@@ -1,0 +1,164 @@
+{
+  "version": 1,
+  "status": "provisional",
+  "created": "2026-11-05T10:01:44+00:00",
+  "provenance": {
+    "dataset": "waymo_extract",
+    "segment_id": "8956556778987472864_3404_790_3424_790",
+    "n_frames": 80,
+    "warning": "single segment; thresholds are provisional",
+    "n_tracks": 227,
+    "n_calibration_tracks": 111,
+    "n_holdout_tracks": 116,
+    "budget_frac_per_check": 0.01,
+    "cloud_frames": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79
+    ],
+    "assumption": "ground truth labels are treated as defect-free"
+  },
+  "cloud_frames": {
+    "max_frames": 20,
+    "block_len": 10
+  },
+  "filters": {
+    "TRUNCATED_CUBOID": {
+      "min_metric": 0.354,
+      "clean_tracks_flagged_before": 39
+    },
+    "LOOSE_CUBOID": {
+      "min_metric": 0.0,
+      "clean_tracks_flagged_before": 1
+    },
+    "BOTTOM_TRUNCATED": {
+      "disabled": true,
+      "reason": "calibrated threshold 1.20 exceeds physical cap 0.6; cannot separate errors from labelling noise on this data",
+      "clean_tracks_flagged_before": 9
+    },
+    "EMPTY_LOWER_COLUMN": {
+      "min_metric": 0.0,
+      "clean_tracks_flagged_before": 0
+    },
+    "STATIC_YAW_MISALIGNMENT": {
+      "min_metric": 0.0,
+      "clean_tracks_flagged_before": 0
+    },
+    "CLOSE_RANGE_ZERO_SUPPORT": {
+      "min_metric": 292.7572,
+      "clean_tracks_flagged_before": 9
+    },
+    "GHOST_BOX_CANDIDATE": {
+      "min_metric": 17.2,
+      "clean_tracks_flagged_before": 3
+    },
+    "GHOST_BOX_CONFIRMED_PASSTHROUGH": {
+      "min_metric": 0.0,
+      "clean_tracks_flagged_before": 1
+    },
+    "INTERPOLATION_DRIFT": {
+      "min_metric": 0.0,
+      "clean_tracks_flagged_before": 0
+    }
+  },
+  "ground_ring": {
+    "bands": {
+      "0-15": {
+        "floating_m": null,
+        "penetration_m": null,
+        "n_tracks": 5,
+        "reason": "only 5 calibration tracks with a ring estimate"
+      },
+      "15-30": {
+        "floating_m": null,
+        "penetration_m": null,
+        "n_tracks": 31,
+        "clean_p50_m": -0.027,
+        "floating_reason": "calibrated 2.20 m > cap 0.5 m",
+        "penetration_reason": "calibrated 1.36 m > cap 0.5 m"
+      },
+      "30-50": {
+        "floating_m": null,
+        "penetration_m": null,
+        "n_tracks": 33,
+        "clean_p50_m": -0.013,
+        "floating_reason": "calibrated 1.01 m > cap 0.5 m",
+        "penetration_reason": "calibrated 1.21 m > cap 0.5 m"
+      },
+      "50-inf": {
+        "floating_m": null,
+        "penetration_m": null,
+        "n_tracks": 2,
+        "reason": "only 2 calibration tracks with a ring estimate"
+      }
+    }
+  },
+  "missed_objects": {
+    "gate": {
+      "max_range_m": 40.0,
+      "height_m": [
+        1.0,
+        2.0
+      ],
+      "length_m": [
+        1.5,
+        6.5
+      ],
+      "min_width_m": 1.0,
+      "min_frames": 3,
+      "max_center_z_m": 2.5
+    }
+  },
+  "holdout": {
+    "clean_holdout_tracks": 116,
+    "clean_holdout_tracks_flagged": 0,
+    "clean_holdout_flag_types": [],
+    "injected": {
+      "delete_vehicle_tracks": {
+        "n": 10,
+        "found": 4,
+        "candidates": 3,
+        "candidates_on_deleted": 3,
+        "note": "deleted tracks are not filtered for point density or cloud-frame visibility"
+      },
+      "float_+0.4m": {
+        "n": 10,
+        "caught_expected": 0,
+        "caught_any_new": 0
+      },
+      "sink_-0.4m": {
+        "n": 10,
+        "caught_expected": 0,
+        "caught_any_new": 0
+      },
+      "grow_LW_+25%": {
+        "n": 10,
+        "caught_expected": 0,
+        "caught_any_new": 0
+      },
+      "yaw_+12deg": {
+        "n": 10,
+        "caught_expected": 0,
+        "caught_any_new": 0
+      }
+    },
+    "clean_missed_object_candidates": 0
+  }
+}

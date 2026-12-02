@@ -1,0 +1,240 @@
+// Tests for folded 2D/3D quick-issue logger, VanoHub taxonomy aliases, ruling helpers, and DI core.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const {
+    bindIssuePositionToTrack,
+    getIssueTrackServerID,
+    getIssueShapeServerID,
+    encode2dPosition,
+    encode3dPositionSimple,
+} = require(path.join(__dirname, '.build/utils/issue-track.cjs'));
+
+const {
+    mapToPrimaryCategory,
+    parseIssueComment,
+    getDefectBadgeInfo,
+    formatIssueFrameLabel,
+    formatIssueObjectLabel,
+    formatRulingAttributes,
+    parseRulingAttributes,
+} = require(path.join(__dirname, '.build/utils/issue-taxonomy.cjs'));
+
+const {
+    resolveBoundObjectForQuickLogger,
+    shouldShowQuickIssueSliderTrigger,
+    buildQuickIssuePayload,
+    groupIssuesByFrame,
+    summarizeQuickIssues,
+    subscribeOpenQuickLogger,
+    triggerOpenQuickLogger,
+    formatQuickSubmissionError,
+} = require(path.join(__dirname, '.build/utils/quick-issue-logger-core.cjs'));
+
+test('encode2dPosition handles rectangle, ellipse, mask, 16-element polygon collapse, and frame fallback', () => {
+    const rect = encode2dPosition({ shapeType: 'rectangle', points: [10, 20, 50, 80] });
+    assert.deepEqual(rect, [10, 20, 50, 20, 50, 80, 10, 80]);
+
+    const mask = encode2dPosition({ shapeType: 'mask', points: [1, 2, 3, 10, 20, 30, 40] });
+    assert.deepEqual(mask, [10, 20, 30, 20, 30, 40, 10, 40]);
+
+    // 16-coord 2D polygon must collapse to 8 bbox corners so it never collides with 16-float 3D position
+    const poly16 = [10, 10, 50, 10, 90, 20, 95, 60, 80, 90, 41, 95, 15, 80, 5, 40];
+    const collapsed = encode2dPosition({ shapeType: 'polygon', points: poly16 });
+    assert.equal(collapsed.length, 8);
+    assert.deepEqual(collapsed, [5, 10, 95, 10, 95, 95, 5, 95]);
+
+    assert.deepEqual(encode2dPosition({ frameWidth: 1920, frameHeight: 1080 }), [960, 540]);
+    assert.deepEqual(encode2dPosition({}), [24, 24]);
+});
+
+test('3D slot readers enforce mutual exclusivity between slot 10 (track) and slot 11 (shape)', () => {
+    const pos = encode3dPositionSimple({ dimension: '3d', trackId: 42 });
+    assert.equal(getIssueTrackServerID(pos), 42);
+    assert.equal(getIssueShapeServerID(pos), null);
+
+    // Corrupting slot 11 alongside slot 10 must reject both
+    const both = [...pos];
+    both[11] = 100;
+    assert.equal(getIssueTrackServerID(both), null);
+    assert.equal(getIssueShapeServerID(both), null);
+
+    // Non-3D fallback returns [0, 0]
+    assert.deepEqual(encode3dPositionSimple({ dimension: '2d', trackId: 42 }), [0, 0]);
+});
+
+test('VanoHub taxonomy aliases and BDD_/DMS_ prefixes map onto cvat-di-ext SSoT E1..E6', () => {
+    assert.equal(mapToPrimaryCategory('EXI-FP'), 'E1');
+    assert.equal(mapToPrimaryCategory('CLS-WRG'), 'E2');
+    assert.equal(mapToPrimaryCategory('POS-SHIFT'), 'E3');
+    assert.equal(mapToPrimaryCategory('DIM-SIZE'), 'E3');
+    assert.equal(mapToPrimaryCategory('ROT-YAW'), 'E3');
+    assert.equal(mapToPrimaryCategory('BND-DRIFT'), 'E3');
+    assert.equal(mapToPrimaryCategory('ATR-WRG'), 'E4');
+    assert.equal(mapToPrimaryCategory('OCC-WRG'), 'E4');
+    assert.equal(mapToPrimaryCategory('TRK-BRK'), 'E6');
+    assert.equal(mapToPrimaryCategory('BDD_MISSED_CAR'), 'E1');
+    assert.equal(mapToPrimaryCategory('BDD_DUPLICATE_BOX'), 'E1');
+    assert.equal(mapToPrimaryCategory('BDD_INVALID_TAXONOMY'), 'E2');
+    assert.equal(mapToPrimaryCategory('BDD_BOX_DRIFT'), 'E3');
+    assert.equal(mapToPrimaryCategory('DMS_OCC_WRONG'), 'E4');
+    assert.equal(mapToPrimaryCategory('DMS_001_SWITCH'), 'E6');
+    assert.equal(mapToPrimaryCategory('DMS_005_YAW'), 'E3');
+
+    // Case-insensitive comment parsing
+    const parsed = parseIssueComment('[cls-wrg][MAJOR] Truck labeled as car [FRAMES:10-20]');
+    assert.equal(parsed.code, 'CLS-WRG');
+    assert.equal(parsed.categoryCode, 'E2');
+    assert.equal(parsed.severity, 'major');
+    assert.deepEqual(parsed.frameSpan, [10, 20]);
+
+    const badge = getDefectBadgeInfo('ATR-WRG');
+    assert.equal(badge.categoryCode, 'E4');
+});
+
+test('ruling attribute & label formatting helpers round-trip and enforce limits', () => {
+    assert.equal(formatIssueFrameLabel({ frameNumber: 5 }), 'Frame #5');
+    assert.equal(formatIssueFrameLabel({ frameNumber: 5, frameStart: 5, frameEnd: 5 }), 'Frame #5');
+    assert.equal(formatIssueFrameLabel({ frameNumber: 5, frameStart: 2, frameEnd: 9 }), 'Frame #2–9 (tại #5)');
+    assert.equal(formatIssueObjectLabel({ trackId: 12 }), 'Track #12');
+    assert.equal(formatIssueObjectLabel({ shapeId: 7 }), 'Shape #7');
+    assert.equal(formatIssueObjectLabel({}), null);
+
+    const parsed = parseRulingAttributes('occluded=true\ncount=3\nratio=0.5\nempty=\nnote=pedestrian');
+    assert.equal(parsed.valid, true);
+    assert.deepEqual(parsed.value, {
+        occluded: true,
+        count: 3,
+        ratio: 0.5,
+        empty: null,
+        note: 'pedestrian',
+    });
+    assert.equal(
+        formatRulingAttributes({ occluded: true, note: 'pedestrian' }),
+        'occluded=true\nnote=pedestrian',
+    );
+
+    const invalidLine = parseRulingAttributes('missing_equals');
+    assert.equal(invalidLine.valid, false);
+
+    const tooMany = parseRulingAttributes(
+        Array.from({ length: 33 }, (_, i) => `k${i}=v`).join('\n'),
+    );
+    assert.equal(tooMany.valid, false);
+});
+
+test('resolveBoundObjectForQuickLogger and buildQuickIssuePayload work for both 2D and 3D', () => {
+    const bound2d = resolveBoundObjectForQuickLogger(
+        1,
+        [{ clientID: 1, objectType: 'shape', serverID: 77, shapeType: 'rectangle', points: [10, 20, 40, 60], rotation: 0 }],
+        '2d',
+    );
+    assert.equal(bound2d.isBound, true);
+    assert.equal(bound2d.labelText, 'Shape #77');
+
+    const payload2d = buildQuickIssuePayload({
+        dimension: '2d',
+        frameNumber: 3,
+        frameWidth: 1280,
+        frameHeight: 720,
+        boundObject: bound2d,
+        mode: 'defect',
+        code: 'CLS-LABEL',
+        severity: 'minor', // clamped up to major floor
+        description: 'Wrong class',
+        frameStart: 3,
+        frameEnd: 5,
+    });
+    assert.equal(payload2d.message, '[CLS-LABEL][major] Wrong class [FRAMES:3-5]');
+    assert.deepEqual(payload2d.position, [10, 20, 40, 20, 40, 60, 10, 60]);
+
+    const bound3d = resolveBoundObjectForQuickLogger(
+        2,
+        [{ clientID: 2, objectType: 'track', serverID: 99, points: [1, 2, 3, 0, 0, 0.5, 4, 2, 1.5] }],
+        '3d',
+    );
+    assert.equal(bound3d.isBound, true);
+    assert.equal(bound3d.trackId, 99);
+
+    const payload3d = buildQuickIssuePayload({
+        dimension: '3d',
+        frameNumber: 8,
+        boundObject: bound3d,
+        mode: 'clarification',
+        code: 'CLS-UNCL',
+        severity: 'major',
+        description: 'Hard to tell class',
+        unclearAspect: 'class',
+    });
+    assert.equal(
+        payload3d.message,
+        '[CLS-UNCL][major] Hard to tell class [PARAMS:sub_code=CLS-UNCL;unclear_aspect=class]',
+    );
+    assert.equal(payload3d.position.length, 16);
+    assert.equal(getIssueTrackServerID(payload3d.position), 99);
+
+    assert.throws(() => buildQuickIssuePayload({
+        dimension: '2d',
+        frameNumber: 0,
+        boundObject: bound2d,
+        mode: 'defect',
+        code: 'CLS-LABEL',
+        description: '   ',
+    }));
+});
+
+test('groupIssuesByFrame, summarizeQuickIssues, modal bus, and error formatting', () => {
+    const posBound = bindIssuePositionToTrack([1, 2, 3, 0, 0, 0, 4, 2, 1.5, 0, 0, 0, 0, 0, 0, 0], 55);
+    const issues = [
+        {
+            frame: 4,
+            resolved: false,
+            position: posBound,
+            comments: [{ id: 1, message: '[GEO-POS][major] shifted' }],
+        },
+        {
+            frame: 4,
+            resolved: false,
+            position: [10, 20],
+            comments: [
+                { id: 2, message: '[CLS-UNK][major] unknown' },
+                { id: 3, message: '[ADDRESSED] Dispute: clearly a cyclist' },
+            ],
+        },
+        {
+            frame: 9,
+            resolved: true,
+            position: [10, 20],
+            comments: [{ id: 4, message: '[CLS-LABEL][major] fixed' }],
+        },
+    ];
+
+    const grouped = groupIssuesByFrame(issues);
+    assert.equal(grouped.get(4).length, 2);
+    assert.equal(grouped.get(9).length, 1);
+
+    const summary = summarizeQuickIssues(issues, 4);
+    assert.deepEqual(summary, {
+        total: 3,
+        openCount: 2,
+        frameOpenCount: 2,
+        escalationCount: 1,
+        disputedCount: 1,
+        bound3dCount: 1,
+    });
+
+    let opens = 0;
+    const unsub = subscribeOpenQuickLogger(() => { opens += 1; });
+    triggerOpenQuickLogger();
+    unsub();
+    triggerOpenQuickLogger();
+    assert.equal(opens, 1);
+
+    assert.match(formatQuickSubmissionError({ code: 403, message: 'Forbidden' }), /403/);
+
+    assert.equal(shouldShowQuickIssueSliderTrigger('2d'), true);
+    assert.equal(shouldShowQuickIssueSliderTrigger(undefined), true);
+    assert.equal(shouldShowQuickIssueSliderTrigger('3d'), false);
+    assert.equal(shouldShowQuickIssueSliderTrigger('3D'), false);
+});

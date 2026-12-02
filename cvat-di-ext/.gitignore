@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules
+node_modules/
+ui/node_modules
+ui/node_modules/
+tests/.build/
+tests/output/
+*.log
+.DS_Store
+
+# Heavy air-gapped binary archives (keep Dockerfiles & scripts tracked)
+deploy/airgap/images/
+deploy/airgap/wheels/
+deploy/airgap/sources/
+deploy/airgap/yarn-cache/
+*.tar
+*.tar.zst
+*.tar.gz

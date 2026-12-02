@@ -1,0 +1,175 @@
+diff --git a/cvat-canvas/tsconfig.json b/cvat-canvas/tsconfig.json
+index 1e2c6dcf8..94d9a1652 100644
+--- a/cvat-canvas/tsconfig.json
++++ b/cvat-canvas/tsconfig.json
+@@ -6,9 +6,13 @@
+     "strict": false,
+     "forceConsistentCasingInFileNames": true,
+     "module": "esnext",
+-    "moduleResolution": "node",
++    "moduleResolution": "bundler",
+     "esModuleInterop": true,
+-    "noEmit": true
++    "noEmit": true,
++    "paths": {
++      "cvat-core/*": ["../cvat-core/*"],
++      "cvat-data": ["../cvat-data/src/ts/cvat-data.ts"]
++    }
+   },
+   "include": ["src/typescript/canvas.ts"]
+ }
+diff --git a/cvat-canvas3d/tsconfig.json b/cvat-canvas3d/tsconfig.json
+index 74336d0f2..8cb702704 100644
+--- a/cvat-canvas3d/tsconfig.json
++++ b/cvat-canvas3d/tsconfig.json
+@@ -6,10 +6,15 @@
+     "strict": false,
+     "forceConsistentCasingInFileNames": true,
+     "module": "esnext",
+-    "moduleResolution": "node",
++    "moduleResolution": "bundler",
+     "esModuleInterop": true,
+     "isolatedModules": true,
+-    "noEmit": true
++    "noEmit": true,
++    "paths": {
++      "cvat-core/*": ["../cvat-core/*"],
++      "cvat-data": ["../cvat-data/src/ts/cvat-data.ts"],
++      "three/examples/jsm/*": ["../node_modules/@types/three/examples/jsm/*"]
++    }
+   },
+   "include": ["src/typescript/canvas3d.ts"]
+ }
+diff --git a/cvat-core/tsconfig.json b/cvat-core/tsconfig.json
+index fa0ef9a08..1f42904f2 100644
+--- a/cvat-core/tsconfig.json
++++ b/cvat-core/tsconfig.json
+@@ -6,9 +6,12 @@
+     "strict": false,
+     "forceConsistentCasingInFileNames": true,
+     "module": "esnext",
+-    "moduleResolution": "node",
++    "moduleResolution": "bundler",
+     "esModuleInterop": true,
+-    "noEmit": true
++    "noEmit": true,
++    "paths": {
++      "cvat-data": ["../cvat-data/src/ts/cvat-data.ts"]
++    }
+   },
+   "include": ["src/**/*.ts"]
+ }
+diff --git a/cvat-data/tsconfig.json b/cvat-data/tsconfig.json
+index 6adb8668d..89bae9f79 100644
+--- a/cvat-data/tsconfig.json
++++ b/cvat-data/tsconfig.json
+@@ -1,13 +1,13 @@
+ {
+   "compilerOptions": {
+     "target": "ESNext",
++    "skipLibCheck": true,
+     "allowJs": true,
+     "module": "esnext",
+-    "moduleResolution": "node",
++    "moduleResolution": "bundler",
+     "esModuleInterop": true,
+     "isolatedModules": true,
+     "noEmit": true,
+-    "baseUrl": "src",
+     "types": [],
+     "lib": ["dom", "esnext"],
+   },
+diff --git a/cvat-ui/plugins/tsconfig.plugin.base.json b/cvat-ui/plugins/tsconfig.plugin.base.json
+index e5ee24a51..f6813d8b6 100644
+--- a/cvat-ui/plugins/tsconfig.plugin.base.json
++++ b/cvat-ui/plugins/tsconfig.plugin.base.json
+@@ -1,7 +1,12 @@
+ {
+   "compilerOptions": {
+     "target": "es2020",
+-    "baseUrl": "../src",
++    "skipLibCheck": true,
++    "module": "esnext",
++    "moduleResolution": "bundler",
++    "allowSyntheticDefaultImports": true,
++    "lib": ["dom", "dom.iterable", "esnext"],
++    "jsx": "react",
+     "paths": {
+       "onnxruntime-web": ["../../node_modules/onnxruntime-web"],
+       "@modules/react": ["../../node_modules/@types/react"],
+@@ -9,11 +14,25 @@
+       "@modules/react-dom/*": ["../../node_modules/@types/react-dom/*"],
+       "@modules/*": ["../../node_modules/*"],
+       "@types/*": ["../../node_modules/*"],
+-      "@root/*": ["*"]
+-    },
+-    "moduleResolution": "node",
+-    "allowSyntheticDefaultImports": true,
+-    "lib": ["dom", "dom.iterable", "esnext"],
+-    "jsx": "react"
++      "@root/*": ["../src/*"],
++      "actions": ["../src/actions"],
++      "actions/*": ["../src/actions/*"],
++      "components/*": ["../src/components/*"],
++      "config": ["../src/config"],
++      "containers/*": ["../src/containers/*"],
++      "cvat-canvas-wrapper": ["../src/cvat-canvas-wrapper"],
++      "cvat-canvas3d-wrapper": ["../src/cvat-canvas3d-wrapper"],
++      "cvat-core-wrapper": ["../src/cvat-core-wrapper"],
++      "cvat-canvas/*": ["../../cvat-canvas/*"],
++      "cvat-canvas3d/*": ["../../cvat-canvas3d/*"],
++      "cvat-core/*": ["../../cvat-core/*"],
++      "cvat-data": ["../../cvat-data/src/ts/cvat-data.ts"],
++      "cvat-logger": ["../src/cvat-logger"],
++      "cvat-store": ["../src/cvat-store"],
++      "icons": ["../src/icons"],
++      "reducers": ["../src/reducers"],
++      "reducers/*": ["../src/reducers/*"],
++      "utils/*": ["../src/utils/*"]
++    }
+   }
+ }
+diff --git a/cvat-ui/tsconfig.json b/cvat-ui/tsconfig.json
+index bf31d7ae6..ea1a7118f 100644
+--- a/cvat-ui/tsconfig.json
++++ b/cvat-ui/tsconfig.json
+@@ -6,13 +6,37 @@
+     "allowSyntheticDefaultImports": true,
+     "forceConsistentCasingInFileNames": true,
+     "module": "esnext",
+-    "moduleResolution": "node",
++    "moduleResolution": "bundler",
+     "resolveJsonModule": true,
+     "esModuleInterop": true,
+     "isolatedModules": true,
+     "noEmit": true,
+     "jsx": "preserve",
+-    "baseUrl": "src"
++    "paths": {
++      "@root/*": ["./src/*"],
++      "@modules/*": ["../node_modules/*"],
++      "actions": ["./src/actions"],
++      "actions/*": ["./src/actions/*"],
++      "assets/*": ["./src/assets/*"],
++      "audio/*": ["./src/audio/*"],
++      "components/*": ["./src/components/*"],
++      "config": ["./src/config"],
++      "containers/*": ["./src/containers/*"],
++      "cvat-canvas-wrapper": ["./src/cvat-canvas-wrapper"],
++      "cvat-canvas3d-wrapper": ["./src/cvat-canvas3d-wrapper"],
++      "cvat-core-wrapper": ["./src/cvat-core-wrapper"],
++      "cvat-canvas/*": ["../cvat-canvas/*"],
++      "cvat-canvas3d/*": ["../cvat-canvas3d/*"],
++      "cvat-core/*": ["../cvat-core/*"],
++      "cvat-data": ["../cvat-data/src/ts/cvat-data.ts"],
++      "cvat-logger": ["./src/cvat-logger"],
++      "cvat-store": ["./src/cvat-store"],
++      "icons": ["./src/icons"],
++      "reducers": ["./src/reducers"],
++      "reducers/*": ["./src/reducers/*"],
++      "three/examples/jsm/*": ["../node_modules/@types/three/examples/jsm/*"],
++      "utils/*": ["./src/utils/*"]
++    }
+   },
+   "include": ["./index.d.ts", "src/index.tsx", "src/assets/index.d.ts", "plugins/**/*"]
+ }

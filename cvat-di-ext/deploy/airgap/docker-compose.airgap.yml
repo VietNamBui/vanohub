@@ -1,0 +1,50 @@
+# Air-gapped Docker Compose override for CVAT + cvat-di-ext.
+# Uses pre-built cvat/server:dev and cvat/ui:dev images built by ./deploy/airgap/rebuild_offline.sh
+# while keeping /media/bang/Work/projects/cvat-base 100% clean.
+#
+# Usage:
+#   ./deploy/airgap/rebuild_offline.sh [all|ui|server]
+
+services:
+  cvat_db:
+    pull_policy: never
+  cvat_redis_inmem:
+    pull_policy: never
+  cvat_redis_ondisk:
+    pull_policy: never
+  cvat_server:
+    pull_policy: never
+    environment:
+      CVAT_ISSUE_GATE_ENABLED: 'true'
+      CVAT_ISSUE_GATE_TAXONOMY_PATH: /home/django/issue_gate/3d_error_taxonomy.json
+      CVAT_QC_SAMPLING_GATE_POLICY: 'off'
+    volumes:
+      - ${CVAT_ISSUE_GATE_TAXONOMY_FILE:-/media/bang/Work/projects/P-004/configs/3d_error_taxonomy.json}:/home/django/issue_gate/3d_error_taxonomy.json:ro
+  cvat_worker_utils:
+    pull_policy: never
+  cvat_worker_import:
+    pull_policy: never
+  cvat_worker_export:
+    pull_policy: never
+  cvat_worker_annotation:
+    pull_policy: never
+  cvat_worker_webhooks:
+    pull_policy: never
+  cvat_worker_quality_reports:
+    pull_policy: never
+  cvat_worker_chunks:
+    pull_policy: never
+  cvat_worker_consensus:
+    pull_policy: never
+  cvat_ui:
+    pull_policy: never
+  traefik:
+    pull_policy: never
+  cvat_opa:
+    pull_policy: never
+  cvat_clickhouse:
+    pull_policy: never
+  cvat_vector:
+    pull_policy: never
+  cvat_grafana:
+    pull_policy: never

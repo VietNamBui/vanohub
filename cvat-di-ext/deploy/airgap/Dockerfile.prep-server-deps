@@ -1,0 +1,135 @@
+ARG BASE_IMAGE=ubuntu:24.04
+
+FROM ${BASE_IMAGE} AS build-image-base
+
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get --no-install-recommends install -yq \
+        cargo-1.85 \
+        curl \
+        g++ \
+        gcc \
+        git \
+        libhdf5-dev \
+        libldap2-dev \
+        libmp3lame-dev \
+        libsasl2-dev \
+        make \
+        nasm \
+        pkg-config \
+        python3-dev \
+        python3-pip \
+    && update-alternatives \
+        --install /usr/bin/rustc rustc /usr/bin/rustc-1.85 185 \
+        --slave /usr/bin/cargo cargo /usr/bin/cargo-1.85 \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV PIP_DISABLE_PIP_VERSION_CHECK=1
+
+FROM build-image-base AS build-image-av
+
+ARG PREFIX=/opt/ffmpeg
+ARG PKG_CONFIG_PATH=${PREFIX}/lib/pkgconfig
+
+ENV FFMPEG_VERSION=8.1.3 \
+    OPENH264_VERSION=2.6.0
+
+WORKDIR /tmp/openh264
+COPY features/airgap/sources/openh264-${OPENH264_VERSION}.tar.gz /tmp/openh264.tar.gz
+RUN tar -zxf /tmp/openh264.tar.gz --strip-components=1 && \
+    rm -f /tmp/openh264.tar.gz && \
+    make -j"$(nproc)" && make install-shared PREFIX=${PREFIX} && make clean
+
+WORKDIR /tmp/ffmpeg
+COPY features/airgap/sources/ffmpeg-${FFMPEG_VERSION}.tar.gz /tmp/ffmpeg.tar.gz
+RUN tar -zxf /tmp/ffmpeg.tar.gz --strip-components=1 && \
+    rm -f /tmp/ffmpeg.tar.gz && \
+    ./configure --disable-nonfree --disable-gpl --enable-libopenh264 --enable-libmp3lame \
+        --enable-shared --disable-static --disable-doc --disable-programs --prefix="${PREFIX}" && \
+    make -j"$(nproc)" && make install && make clean
+
+COPY utils/dataset_manifest/requirements.txt /tmp/utils/dataset_manifest/requirements.txt
+RUN grep -q '^av==' /tmp/utils/dataset_manifest/requirements.txt && \
+    sed -i '/^av==/!d' /tmp/utils/dataset_manifest/requirements.txt
+
+RUN --mount=type=cache,target=/root/.cache/pip/http-v2 \
+    python3 -m pip wheel --no-binary=av \
+    -r /tmp/utils/dataset_manifest/requirements.txt \
+    -w /tmp/wheelhouse
+
+FROM build-image-base AS build-image
+
+COPY cvat/requirements/ /tmp/cvat/requirements/
+COPY utils/dataset_manifest/requirements.txt /tmp/utils/dataset_manifest/requirements.txt
+COPY features/airgap/sources/datumaro-335fc3e55fe699b9401091f6af11f10c3b0e08cb.zip /tmp/datumaro.zip
+RUN sed -i '/^av==/d' /tmp/utils/dataset_manifest/requirements.txt && \
+    sed -i 's|https://github.com/cvat-ai/datumaro/archive/335fc3e55fe699b9401091f6af11f10c3b0e08cb.zip|file:///tmp/datumaro.zip|' /tmp/cvat/requirements/base.txt
+
+ARG CVAT_CONFIGURATION="production"
+
+RUN --mount=type=cache,target=/root/.cache/pip/http-v2 \
+    DATUMARO_HEADLESS=1 python3 -m pip wheel --no-deps --only-binary lxml,xmlsec \
+    -r /tmp/cvat/requirements/${CVAT_CONFIGURATION}.txt \
+    -w /tmp/wheelhouse && \
+    python3 -m pip download --only-binary=:all: debugpy -d /tmp/wheelhouse-extra
+
+FROM scratch AS wheelhouse-export
+COPY --from=build-image /tmp/wheelhouse/ /
+COPY --from=build-image-av /tmp/wheelhouse/ /
+COPY --from=build-image /tmp/wheelhouse-extra/ /
+
+FROM ${BASE_IMAGE} AS server-deps
+
+ARG TZ="Etc/UTC"
+ARG USER="django"
+ARG CVAT_CONFIGURATION="production"
+
+ENV TERM=xterm \
+    LANG='C.UTF-8' \
+    LC_ALL='C.UTF-8' \
+    TZ=${TZ} \
+    USER=${USER} \
+    CVAT_BASE_DIR=/home/${USER} \
+    DJANGO_SETTINGS_MODULE="cvat.settings.${CVAT_CONFIGURATION}" \
+    NUMPROCS=1
+
+RUN apt-get update && \
+    DEBIAN_FRONTEND=noninteractive apt-get --no-install-recommends install -yq \
+        adduser \
+        bzip2 \
+        ca-certificates \
+        curl \
+        git \
+        libgl1 \
+        libgomp1 \
+        libldap2 \
+        libmp3lame0 \
+        libpython3.12t64 \
+        libsasl2-2 \
+        nginx \
+        p7zip-full \
+        poppler-utils \
+        python3 \
+        python3-venv \
+        supervisor \
+        tzdata \
+        unrar \
+        wait-for-it \
+    && ln -fs /usr/share/zoneinfo/${TZ} /etc/localtime && \
+    dpkg-reconfigure -f noninteractive tzdata && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY --chmod=0755 features/airgap/sources/smokescreen-eb1ac09-linux-amd64 /usr/local/bin/smokescreen
+
+RUN deluser --remove-home ubuntu && \
+    adduser --uid=1000 --shell /bin/bash --disabled-password --gecos "" ${USER}
+
+RUN python3 -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
+ARG PIP_DISABLE_PIP_VERSION_CHECK=1
+
+RUN --mount=type=bind,from=build-image,source=/tmp/wheelhouse,target=/mnt/wheelhouse \
+    --mount=type=bind,from=build-image-av,source=/tmp/wheelhouse,target=/mnt/wheelhouse-av \
+    python -m pip install --no-index /mnt/wheelhouse/*.whl /mnt/wheelhouse-av/*.whl
+
+COPY --from=build-image-av /opt/ffmpeg/lib /usr/lib
+COPY --from=build-image /tmp/wheelhouse-extra /opt/airgap-extra

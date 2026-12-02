@@ -1,0 +1,35 @@
+# Run cvat-base without rebuilding images: cached cvat/server:dev + cvat/ui:dev,
+# with cvat-base server source bind-mounted over the image's code.
+# Usage (from cvat-base root):
+#   docker compose -p cvat -f docker-compose.yml -f features/airgap/docker-compose.nobuild.yml up -d --no-build --pull never
+services:
+  cvat_server:
+    volumes:
+      - cvat_data:/home/django/data
+      - cvat_keys:/home/django/keys
+      - cvat_logs:/home/django/logs
+      - ./cvat:/opt/cvat/cvat
+      - ./manage.py:/opt/cvat/manage.py
+      - ./utils:/opt/cvat/utils
+  cvat_worker_utils:
+    volumes: &worker-vols
+      - cvat_data:/home/django/data
+      - cvat_keys:/home/django/keys
+      - cvat_logs:/home/django/logs
+      - ./cvat:/opt/cvat/cvat
+      - ./manage.py:/opt/cvat/manage.py
+      - ./utils:/opt/cvat/utils
+  cvat_worker_import:
+    volumes: *worker-vols
+  cvat_worker_export:
+    volumes: *worker-vols
+  cvat_worker_annotation:
+    volumes: *worker-vols
+  cvat_worker_webhooks:
+    volumes: *worker-vols
+  cvat_worker_quality_reports:
+    volumes: *worker-vols
+  cvat_worker_chunks:
+    volumes: *worker-vols
+  cvat_worker_consensus:
+    volumes: *worker-vols

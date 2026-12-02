@@ -1,0 +1,35 @@
+FROM cvat-airgap/ui-deps:local AS cvat-ui
+
+ENV COREPACK_HOME=/opt/corepack \
+    COREPACK_ENABLE_NETWORK=0 \
+    COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    YARN_ENABLE_NETWORK=false \
+    YARN_ENABLE_GLOBAL_CACHE=false \
+    YARN_CACHE_FOLDER=/opt/yarn-cache
+
+WORKDIR /tmp/
+# Keep /tmp/.yarnrc.yml, /tmp/package.json, and /tmp/yarn.lock from cvat-airgap/ui-deps:local
+# so offline yarn install matches /opt/yarn-cache while repo package.json/yarn.lock stay at upstream HEAD.
+COPY cvat-data/ /tmp/cvat-data/
+COPY cvat-core/ /tmp/cvat-core/
+COPY cvat-canvas3d/ /tmp/cvat-canvas3d/
+COPY cvat-canvas/ /tmp/cvat-canvas/
+COPY cvat-ui/ /tmp/cvat-ui/
+COPY --from=di_ext ui/ /tmp/features/di_ext/ui/
+COPY --from=di_ext patches/ /tmp/patches/
+COPY --from=di_ext scripts/apply_seams.mjs /tmp/apply_seams.mjs
+
+RUN node /tmp/apply_seams.mjs apply --cvat-dir=/tmp --patches-dir=/tmp/patches && \
+    DISABLE_HUSKY=1 yarn install --immutable
+
+ARG CLIENT_PLUGINS=/tmp/features/di_ext/ui/plugin
+ARG SOURCE_MAPS_ENABLED=false
+
+RUN CLIENT_PLUGINS="${CLIENT_PLUGINS}" \
+    SOURCE_MAPS_ENABLED="${SOURCE_MAPS_ENABLED}" yarn run build:cvat-ui
+
+FROM nginxinc/nginx-unprivileged:1.31.6-alpine3.24-slim
+
+COPY cvat-ui/react_nginx.conf /etc/nginx/conf.d/default.conf
+COPY cvat-ui/robots.txt /usr/share/nginx/html/
+COPY --from=cvat-ui /tmp/cvat-ui/dist /usr/share/nginx/html/
