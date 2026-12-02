@@ -29,10 +29,10 @@ export default function DashboardPage() {
       <div className="grid gap-3 sm:grid-cols-2 xl:shrink-0 xl:grid-cols-4">
         <Tile
           dot="bg-[#1570EF]"
-          label="Tổng cuboid hôm nay"
+          label="Tổng object hôm nay"
           value={formatNumber(data.output_today)}
           valueColor="text-[#1570EF]"
-          unit="cuboid"
+          unit="object"
           onClick={() => setDrawer('output')}
         />
         <Tile

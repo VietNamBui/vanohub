@@ -151,7 +151,7 @@ class DashboardView(ProjectScopedViewMixin, APIView):
 
 LEADERBOARD_DAYS = (1, 3, 7, 30)
 LEADERBOARD_ROLES = ("anno", "qc1", "qc2", "team")
-LEADERBOARD_UNIT = {"anno": "cuboid", "qc1": "job", "qc2": "lượt", "team": "cuboid"}
+LEADERBOARD_UNIT = {"anno": "object", "qc1": "job", "qc2": "lượt", "team": "object"}
 
 
 def _ranked(items, value_of, name_of):
@@ -195,11 +195,11 @@ def _anno_stats(project, start):
 def leaderboard(project, days, role="anno"):
     """Bảng xếp hạng trong `days` ngày gần nhất (tính cả hôm nay), theo vai trò (ĐỀ XUẤT, chưa chốt):
 
-    anno — cuboid (object, cách tính KPI) / KPI Anno; job đã nộp; % đạt QC1 lần đầu (job có kết luận QC1 đầu
+    anno — object (2D + 3D, cách tính KPI) / KPI Anno; job đã nộp; % đạt QC1 lần đầu (job có kết luận QC1 đầu
            trong khoảng). Gồm mọi Anno (kể cả 0) + người khác có object trong khoảng.
     qc1  — lượt kiểm (mỗi lần cho Đạt / Trả về) / KPI QC1; số lần trả về; % trả về.
     qc2  — lượt QC2 đã chấm / KPI QC2; số lỗi đã ghi; % đạt.
-    team — tổng cuboid của thành viên / (KPI Anno × số Anno của team); job đã nộp; % đạt QC1 lần đầu.
+    team — tổng object của thành viên / (KPI Anno × số Anno của team); job đã nộp; % đạt QC1 lần đầu.
     """
     from accounts.serializers import UserBriefSerializer
     from projects.models import ActivityLog

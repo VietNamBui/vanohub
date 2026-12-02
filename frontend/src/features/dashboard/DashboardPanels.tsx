@@ -98,7 +98,7 @@ const METRICS: { value: Metric; label: string }[] = [
   { value: 'quality', label: 'Chất lượng' },
 ]
 
-/** Sản lượng theo ngày / tuần / tháng (cuboid), lỗi hay gặp, chất lượng (% đạt QC1). */
+/** Sản lượng theo ngày / tuần / tháng (object, gồm 2D và 3D), lỗi hay gặp, chất lượng (% đạt QC1). */
 export function OutputCard() {
   const { projectId: orgId } = useProject()
   const [period, setPeriod] = useState<Period>('day')
@@ -120,7 +120,7 @@ export function OutputCard() {
       </div>
       <p className="mt-3 text-xs text-[#6B6B6B]">
         {metric === 'output'
-          ? 'Cuboid đã làm (object Anno lưu trên CVAT)'
+          ? 'Object đã làm (2D + 3D, Anno lưu trên CVAT)'
           : metric === 'quality'
             ? 'Tỉ lệ đạt QC1 (%)'
             : `Lỗi QC1 / QC2 ghi trong ${RANGE_TEXT[period]} gần nhất, theo danh mục`}
@@ -131,7 +131,7 @@ export function OutputCard() {
         {data && metric !== 'errors' && size && (
           <PeriodBarChart
             rows={data.rows.map((r) => ({ label: r.label ?? '', value: r.value ?? null, kpi: r.kpi }))}
-            unit={metric === 'output' ? 'cuboid' : '%'}
+            unit={metric === 'output' ? 'object' : '%'}
             percent={metric === 'quality'}
             width={size.w}
             height={size.h}
@@ -183,7 +183,7 @@ const COLUMNS: Record<
 > = {
   anno: {
     value: 'Sản lượng / KPI',
-    sortBy: 'cuboid đã làm',
+    sortBy: 'object đã làm',
     extra: [
       ['Job đã nộp', (r) => num(r.submitted)],
       ['Đạt QC1 lần đầu', (r) => pct(r.first_pass)],
@@ -207,7 +207,7 @@ const COLUMNS: Record<
   },
   team: {
     value: 'Sản lượng / KPI',
-    sortBy: 'cuboid đã làm',
+    sortBy: 'object đã làm',
     extra: [
       ['Job đã nộp', (r) => num(r.submitted)],
       ['Đạt QC1 lần đầu', (r) => pct(r.first_pass)],

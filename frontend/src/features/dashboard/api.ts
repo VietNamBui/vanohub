@@ -154,7 +154,7 @@ export interface LeaderboardRow {
   /** null ở tab Team (mỗi dòng là một team). */
   user: { id: number; username: string; full_name: string } | null
   team: { id: number; name: string } | null
-  /** Giá trị xếp hạng: cuboid (Anno, Team) · lượt kiểm (QC1) · lượt chấm (QC2). */
+  /** Giá trị xếp hạng: object (Anno, Team) · lượt kiểm (QC1) · lượt chấm (QC2). */
   value: number
   /** KPI của dòng trong cả khoảng. */
   target: number
@@ -177,7 +177,7 @@ export interface LeaderboardRow {
 export interface Leaderboard {
   days: LeaderboardDays
   role: LeaderboardRole
-  /** Đơn vị của value: cuboid / job / lượt. */
+  /** Đơn vị của value: object / job / lượt. */
   unit: string
   /** Ngày bắt đầu khoảng (YYYY-MM-DD). */
   start: string
