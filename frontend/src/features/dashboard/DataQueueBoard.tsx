@@ -63,8 +63,8 @@ export default function DataQueueBoard() {
   const counts = data?.pipeline
 
   return (
-    <section aria-label="Luồng Job" className="rounded-2xl border border-[#ECEBEC] bg-white px-5 pb-4 pt-4">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+    <section aria-label="Luồng Job" className="rounded-2xl border border-[#ECEBEC] bg-white px-5 pb-3 pt-3">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold">Luồng Job</h2>
         <span className="text-xs text-[#6B6B6B]">Số job hiện tại · Quá hạn có thể trùng trạng thái</span>
       </div>
@@ -83,7 +83,7 @@ export default function DataQueueBoard() {
                   key={t.key}
                   type="button"
                   onClick={() => setOpen({ stage, key: t.key })}
-                  className="group flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-sm transition-colors hover:bg-[#F5F8FF]">
+                  className="group flex w-full items-center gap-2 rounded-lg px-3 py-1 text-left text-sm transition-colors hover:bg-[#F5F8FF]">
                   <span className={cx('flex-1 truncate', t.tone === 'pink' ? 'text-[#C11574]' : 'text-[#3D3D3D]')}>
                     {t.label}
                   </span>
@@ -100,14 +100,14 @@ export default function DataQueueBoard() {
             </Column>
           ))}
           <Column stage={HANDOVER} onOpen={(key) => setOpen({ stage: HANDOVER, key })}>
-            <div className="space-y-2 px-1 pt-1">
+            <div className="space-y-2 px-1 pt-0.5">
               {tabsOf('handover', counts).map((t) => (
                 <button
                   key={t.key}
                   type="button"
                   onClick={() => setOpen({ stage: HANDOVER, key: t.key })}
                   className={cx(
-                    'group flex w-full items-center gap-2 rounded-lg px-3 py-3 text-left text-sm transition-shadow hover:shadow-sm',
+                    'group flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm transition-shadow hover:shadow-sm',
                     t.key === 'handover_delivered' ? 'bg-[#E7F6EC] text-[#067647]' : 'bg-[#F5F5F5] text-[#3D3D3D]',
                   )}>
                   <span className="flex-1 truncate">{t.label}</span>
@@ -159,7 +159,7 @@ function Column({
         aria-label={`Xem chi tiết bước ${stage.title}`}
         onClick={() => onOpen()}
         className={cx(
-          'mb-1 flex items-center gap-2 rounded-lg px-3 py-2 text-left font-semibold outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[#1570EF]',
+          'mb-0.5 flex items-center gap-2 rounded-lg px-3 py-1.5 text-left font-semibold outline-none transition-opacity hover:opacity-85 focus-visible:ring-2 focus-visible:ring-[#1570EF]',
           stage.head,
         )}>
         <span className="flex-1">{stage.title}</span>

@@ -118,14 +118,14 @@ function Tile({
         <span className={cx('size-2 shrink-0 rounded-full', dot)} />
         <span className="truncate">{label}</span>
       </span>
-      <span className="mt-1.5 flex items-baseline gap-2">
-        <span className={cx('text-[34px] font-bold leading-tight', valueColor)}>{value}</span>
+      <span className="mt-0.5 flex items-baseline gap-2">
+        <span className={cx('text-[30px] font-bold leading-tight', valueColor)}>{value}</span>
         <span className="truncate text-sm text-[#525252]">{unit}</span>
       </span>
     </>
   )
   const cls =
-    'block rounded-2xl border border-[#ECEBEC] bg-white px-5 py-3.5 text-left transition-shadow hover:shadow-md'
+    'block rounded-2xl border border-[#ECEBEC] bg-white px-5 py-2.5 text-left transition-shadow hover:shadow-md'
   return to ? (
     <Link to={to} className={cx(cls, 'text-[#141414]!')}>
       {body}

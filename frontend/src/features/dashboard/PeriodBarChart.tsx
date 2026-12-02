@@ -16,12 +16,12 @@ const ACTIVE = '#1570EF'
 
 const fmt = (v: number, suffix = '') => `${v.toLocaleString('vi-VN')}${suffix}`
 
-/** Mốc trên cùng của trục: số "tròn" ≥ giá trị lớn nhất (1, 2, 2.5, 5, 10 × 10ⁿ). */
-function niceMax(value: number) {
-  if (value <= 0) return 4
-  const pow = 10 ** Math.floor(Math.log10(value))
-  const step = [1, 2, 2.5, 5, 10].find((s) => s * pow >= value) ?? 10
-  return step * pow
+/** Bước chia trục: số "tròn" (1, 2, 5 × 10ⁿ, tối thiểu 1) sao cho ~4 khoảng phủ hết giá trị lớn nhất. */
+function niceStep(value: number) {
+  const raw = Math.max(value, 1) / 4
+  const pow = 10 ** Math.floor(Math.log10(raw))
+  const step = [1, 2, 5, 10].find((s) => s * pow >= raw) ?? 10
+  return Math.max(1, step * pow)
 }
 
 /**
@@ -46,7 +46,9 @@ export default function PeriodBarChart({
   const top = 18
   const bottom = 24
   const values = rows.map((r) => r.value ?? 0)
-  const max = percent ? 100 : niceMax(Math.max(...values, 1))
+  const step0 = percent ? 25 : niceStep(Math.max(...values, 1))
+  const max = percent ? 100 : step0 * Math.ceil(Math.max(...values, 1) / step0)
+  const ticks = Array.from({ length: Math.round(max / step0) + 1 }, (_, i) => i * step0)
   const plotH = Math.max(40, height - top - bottom)
   const step = (width - left) / Math.max(rows.length, 1)
   const bar = Math.min(44, step * 0.56)
@@ -60,11 +62,11 @@ export default function PeriodBarChart({
       className="block w-full"
       role="img"
       aria-label={rows.map((r) => `${r.label}: ${r.value == null ? 'chưa có' : fmt(r.value, suffix)}`).join(', ')}>
-      {[0, 0.25, 0.5, 0.75, 1].map((t) => (
+      {ticks.map((t) => (
         <g key={t}>
-          <line x1={left} x2={width} y1={y(max * t)} y2={y(max * t)} stroke={GRID} />
-          <text x={left - 8} y={y(max * t) + 4} textAnchor="end" fontSize="11" fill={AXIS}>
-            {fmt(Math.round(max * t), suffix)}
+          <line x1={left} x2={width} y1={y(t)} y2={y(t)} stroke={GRID} />
+          <text x={left - 8} y={y(t) + 4} textAnchor="end" fontSize="11" fill={AXIS}>
+            {fmt(t, suffix)}
           </text>
         </g>
       ))}
