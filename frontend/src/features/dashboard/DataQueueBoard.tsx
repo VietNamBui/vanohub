@@ -1,12 +1,12 @@
 import { CheckVerified01, ChevronRight, ClipboardCheck, PenTool02, ShieldTick } from '@untitledui/icons'
-import type { CSSProperties, ReactNode } from 'react'
-import { Link } from 'react-router'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { getErrorMessage } from '../../shared/api/errors'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { ErrorBox, Loading } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
 import { useProject } from '../projects/projectContext'
 import { BUCKET_LABEL, getPipeline, type PipelineBucket, type PipelineStage } from '../data/pipeline'
+import PipelineDrawer from './PipelineDrawer'
 
 interface StageMeta {
   key: PipelineStage | 'done'
@@ -61,13 +61,14 @@ const BUCKETS: { key: PipelineBucket; dot: string; bar: string }[] = [
 
 /**
  * Luồng công việc (Data Queue) trên Dashboard PM: job đang ở đâu trong luồng Anno → QC1 → QC2 → Hoàn thành.
- * Mỗi bước 3 ô (Chưa assign / Chưa bắt đầu / Đang làm); bấm một ô → trang Job lọc đúng các job đó.
+ * Mỗi bước 3 ô (Chưa assign / Chưa bắt đầu / Đang làm). Bấm thẻ (hoặc một ô) → ngăn bên phải liệt kê các job
+ * của bước đó theo từng ô; từ ngăn có thể mở trang Job đã lọc sẵn.
  * Cùng kiểu khung trắng với "Phân tích", "Task cần xử lý"; các bước nối bằng đường ống nhỏ chảy trái → phải.
  */
 export default function DataQueueBoard() {
   const { projectId: orgId } = useProject()
   const { data, error, isLoading, retry } = useRequest(`pipeline:${orgId}`, () => getPipeline(orgId))
-  const jobsLink = (key: string) => `/projects/${orgId}/data/jobs?pipeline=${key}`
+  const [open, setOpen] = useState<{ stage: StageMeta; bucket?: PipelineBucket } | null>(null)
   const total = data
     ? STAGES.reduce((s, st) => s + data.pipeline[st.key as PipelineStage].total, 0) + data.pipeline.done
     : 0
@@ -85,14 +86,15 @@ export default function DataQueueBoard() {
               key={stage.key}
               stage={stage}
               counts={data.pipeline[stage.key as PipelineStage]}
-              link={jobsLink}
+              onOpen={(bucket) => setOpen({ stage, bucket })}
             />,
             <Pipe key={`${stage.key}-pipe`} from={stage.hex} to={STAGES[i + 1]?.hex ?? DONE.hex} />,
           ])}
-          <Link
-            to={jobsLink('done')}
+          <button
+            type="button"
+            onClick={() => setOpen({ stage: DONE })}
             style={{ borderTopColor: DONE.hex }}
-            className="group flex flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 text-[#141414]! transition-shadow hover:shadow-md">
+            className="group flex flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 text-left text-[#141414] transition-shadow hover:shadow-md">
             <Header stage={DONE} total={data.pipeline.done} />
             <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-[#F1F0F1]">
               <div
@@ -106,8 +108,18 @@ export default function DataQueueBoard() {
             <span className="mt-auto flex items-center gap-1 pt-2 text-sm font-semibold text-[#1570EF]">
               Xem job hoàn thành <ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" />
             </span>
-          </Link>
+          </button>
         </div>
+      )}
+      {open && data && (
+        <PipelineDrawer
+          stage={open.stage.key}
+          title={open.stage.title}
+          sub={open.stage.sub}
+          counts={open.stage.key === 'done' ? { total: data.pipeline.done } : data.pipeline[open.stage.key]}
+          initialBucket={open.bucket}
+          onClose={() => setOpen(null)}
+        />
       )}
     </section>
   )
@@ -131,17 +143,29 @@ function Header({ stage, total }: { stage: StageMeta; total: number }) {
 function StageColumn({
   stage,
   counts,
-  link,
+  onOpen,
 }: {
   stage: StageMeta
   counts: Record<PipelineBucket | 'total', number>
-  link: (key: string) => string
+  /** Mở ngăn chi tiết; bucket = ô được bấm (không có = bấm cả thẻ). */
+  onOpen: (bucket?: PipelineBucket) => void
 }) {
   return (
+    // Bấm chỗ trống của thẻ cũng mở ngăn (tiện cho chuột); bàn phím dùng nút ở tiêu đề hoặc từng ô.
     <div
+      onClick={() => onOpen()}
       style={{ borderTopColor: stage.hex }}
-      className="flex flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 transition-shadow hover:shadow-md">
-      <Header stage={stage} total={counts.total} />
+      className="flex cursor-pointer flex-col rounded-xl border border-t-[3px] border-[#E3E2E3] bg-white px-3 py-2.5 transition-shadow hover:shadow-md">
+      <button
+        type="button"
+        aria-label={`Xem chi tiết bước ${stage.title}`}
+        onClick={(e) => {
+          e.stopPropagation()
+          onOpen()
+        }}
+        className="rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-[#1570EF]">
+        <Header stage={stage} total={counts.total} />
+      </button>
       <div className="mt-3 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-[#F1F0F1]">
         {BUCKETS.map(
           (b) =>
@@ -158,10 +182,14 @@ function StageColumn({
         {BUCKETS.map((b) => {
           const n = counts[b.key]
           return (
-            <Link
+            <button
               key={b.key}
-              to={link(`${stage.key}_${b.key}`)}
-              className="group flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm text-[#141414]! transition-colors hover:bg-[#F5F8FF]">
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpen(b.key)
+              }}
+              className="group flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-sm text-[#141414] transition-colors hover:bg-[#F5F8FF]">
               <span className={cx('size-2 shrink-0 rounded-full', b.dot)} />
               <span className="flex-1 truncate text-[#3D3D3D]">{BUCKET_LABEL[b.key]}</span>
               <b
@@ -172,7 +200,7 @@ function StageColumn({
                 {n}
               </b>
               <ChevronRight className="size-4 text-[#C4C4C4] transition-transform group-hover:translate-x-0.5 group-hover:text-[#1570EF]" />
-            </Link>
+            </button>
           )
         })}
       </div>
