@@ -144,7 +144,6 @@ export default function JobDrawer({
               <span className="flex flex-wrap gap-1.5">
                 <Badge tone="gray">{job.status_label}</Badge>
                 {job.is_locked && <Badge tone="pink">Đã khoá · chờ giao lại</Badge>}
-                {job.rework_round > 0 && <Badge tone="orange">Trả về {job.rework_round} lần</Badge>}
               </span>
             </Row>
             <Row label="Frame">
