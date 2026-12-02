@@ -14,7 +14,7 @@ import { StageBadge, StateBadge } from '../components'
 import { jobStage } from '../pipeline'
 import AssignJobsDialog, { type AssignPick } from './AssignJobsDialog'
 import { AssignQc2Dialog } from './QueueDialogs'
-import { IssueListModal } from '../../anno/components'
+import { JobIssuesControl } from '../../anno/components'
 
 /**
  * Chi tiết job (ngăn trượt bên phải): trạng thái CVAT, người phụ trách, hạn, lịch sử Anno → QC1 → QC2 → Delivery.
@@ -36,11 +36,8 @@ export default function JobDrawer({
   const [draftPeople, setDraftPeople] = useState<AssignPick | null>(null)
   const [draftQc2, setDraftQc2] = useState<UserBrief | null>(null)
   const [draftDeadline, setDraftDeadline] = useState<string | null>(null)
-  // Pop-up danh sách issue QC (frame, nội dung, người ghi) khi bấm dòng "Issue QC".
-  const [showIssues, setShowIssues] = useState(false)
   const { run, pending } = useAction()
 
-  const openIssues = (job?.issues ?? []).filter((i) => !i.resolved).length
   const editable = Boolean(job && can('manage_jobs') && !['approved', 'delivered'].includes(job.status))
   const people: AssignPick | null =
     draftPeople ?? (job ? { annotator: job.annotator, qc1_reviewer: job.qc1_reviewer } : null)
@@ -248,18 +245,7 @@ export default function JobDrawer({
               )}
             </Row>
             <Row label="Issue QC">
-              {(job.issues ?? []).length === 0 ? (
-                <span className="text-[#6B6B6B]">Không có issue</span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowIssues(true)}
-                  className="flex items-center gap-2 rounded-full border border-[#FBCFE8] bg-[#FDF2FA] px-3 py-1 font-semibold text-[#C11574] transition-colors hover:bg-[#FCE7F6]">
-                  <AlertCircle className="size-4" />
-                  {job.issues?.length} issue
-                  {openIssues > 0 && <span className="font-normal">· {openIssues} chưa sửa</span>}
-                </button>
-              )}
+              <JobIssuesControl key={job.id} code={job.code} issues={job.issues} cvatUrl={job.cvat_url} />
             </Row>
           </dl>
           <div className="border-t border-[#ECEBEC] px-6 py-5">
@@ -288,14 +274,6 @@ export default function JobDrawer({
             setDraftPeople(pick)
             setPicking(false)
           }}
-        />
-      )}
-      {showIssues && job && (
-        <IssueListModal
-          title={`Issue QC · ${job.code}`}
-          issues={job.issues ?? []}
-          cvatUrl={job.cvat_url}
-          onClose={() => setShowIssues(false)}
         />
       )}
     </Drawer>

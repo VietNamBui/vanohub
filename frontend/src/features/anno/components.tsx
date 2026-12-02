@@ -1,4 +1,4 @@
-import { ChevronRight, LinkExternal01 } from '@untitledui/icons'
+import { AlertCircle, ChevronRight, LinkExternal01 } from '@untitledui/icons'
 import { useState, type ReactNode } from 'react'
 import { getErrorMessage } from '../../shared/api/errors'
 import { useRequest } from '../../shared/hooks/useRequest'
@@ -59,8 +59,18 @@ export function AnnoJobDrawer({
     isLoading,
     retry,
   } = useRequest(`my-job:${orgId}:${jobId}:${version}`, () => getMyJob(orgId, jobId), { refreshMs: ANNO_REFRESH_MS })
-  // Job còn ở bước Anno → bấm "Mở CVAT" thì chuyển new / bị trả về sang in progress.
+  // Job còn ở bước Anno → bấm "Mở CVAT" / mở frame thì chuyển new / bị trả về sang in progress.
   const working = job && job.bucket !== 'submitted' && !job.is_locked
+  const openCvat = () => {
+    if (!job || !working) return
+    startMyJob(orgId, job.id).then(
+      () => {
+        setVersion((v) => v + 1)
+        onChanged()
+      },
+      () => {},
+    )
+  }
 
   const footer = job ? (
     <>
@@ -69,16 +79,7 @@ export function AnnoJobDrawer({
           href={job.cvat_url}
           target="_blank"
           rel="noreferrer"
-          onClick={() => {
-            if (working)
-              startMyJob(orgId, job.id).then(
-                () => {
-                  setVersion((v) => v + 1)
-                  onChanged()
-                },
-                () => {},
-              )
-          }}
+          onClick={openCvat}
           className="inline-flex h-11 items-center gap-2 rounded-full border border-[#E3E2E3] px-5 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
           <LinkExternal01 className="size-4" />
           Mở CVAT
@@ -119,6 +120,15 @@ export function AnnoJobDrawer({
             <DetailRow label="Hạn">
               <Deadline value={job.deadline} overdue={job.is_overdue} suffix />
             </DetailRow>
+            <DetailRow label="Issue QC">
+              <JobIssuesControl
+                key={job.id}
+                code={job.code}
+                issues={job.issues}
+                cvatUrl={job.cvat_url}
+                onOpenCvat={openCvat}
+              />
+            </DetailRow>
           </dl>
           {job.is_locked && (
             <div className="mt-4">
@@ -128,13 +138,16 @@ export function AnnoJobDrawer({
           {job.auto_qc?.available && (
             <AutoQcBox
               job={job}
+              onOpenCvat={openCvat}
               onChanged={() => {
                 setVersion((v) => v + 1)
                 onChanged()
               }}
             />
           )}
-          {job.bucket === 'fix' && job.last_return && <ReturnBox ret={job.last_return} cvatUrl={job.cvat_url} />}
+          {job.bucket === 'fix' && job.last_return && (
+            <ReturnBox ret={job.last_return} cvatUrl={job.cvat_url} onOpenCvat={openCvat} />
+          )}
           <h3 className="mb-4 mt-6 text-lg font-bold">Lịch sử</h3>
           <Steps steps={job.steps} />
         </div>
@@ -147,7 +160,15 @@ export function AnnoJobDrawer({
  * Auto QC 2D — chỉ hỗ trợ Anno, không vào báo cáo. Bật: nộp (completed trên CVAT) thì job chưa sang QC1 mà qua tool;
  * có lỗi / cảnh báo → trả lại để sửa, sạch → mới sang QC1. Bấm ô kết quả → danh sách lỗi (mở đúng frame trên CVAT).
  */
-function AutoQcBox({ job, onChanged }: { job: MyJobDetail; onChanged: () => void }) {
+function AutoQcBox({
+  job,
+  onChanged,
+  onOpenCvat,
+}: {
+  job: MyJobDetail
+  onChanged: () => void
+  onOpenCvat?: () => void
+}) {
   const { projectId: orgId } = useProject()
   const qc = job.auto_qc
   const [open, setOpen] = useState(false)
@@ -231,6 +252,7 @@ function AutoQcBox({ job, onChanged }: { job: MyJobDetail; onChanged: () => void
           title={`Lỗi Auto QC · ${job.code}`}
           issues={issues}
           cvatUrl={job.cvat_url}
+          onOpenCvat={onOpenCvat}
           onClose={() => setOpen(false)}
         />
       )}
@@ -242,7 +264,7 @@ function AutoQcBox({ job, onChanged }: { job: MyJobDetail; onChanged: () => void
  * Ô "QC1 / QC2 trả về": bấm → hộp thoại giữa màn hình liệt kê issue QC ghi trên CVAT (số issue, frame, ghi chú),
  * mỗi issue có link mở CVAT đúng frame đó.
  */
-function ReturnBox({ ret, cvatUrl }: { ret: LastReturn; cvatUrl: string | null }) {
+function ReturnBox({ ret, cvatUrl, onOpenCvat }: { ret: LastReturn; cvatUrl: string | null; onOpenCvat?: () => void }) {
   const [open, setOpen] = useState(false)
   const issues = ret.issues ?? []
   const pending = issues.filter((i) => !i.resolved).length
@@ -256,15 +278,71 @@ function ReturnBox({ ret, cvatUrl }: { ret: LastReturn; cvatUrl: string | null }
         className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-[#FDEAF4] px-4 py-3 text-left transition-colors enabled:hover:bg-[#FBD9EC]">
         <span className="min-w-0 flex-1">
           <span className="block font-semibold text-[#C11574]">{title}</span>
-          <span className="mt-1 block whitespace-pre-line text-sm text-[#141414]">
-            {issues.length
-              ? `${issues.length} issue trên CVAT${pending ? ` · ${pending} chưa sửa` : ' · đã sửa hết'} — bấm để xem`
-              : ret.note || 'Không có ghi chú — xem lỗi được đánh dấu trên CVAT.'}
-          </span>
+          {ret.note && <span className="mt-1 block whitespace-pre-line text-sm text-[#141414]">{ret.note}</span>}
+          {issues.length > 0 ? (
+            <span className="mt-1 block text-sm text-[#525252]">
+              {issues.length} issue trên CVAT{pending ? ` · ${pending} chưa sửa` : ' · đã sửa hết'} — bấm để xem
+            </span>
+          ) : (
+            !ret.note && (
+              <span className="mt-1 block text-sm text-[#141414]">
+                Không có ghi chú — xem lỗi được đánh dấu trên CVAT.
+              </span>
+            )
+          )}
         </span>
         {issues.length > 0 && <ChevronRight className="size-5 shrink-0 text-[#C11574]" />}
       </button>
-      {open && <IssueListModal title={title} issues={issues} cvatUrl={cvatUrl} onClose={() => setOpen(false)} />}
+      {open && (
+        <IssueListModal
+          title={title}
+          issues={issues}
+          cvatUrl={cvatUrl}
+          onOpenCvat={onOpenCvat}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  )
+}
+
+/** Tóm tắt issue QC trên job ("N issue · x chưa sửa" — bấm mở danh sách issue), hoặc "Không có issue". */
+export function JobIssuesControl({
+  code,
+  issues,
+  cvatUrl,
+  emptyLabel = 'Không có issue',
+  onOpenCvat,
+}: {
+  code: string
+  issues?: JobIssue[]
+  cvatUrl: string | null
+  emptyLabel?: string
+  onOpenCvat?: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const list = issues ?? []
+  const pending = list.filter((i) => !i.resolved).length
+  if (list.length === 0) return <span className="text-sm text-[#6B6B6B]">{emptyLabel}</span>
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="inline-flex items-center gap-2 rounded-full border border-[#FBCFE8] bg-[#FDF2FA] px-3 py-1 text-sm font-semibold text-[#C11574] transition-colors hover:bg-[#FCE7F6]">
+        <AlertCircle className="size-4 shrink-0" />
+        {list.length} issue
+        {pending > 0 && <span className="font-normal">· {pending} chưa sửa</span>}
+      </button>
+      {open && (
+        <IssueListModal
+          title={`Issue QC · ${code}`}
+          issues={list}
+          cvatUrl={cvatUrl}
+          onOpenCvat={onOpenCvat}
+          onClose={() => setOpen(false)}
+        />
+      )}
     </>
   )
 }
@@ -274,11 +352,13 @@ export function IssueListModal({
   title,
   issues,
   cvatUrl,
+  onOpenCvat,
   onClose,
 }: {
   title: string
   issues: JobIssue[]
   cvatUrl: string | null
+  onOpenCvat?: () => void
   onClose: () => void
 }) {
   const pending = issues.filter((i) => !i.resolved).length
@@ -314,6 +394,7 @@ export function IssueListModal({
                   href={`${cvatUrl}?frame=${issue.frame}`}
                   target="_blank"
                   rel="noreferrer"
+                  onClick={onOpenCvat}
                   className="ml-auto inline-flex items-center gap-1 font-semibold text-[#1570EF]! hover:underline">
                   Mở frame {issue.frame} trên CVAT
                   <LinkExternal01 className="size-3.5" />

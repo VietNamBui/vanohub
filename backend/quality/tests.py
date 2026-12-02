@@ -1,7 +1,6 @@
-from django.test import TestCase
-
 from accounts.models import Role
 from accounts.testing import ProjectFixture, make_user
+from django.test import TestCase
 from jobs.models import Job, JobStatus
 
 from .models import Audit, AuditSample, ReviewError
@@ -211,6 +210,17 @@ class Qc2WorkScreenTests(TestCase):
         self.assertEqual(marks, {})
 
     def test_return_to_qc1_for_recheck(self):
+        from django.utils import timezone
+        from jobs.models import CvatIssue
+
+        CvatIssue.objects.create(
+            job=self.job,
+            cvat_issue_id=701,
+            frame=3,
+            owner=self.f.qc2,
+            message="Cuboid lệch hướng",
+            created_at=timezone.now(),
+        )
         body = {
             "errors": [{"category": self.f.category.id, "location": "#3", "description": "x"}],
             "comment": "QC1 xem lại",
@@ -222,12 +232,59 @@ class Qc2WorkScreenTests(TestCase):
         self.assertEqual((job.status, job.rework_round), (JobStatus.PENDING_QC1, 1))
         steps = self.f.client(self.f.pm).get(self.f.url(f"jobs/{job.id}/")).data["steps"]
         self.assertIn("QC2 trả về QC1", [s["label"] for s in steps])
-        # Hàng đợi QC1: job vào nhóm "Cần kiểm lại", kèm lý do QC2.
+        # Hàng đợi QC1: job vào nhóm "Cần kiểm lại", kèm lý do QC2 và danh sách issue.
         qc1 = self.f.client(self.f.qc1)
         row = next(r for r in qc1.get(self.f.url("qc1/jobs/")).data["results"] if r["id"] == job.id)
         self.assertEqual(row["bucket"], "recheck")
         detail = qc1.get(self.f.url(f"qc1/jobs/{job.id}/")).data
         self.assertEqual((detail["last_return"]["stage"], detail["last_return"]["note"]), ("QC2", "QC1 xem lại"))
+        self.assertEqual([i["id"] for i in detail["last_return"]["issues"]], [701])
+
+    def test_audit_samples_include_job_qc_issues_prefetched(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from django.utils import timezone
+        from jobs.models import CvatIssue
+
+        now = timezone.now()
+        CvatIssue.objects.create(
+            job=self.job, cvat_issue_id=801, frame=5, owner=None, message="Thiếu cuboid", created_at=now
+        )
+        CvatIssue.objects.create(
+            job=self.job,
+            cvat_issue_id=802,
+            frame=1,
+            owner=self.f.qc1,
+            message="Đã sửa",
+            resolved=True,
+            created_at=now,
+        )
+        CvatIssue.objects.create(
+            job=self.job, cvat_issue_id=803, frame=2, owner=self.f.ann1, message="Anno tự ghi", created_at=now
+        )
+        CvatIssue.objects.create(
+            job=self.job, cvat_issue_id=804, frame=4, message="[AUTO-QC]", is_auto_qc=True, created_at=now
+        )
+        url = self.f.url(f"audit-samples/?audit={self.sample.audit_id}")
+        with CaptureQueriesContext(connection) as first_ctx:
+            first = self.qc2.get(url)
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(
+            [(i["id"], i["frame"], i["resolved"]) for i in first.data[0]["job"]["issues"]],
+            [(801, 5, False), (802, 1, True)],
+        )
+        # Thêm 2 job mẫu nữa có issue → số query phải giữ nguyên (không N+1).
+        for idx in range(2):
+            extra_job = self.f.job(frame_count=10)
+            ensure_qc2_sample(extra_job, auditor=self.f.qc2, actor=self.f.pm, audit=self.sample.audit)
+            CvatIssue.objects.create(
+                job=extra_job, cvat_issue_id=810 + idx, frame=idx, owner=self.f.qc1, message="Lỗi", created_at=now
+            )
+        with CaptureQueriesContext(connection) as second_ctx:
+            second = self.qc2.get(url)
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(len(second.data), 3)
+        self.assertEqual(len(second_ctx), len(first_ctx))
 
     def test_dashboard_counts_frames_and_today(self):
         self.qc2.post(

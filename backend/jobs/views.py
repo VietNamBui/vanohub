@@ -1,20 +1,19 @@
+from accounts.pagination import StandardPagination
+from accounts.permissions import Cap, ProjectScopedViewMixin
+from cvat_integration.assignee import schedule_assignee_push
+from cvat_integration.sync import sync_if_stale
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
+from projects.models import ActivityLog, Batch, DataStatus, Delivery
+from projects.queries import member_rows
+from quality.models import Audit, AuditSample
+from quality.qc2 import ensure_qc2_sample, qc2_candidates
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
-from accounts.pagination import StandardPagination
-from accounts.permissions import Cap, ProjectScopedViewMixin
-from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.sync import sync_if_stale
-from projects.models import ActivityLog, Batch, DataStatus, Delivery
-from projects.queries import member_rows
-from quality.models import Audit, AuditSample
-from quality.qc2 import ensure_qc2_sample, qc2_candidates
 
 from .models import OPEN_STATUSES, STAGE_STATUSES, Job, JobStatus
 from .serializers import (
@@ -103,6 +102,10 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
     def list(self, request, *args, **kwargs):
         sync_if_stale(self.project, request.user)
         return super().list(request, *args, **kwargs)
+
+    def retrieve(self, request, *args, **kwargs):
+        sync_if_stale(self.project, request.user)
+        return super().retrieve(request, *args, **kwargs)
 
     def get_queryset(self):
         queryset = (

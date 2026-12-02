@@ -1,7 +1,6 @@
-from rest_framework import serializers
-
 from accounts.serializers import ProjectScopedPrimaryKeyRelatedField, UserBriefSerializer
 from jobs.models import Job
+from rest_framework import serializers
 
 from .models import Audit, AuditSample, ErrorCategory, ReviewError, Severity
 
@@ -48,6 +47,7 @@ class SampleJobSerializer(serializers.ModelSerializer):
     cvat_url = serializers.CharField(read_only=True)
     code = serializers.SerializerMethodField()
     is_overdue = serializers.BooleanField(read_only=True)
+    issues = serializers.SerializerMethodField()
 
     class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype
         model = Job
@@ -71,10 +71,16 @@ class SampleJobSerializer(serializers.ModelSerializer):
             "deadline",
             "is_overdue",
             "assigned_at",
+            "issues",
         ]
 
     def get_code(self, job):
         return f"J-{job.cvat_job_id or job.pk}"
+
+    def get_issues(self, job):
+        from jobs.anno_views import job_issues
+
+        return job_issues(job)
 
 
 class AuditSampleSerializer(serializers.ModelSerializer):

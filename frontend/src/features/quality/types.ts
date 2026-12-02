@@ -1,5 +1,5 @@
 import type { UserBrief } from '../../shared/api/types'
-import type { JobStatus } from '../jobs/types'
+import type { JobIssue, JobStatus } from '../jobs/types'
 
 export type Severity = 'minor' | 'major' | 'critical'
 
@@ -27,6 +27,7 @@ export interface SampleJob {
   cvat_start_frame: number
   cvat_job_id: number | null
   cvat_url: string | null
+  issues?: JobIssue[]
 }
 
 export interface ReviewError {

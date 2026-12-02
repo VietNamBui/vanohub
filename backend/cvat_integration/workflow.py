@@ -21,7 +21,6 @@ import contextlib
 from datetime import timedelta
 
 from django.utils import timezone
-
 from jobs.models import STAGE_STATUSES, FirstQc1Result, Job, JobStatus, ObjectCountLog
 from jobs.submissions import cvat_submitted_at, log_object_count, record_submission
 from projects.models import ActivityLog
@@ -160,10 +159,13 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
             return True
     in_qc2 = qc2_phase or job.status == JobStatus.PENDING_QC2  # stage validation đang là bước QC2
     in_qc1 = not in_qc2 and job.status in (JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING)
+    qc1_deciding = not in_qc2 and (in_qc1 or event in (("validation", "completed"), ("validation", "rejected")))
     if stage == "acceptance" and state != "rejected" and (in_qc1 or in_qc2):
         # QC tự chuyển stage sang acceptance trên CVAT = xong bước của mình (như validation · completed):
         # bước QC1 → về validation · new cho QC2; bước QC2 → acceptance · completed (Đã duyệt).
         event = ("validation", "completed")
+        if in_qc1:
+            qc1_deciding = True
     if in_qc2 and event in ADVANCE_QC2 and client is not None and job.cvat_job_id:
         if event == ("validation", "rejected"):
             _close_qc2_sample(job, "reject", now)
@@ -193,7 +195,7 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
             record_submission(job, job.annotation_completed_at, job.object_count)
         elif event == ("validation", "completed"):
             job.qc1_completed_at = now
-            if in_qc1:
+            if qc1_deciding:
                 capture_first_qc1_snapshot(job, FirstQc1Result.PASS, client=client, actor=actor, now=now)
             in_qc2 = True  # QC1 xong → job ở lại validation, giờ là bước QC2
         elif event == ("acceptance", "rejected"):
@@ -205,7 +207,7 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
             try:
                 if (
                     event == ("validation", "rejected")
-                    and in_qc1
+                    and qc1_deciding
                     and not job.first_qc1_result
                     and job.rework_round == 0
                     and hasattr(client, "get_job_annotations")
@@ -223,7 +225,7 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
                 )
             except CvatError:
                 pass
-            if event == ("validation", "rejected") and in_qc1:
+            if event == ("validation", "rejected") and qc1_deciding:
                 capture_first_qc1_snapshot(
                     job, FirstQc1Result.REJECT, client=client, actor=actor, now=now, annotations=ann_payload
                 )
@@ -235,7 +237,7 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
             stage, state = event  # không chuyển được → lần đồng bộ sau thử lại
 
     new_status = STATUS_BY_CVAT.get((stage, state))
-    if (stage, state) == ("annotation", "rejected") and job.status in STAGE_STATUSES["annotation"]:
+    if event == ("annotation", "rejected") and job.status in STAGE_STATUSES["annotation"]:
         # Trả về khi job vẫn đang ở bước Anno = Auto QC (tool) trả, không phải QC → không tính rework.
         new_status = job.status
     if in_qc2 and stage == "validation" and state in ("new", "in progress"):
@@ -252,7 +254,7 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
         }.get((stage, state), job.status)
     if new_status == JobStatus.APPROVED and job.status != JobStatus.APPROVED:
         _close_qc2_sample(job, "pass", now)  # QC2 bấm hoàn thành trên CVAT = đạt
-    if in_qc1 and not job.first_qc1_result and job.rework_round == 0:
+    if qc1_deciding and not job.first_qc1_result and job.rework_round == 0:
         if new_status == JobStatus.PENDING_QC2:
             capture_first_qc1_snapshot(job, FirstQc1Result.PASS, client=None, actor=actor, now=now)
         elif new_status == JobStatus.REWORK:

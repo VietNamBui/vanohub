@@ -1,21 +1,21 @@
 from datetime import timedelta
 
+from accounts.models import Role, User
+from accounts.permissions import Cap, ProjectScopedViewMixin
+from accounts.serializers import UserBriefSerializer
+from cvat_integration.assignee import schedule_assignee_push
+from cvat_integration.sync import sync_if_stale
+from cvat_integration.workflow import push_stage_quietly
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 from django.utils import timezone
+from jobs.models import CvatIssue, JobStatus
+from projects.models import ActivityLog
 from rest_framework import mixins, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
-
-from accounts.models import Role, User
-from accounts.permissions import Cap, ProjectScopedViewMixin
-from accounts.serializers import UserBriefSerializer
-from cvat_integration.assignee import schedule_assignee_push
-from cvat_integration.workflow import push_stage_quietly
-from jobs.models import JobStatus
-from projects.models import ActivityLog
 
 from .models import Audit, AuditSample, ErrorCategory, ReviewError, ReviewStage
 from .qc2 import maybe_close
@@ -253,13 +253,29 @@ class AuditSampleViewSet(
     serializer_class = AuditSampleSerializer
     required_capabilities = {"assign": Cap.MANAGE_AUDITS, "*": Cap.PERFORM_AUDIT}
 
+    def list(self, request, *args, **kwargs):
+        sync_if_stale(self.project, request.user)
+        return super().list(request, *args, **kwargs)
+
+    def retrieve(self, request, *args, **kwargs):
+        sync_if_stale(self.project, request.user)
+        return super().retrieve(request, *args, **kwargs)
+
     def get_queryset(self):
         queryset = (
             AuditSample.objects.filter(audit__project=self.project)
             .select_related(
                 "audit", "job__annotator", "job__qc1_reviewer", "job__batch", "job__dataset", "auditor", "reviewed_by"
             )
-            .prefetch_related("errors__category", "errors__reported_by")
+            .prefetch_related(
+                "errors__category",
+                "errors__reported_by",
+                Prefetch(
+                    "job__cvat_issues",
+                    queryset=CvatIssue.objects.filter(is_auto_qc=False).select_related("owner"),
+                    to_attr="qc_issues",
+                ),
+            )
         )
         p = self.request.query_params
         if not self.has_cap(Cap.MANAGE_AUDITS) or p.get("mine") == "1":

@@ -103,7 +103,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
     for tid_str, spans in raw_tracks.items():
         try:
             tid = int(tid_str)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         active = _expand_spans(spans)
         if active:
@@ -111,7 +111,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
     for sid_str, spans in raw_shapes.items():
         try:
             sid = int(sid_str)
-        except TypeError, ValueError:
+        except (TypeError, ValueError):
             continue
         active = _expand_spans(spans)
         if active:
@@ -266,6 +266,38 @@ def _resolve_job_first_decision(job: Job, legacy_map: dict[int, tuple[str, Any]]
     if job.status in REACHED_QC2 and job.rework_round == 0:
         return FirstQc1Result.PASS, job.qc1_completed_at or job.status_changed_at
     return None, None
+
+
+def first_qc1_pass_counts_by_annotator(project: Any, *, start: Any = None, end: Any = None) -> dict[int, list[int]]:
+    """Đếm [đạt QC1 lần đầu, tổng job đã chốt QC1 đầu] theo `annotator_id`, dùng chung logic với `aggregate_fpy`."""
+    jobs = list(
+        Job.objects.filter(project=project, annotator__isnull=False).only(
+            "id",
+            "annotator_id",
+            "status",
+            "rework_round",
+            "first_qc1_result",
+            "first_qc1_decided_at",
+            "qc1_completed_at",
+            "status_changed_at",
+        )
+    )
+    legacy_map = _legacy_first_qc1_decisions(project, [j.pk for j in jobs if not j.first_qc1_result])
+    counts: dict[int, list[int]] = {}
+    for job in jobs:
+        if job.annotator_id is None:
+            continue
+        decision, decided_at = _resolve_job_first_decision(job, legacy_map)
+        if decision is None:
+            continue
+        if start is not None and (decided_at is None or decided_at < start):
+            continue
+        if end is not None and (decided_at is None or decided_at >= end):
+            continue
+        entry = counts.setdefault(job.annotator_id, [0, 0])
+        entry[0] += decision == FirstQc1Result.PASS
+        entry[1] += 1
+    return counts
 
 
 def _finalize_job_fpy(passed: int, edge_only: int, failed: int) -> dict[str, Any]:

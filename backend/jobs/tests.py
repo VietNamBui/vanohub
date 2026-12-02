@@ -1,10 +1,9 @@
 from datetime import timedelta
 
-from django.test import TestCase
-from django.utils import timezone
-
 from accounts.models import Role
 from accounts.testing import ProjectFixture, make_user
+from django.test import TestCase
+from django.utils import timezone
 from projects.models import ActivityLog
 
 from .models import JobStatus
@@ -398,10 +397,11 @@ class OpenCvatStartsJobTests(TestCase):
 
 
 class JobDetailIssuesTests(TestCase):
-    """Ngăn chi tiết job (PM): danh sách issue QC kèm frame / nội dung, không gồm issue Auto QC."""
+    """Ngăn chi tiết job (PM / Anno / QC1): danh sách issue QC kèm frame / nội dung, không gồm issue Auto QC hay Anno tự ghi."""
 
     def test_detail_lists_qc_issues_without_auto_qc(self):
         from accounts.testing import ProjectFixture
+
         from jobs.models import CvatIssue
 
         f = ProjectFixture()
@@ -414,3 +414,95 @@ class JobDetailIssuesTests(TestCase):
         )
         issues = f.client(f.pm).get(f.url(f"jobs/{job.id}/")).data["issues"]
         self.assertEqual([(i["id"], i["frame"], i["message"]) for i in issues], [(501, 7, "Lệch lông mày")])
+
+    def test_anno_and_qc1_details_list_issues_on_first_round_and_unlinked_owners(self):
+        from accounts.testing import ProjectFixture
+
+        from jobs.models import CvatIssue
+
+        f = ProjectFixture()
+        now = timezone.now()
+        job = f.job(status=JobStatus.QC1_REVIEWING, annotator=f.ann1, rework_round=0)
+        CvatIssue.objects.create(job=job, cvat_issue_id=601, frame=2, owner=None, message="Cuboid lệch", created_at=now)
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=602, frame=0, owner=f.qc1, message="Thiếu xe", resolved=True, created_at=now
+        )
+        CvatIssue.objects.create(job=job, cvat_issue_id=603, frame=1, owner=f.ann1, message="Anno note", created_at=now)
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=604, frame=3, message="[AUTO-QC]", is_auto_qc=True, created_at=now
+        )
+        expected = [(601, 2, False), (602, 0, True)]
+        anno_issues = f.client(f.ann1).get(f.url(f"my/jobs/{job.id}/")).data["issues"]
+        qc1_issues = f.client(f.qc1).get(f.url(f"qc1/jobs/{job.id}/")).data["issues"]
+        self.assertEqual([(i["id"], i["frame"], i["resolved"]) for i in anno_issues], expected)
+        self.assertEqual([(i["id"], i["frame"], i["resolved"]) for i in qc1_issues], expected)
+
+    def test_reassigned_job_excludes_previous_annotator_self_issue(self):
+        from accounts.testing import ProjectFixture
+        from django.db.models import Prefetch
+
+        from jobs.anno_views import job_issues
+        from jobs.models import CvatIssue, Job
+
+        f = ProjectFixture()
+        now = timezone.now()
+        job = f.job(status=JobStatus.ANNOTATING, annotator=f.ann2, rework_round=0)
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=611, frame=0, owner=f.ann1, annotator=f.ann1, message="Old anno note", created_at=now
+        )
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=612, frame=1, owner=None, annotator=f.ann1, message="Unlinked QC", created_at=now
+        )
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=613, frame=2, owner=f.qc1, annotator=f.ann1, message="QC1 issue", created_at=now
+        )
+        # Kiểm cả nhánh ORM và nhánh prefetched (kèm defense-in-depth lọc is_auto_qc=True).
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=614, frame=3, message="[AUTO-QC]", is_auto_qc=True, created_at=now
+        )
+        self.assertEqual([i["id"] for i in job_issues(job)], [612, 613])
+        prefetched_job = Job.objects.prefetch_related(
+            Prefetch("cvat_issues", queryset=CvatIssue.objects.select_related("owner"), to_attr="qc_issues")
+        ).get(pk=job.pk)
+        self.assertEqual([i["id"] for i in job_issues(prefetched_job)], [612, 613])
+
+    def test_sync_issues_flags_preqc_and_auto_qc_envelopes(self):
+        from accounts.testing import ProjectFixture
+        from cvat_integration.issues import sync_issues
+        from cvat_integration.models import CvatAccount
+
+        from jobs.anno_views import job_issues
+        from jobs.models import CvatIssue
+
+        f = ProjectFixture()
+        f.project.cvat_org_slug = "acme"
+        f.project.save()
+        CvatAccount.objects.create(user=f.qc1, cvat_user_id=61, cvat_username="qc1")
+        job = f.job(status=JobStatus.REWORK, cvat_job_id=501, annotator=f.ann1)
+
+        def raw_issue(iid, owner=None):
+            return {
+                "id": iid,
+                "job": 501,
+                "frame": 0,
+                "owner": {"id": owner} if owner else None,
+                "resolved": False,
+                "created_date": timezone.now().isoformat(),
+            }
+
+        class Fake:
+            def _get_all(self, path, params=None):
+                return {
+                    "issues": [raw_issue(11), raw_issue(12), raw_issue(13), raw_issue(14, owner=61)],
+                    "comments": [
+                        {"id": 1, "issue": 11, "message": "[E6][major][REF:auto:E6:t240:jump] Auto check"},
+                        {"id": 2, "issue": 12, "message": "[E3][major][REF:preqc:E3:s1] Pre-QC check"},
+                        {"id": 3, "issue": 13, "message": "[AUTO-QC] Rule violation"},
+                        {"id": 4, "issue": 14, "message": "[GEO-SIZE][major] Cuboid lệch"},
+                    ],
+                }[path]
+
+        sync_issues(f.project, Fake())
+        flags = dict(CvatIssue.objects.filter(job=job).values_list("cvat_issue_id", "is_auto_qc"))
+        self.assertEqual(flags, {11: True, 12: True, 13: True, 14: False})
+        self.assertEqual([i["id"] for i in job_issues(job)], [14])

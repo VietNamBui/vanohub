@@ -29,6 +29,8 @@ import FilterBar from './FilterBar'
 
 const useFilters = () => useState<QualityFilters>({ days: 7 })
 const fmt = (v: number | null | undefined) => (v == null ? '—' : String(v).replace('.', ','))
+const fmtPct = (v: number | null | undefined) => (v == null ? '—' : `${fmt(v)}%`)
+const fmtEdgePct = (v: number | null | undefined) => (v == null ? '—' : `+${fmt(v)}%`)
 
 function FpyPartitionBar({
   passPct,
@@ -46,7 +48,7 @@ function FpyPartitionBar({
     <div
       className="flex h-2 w-full overflow-hidden rounded-full bg-[#F1F0F1]"
       role="img"
-      aria-label={`Pass ${fmt(passPct)}%, Edge ${fmt(edgePct)}%, Fail ${fmt(failPct)}%`}>
+      aria-label={`Pass ${fmtPct(passPct)}, Edge ${fmtPct(edgePct)}, Fail ${fmtPct(failPct)}`}>
       <div className="h-full bg-[#17B26A]" style={{ width: `${p}%` }} />
       <div className="h-full bg-[#F79009]" style={{ width: `${e}%` }} />
       <div className="h-full bg-[#C11574]" style={{ width: `${f}%` }} />
@@ -84,26 +86,26 @@ export function QualityOverviewPage() {
             <StatTile
               label="Tỉ lệ trả về QC1"
               value={fmt(s.qc1_return_rate)}
-              unit="%"
+              unit={s.qc1_return_rate != null ? '%' : undefined}
               hint={`${filters.days} ngày gần nhất · tối đa ${t.qc1_return_max}%`}
             />
             <StatTile
               label="Tỉ lệ đạt audit"
               value={fmt(s.audit_pass_rate)}
-              unit="%"
+              unit={s.audit_pass_rate != null ? '%' : undefined}
               hint={`Trong ${filters.days} ngày gần nhất · tối thiểu ${t.qc2_pass_min}%`}
             />
             <StatTile
               label="QC1 bỏ sót"
               value={fmt(s.qc1_miss_rate)}
-              unit="%"
+              unit={s.qc1_miss_rate != null ? '%' : undefined}
               badge={missBad && <Badge tone="pink">Cần chú ý</Badge>}
               hint="Lỗi QC2 bắt được, QC1 cho qua"
             />
             <StatTile
               label="FPY theo Job (CL01)"
               value={fmt(s.fpy)}
-              unit="%"
+              unit={s.fpy != null ? '%' : undefined}
               badge={
                 jobFpy?.edge_deviance ? <Badge tone="orange">+{fmt(jobFpy.edge_deviance)}% Edge</Badge> : undefined
               }
@@ -114,7 +116,7 @@ export function QualityOverviewPage() {
             <StatTile
               label="FPY theo Cuboid (CL14)"
               value={fmt(trackFpy?.value)}
-              unit="%"
+              unit={trackFpy?.value != null ? '%' : undefined}
               badge={
                 trackFpy?.edge_deviance ? <Badge tone="orange">+{fmt(trackFpy.edge_deviance)}% Edge</Badge> : undefined
               }
@@ -134,18 +136,18 @@ export function QualityOverviewPage() {
                   <FpyPartitionBar passPct={jobFpy.value} edgePct={jobFpy.edge_deviance} failPct={jobFpy.fail_rate} />
                   <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#525252]">
                     <span>
-                      Pass: <b className="text-[#067647]">{fmt(jobFpy.value)}%</b> ({jobFpy.passed})
+                      Pass: <b className="text-[#067647]">{fmtPct(jobFpy.value)}</b> ({jobFpy.passed})
                     </span>
                     <span>
-                      Edge Deviance: <b className="text-[#B54708]">+{fmt(jobFpy.edge_deviance)}%</b> ({jobFpy.edge_only}
-                      )
+                      Edge Deviance: <b className="text-[#B54708]">{fmtEdgePct(jobFpy.edge_deviance)}</b> (
+                      {jobFpy.edge_only})
                     </span>
                     <span>
-                      Fail: <b className="text-[#C11574]">{fmt(jobFpy.fail_rate)}%</b> ({jobFpy.failed})
+                      Fail: <b className="text-[#C11574]">{fmtPct(jobFpy.fail_rate)}</b> ({jobFpy.failed})
                     </span>
                     {jobFpy.pass_plus_edge != null && (
                       <span>
-                        Pass + Edge: <b>{fmt(jobFpy.pass_plus_edge)}%</b>
+                        Pass + Edge: <b>{fmtPct(jobFpy.pass_plus_edge)}</b>
                       </span>
                     )}
                   </div>
@@ -166,14 +168,14 @@ export function QualityOverviewPage() {
                   />
                   <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-[#525252]">
                     <span>
-                      Pass: <b className="text-[#067647]">{fmt(trackFpy.value)}%</b> ({trackFpy.passed_tracks})
+                      Pass: <b className="text-[#067647]">{fmtPct(trackFpy.value)}</b> ({trackFpy.passed_tracks})
                     </span>
                     <span>
-                      Edge Deviance: <b className="text-[#B54708]">+{fmt(trackFpy.edge_deviance)}%</b> (
+                      Edge Deviance: <b className="text-[#B54708]">{fmtEdgePct(trackFpy.edge_deviance)}</b> (
                       {trackFpy.edge_tracks})
                     </span>
                     <span>
-                      Fail+Miss: <b className="text-[#C11574]">{fmt(trackFpy.fail_rate)}%</b> (
+                      Fail+Miss: <b className="text-[#C11574]">{fmtPct(trackFpy.fail_rate)}</b> (
                       {trackFpy.fail_tracks + trackFpy.missing_tracks})
                     </span>
                     {trackFpy.unmapped_issues > 0 && (
@@ -272,7 +274,7 @@ export function QualityOverviewPage() {
                           )}
                         </Td>
                         <Td>
-                          <span className="font-semibold">{fmt(row.job_fpy.value)}%</span>
+                          <span className="font-semibold">{fmtPct(row.job_fpy.value)}</span>
                           {row.job_fpy.edge_deviance != null && row.job_fpy.edge_deviance > 0 && (
                             <span className="ml-1.5 text-xs font-medium text-[#B54708]">
                               +{fmt(row.job_fpy.edge_deviance)}% Edge
@@ -285,7 +287,7 @@ export function QualityOverviewPage() {
                         <Td>
                           {row.track_fpy.denominator > 0 ? (
                             <>
-                              <span className="font-semibold">{fmt(row.track_fpy.value)}%</span>
+                              <span className="font-semibold">{fmtPct(row.track_fpy.value)}</span>
                               {row.track_fpy.edge_deviance != null && row.track_fpy.edge_deviance > 0 && (
                                 <span className="ml-1.5 text-xs font-medium text-[#B54708]">
                                   +{fmt(row.track_fpy.edge_deviance)}% Edge

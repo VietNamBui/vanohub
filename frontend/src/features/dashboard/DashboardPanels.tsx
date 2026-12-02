@@ -66,7 +66,7 @@ function BigTabs<T extends string>({
 }: {
   value: T
   options: { value: T; label: string }[]
-  onChange: (v: T) => void
+  onChange: (v: NoInfer<T>) => void
   label: string
   stretch?: boolean
 }) {

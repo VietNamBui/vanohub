@@ -11,14 +11,6 @@ Nhóm "Job của tôi" (ĐỀ XUẤT, chưa chốt):
 import contextlib
 from datetime import datetime, time, timedelta
 
-from django.db import transaction
-from django.db.models import Q
-from django.shortcuts import get_object_or_404
-from django.utils import timezone
-from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from analytics.metrics import period_start
 from analytics.production import daily_output, kpi_line, kpi_targets, output_between, start_of_today
@@ -26,7 +18,14 @@ from cvat_integration import auto_qc
 from cvat_integration.client import CvatError
 from cvat_integration.issues import qc1_errors
 from cvat_integration.sync import sync_if_stale
+from django.db import transaction
+from django.db.models import F, Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from quality.models import ReviewError
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from .models import STAGE_STATUSES, AnnotationSubmission, Job, JobStatus
 from .serializers import JobDetailSerializer, JobSerializer
@@ -42,7 +41,7 @@ def bucket(job):
     return "submitted"
 
 
-def last_return(job):
+def last_return(job, issues=None):
     """Lần bị trả về gần nhất: {"stage": "QC1" | "QC2", "by", "at", "note"} — None nếu chưa từng bị trả về."""
     log = (
         job.events.filter(
@@ -82,15 +81,26 @@ def last_return(job):
         "by": {"id": by.id, "username": by.username, "full_name": by.get_full_name() or by.username} if by else None,
         "at": log.created_at,
         "note": "\n".join(parts) or (log.note if log.note and "CVAT" not in log.note else ""),
-        "issues": job_issues(job),
+        "issues": issues if issues is not None else job_issues(job),
     }
 
 
 def job_issues(job):
-    """Issue QC ghi trên CVAT vào job (không tính issue chính Anno tự ghi): chưa sửa trước, rồi theo frame."""
-    rows = job.cvat_issues.filter(is_auto_qc=False)
-    rows = rows.exclude(owner_id=job.annotator_id) if job.annotator_id else rows
-    rows = sorted(rows.select_related("owner"), key=lambda i: (i.resolved, i.frame, i.created_at))
+    """Issue QC ghi trên CVAT vào job (không tính issue Auto QC hay issue Anno tự ghi): chưa sửa trước, rồi theo frame."""
+    prefetched = getattr(job, "qc_issues", None)
+    if prefetched is not None:
+        rows = [
+            i
+            for i in prefetched
+            if not i.is_auto_qc
+            and (i.owner_id is None or (i.owner_id != job.annotator_id and i.owner_id != i.annotator_id))
+        ]
+    else:
+        qs = job.cvat_issues.filter(is_auto_qc=False).exclude(owner_id__isnull=False, owner_id=F("annotator_id"))
+        if job.annotator_id:
+            qs = qs.exclude(owner_id=job.annotator_id)
+        rows = list(qs.select_related("owner"))
+    rows.sort(key=lambda i: (i.resolved, i.frame, i.created_at, i.cvat_issue_id))
     return [
         {
             "id": i.cvat_issue_id,
@@ -140,7 +150,7 @@ class MyJobDetailView(ProjectScopedViewMixin, APIView):
         job = get_object_or_404(_my_jobs(self), pk=pk)
         data = JobDetailSerializer(job, context={"request": request}).data
         data["bucket"] = bucket(job)
-        data["last_return"] = last_return(job) if job.rework_round else None
+        data["last_return"] = last_return(job, issues=data["issues"]) if job.rework_round else None
         data["auto_qc"] = auto_qc.payload(job, auto_qc_issues(job))
         return Response(data)
 

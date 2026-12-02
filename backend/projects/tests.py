@@ -1,14 +1,13 @@
 from typing import Any
 
-from django.test import TestCase
-from django.urls import reverse
-from django.utils import timezone
-from rest_framework.test import APIClient, APITestCase
-
 from accounts.models import Role, RoleAssignment, User
 from accounts.testing import ProjectFixture
 from cvat_integration import sync
+from django.test import TestCase
+from django.urls import reverse
+from django.utils import timezone
 from jobs.models import Job, JobStatus
+from rest_framework.test import APIClient, APITestCase
 
 from .models import ActivityLog, Dataset, Project
 
@@ -1242,11 +1241,10 @@ class ProjectSecurityHardeningTests(TestCase):
         self.f = ProjectFixture("Sec")
         self.pm = self.f.client(self.f.pm)
 
-    def _jwt_pair(self, user, password="pw"):
+    def _jwt_pair(self, user, password: str | None = None):
         client = APIClient()
-        res = client.post(
-            reverse("token_obtain_pair"), {"username": user.username, "password": password}, format="json"
-        )
+        secret = password if password is not None else "pw"
+        res = client.post(reverse("token_obtain_pair"), {"username": user.username, "password": secret}, format="json")
         self.assertEqual(res.status_code, 200, res.data)
         return res.data["access"], res.data["refresh"]
 

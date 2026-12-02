@@ -3,22 +3,21 @@
 from datetime import timedelta
 from typing import Protocol, cast
 
-from django.db.models import Count, Q
-from django.utils import timezone
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
 from accounts.models import Role, RoleAssignment
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from cvat_integration.sync import sync_if_stale
+from django.db.models import Count, Q
+from django.utils import timezone
 from jobs.models import OPEN_STATUSES, Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.submissions import credited_objects
 from projects.models import Batch, DataStatus
 from projects.queries import _member_row
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from . import metrics, production, working_time
-from .fpy import aggregate_fpy
+from .fpy import aggregate_fpy, first_qc1_pass_counts_by_annotator
 
 DONE = [JobStatus.APPROVED, JobStatus.DELIVERED]
 
@@ -180,15 +179,7 @@ def _anno_stats(project, start):
         .values_list("annotator")
         .annotate(n=Count("id"))
     )
-    first = {}
-    for uid, result in (
-        Job.objects.filter(project=project, first_qc1_decided_at__gte=start, annotator__isnull=False)
-        .exclude(first_qc1_result="")
-        .values_list("annotator", "first_qc1_result")
-    ):
-        entry = first.setdefault(uid, [0, 0])
-        entry[0] += result == "pass"
-        entry[1] += 1
+    first = first_qc1_pass_counts_by_annotator(project, start=start)
     return objects, submitted, first
 
 

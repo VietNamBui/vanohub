@@ -4,7 +4,7 @@ import { getErrorMessage } from '../../shared/api/errors'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { dayMonth } from '../../shared/ui/format'
 import { Drawer, ErrorBox, Loading, Notice } from '../../shared/ui/primitives'
-import { DetailRow, Deadline, IssueListModal } from '../anno/components'
+import { DetailRow, Deadline, IssueListModal, JobIssuesControl } from '../anno/components'
 import { useObjectUnit } from '../anno/useObjectUnit'
 import { StageBadge, StateBadge } from '../data/components'
 import { Steps } from '../data/dialogs/JobDrawer'
@@ -35,6 +35,16 @@ export default function Qc1JobDrawer({
     retry,
   } = useRequest(`qc1-job:${orgId}:${jobId}:${version}`, () => getQc1Job(orgId, jobId), { refreshMs: 30_000 })
   const open = job && job.bucket !== 'done' && job.bucket !== null && !job.is_locked
+  const openCvat = () => {
+    if (!job || !open) return
+    startQc1Job(orgId, job.id).then(
+      () => {
+        setVersion((v) => v + 1)
+        onChanged()
+      },
+      () => {},
+    )
+  }
 
   const footer = job ? (
     <>
@@ -43,16 +53,7 @@ export default function Qc1JobDrawer({
           href={job.cvat_url}
           target="_blank"
           rel="noreferrer"
-          onClick={() => {
-            if (open)
-              startQc1Job(orgId, job.id).then(
-                () => {
-                  setVersion((v) => v + 1)
-                  onChanged()
-                },
-                () => {},
-              )
-          }}
+          onClick={openCvat}
           className="inline-flex h-11 items-center gap-2 rounded-full border border-[#E3E2E3] px-5 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
           <LinkExternal01 className="size-4" />
           Mở CVAT
@@ -99,13 +100,22 @@ export default function Qc1JobDrawer({
             <DetailRow label="Hạn">
               <Deadline value={job.deadline} overdue={job.is_overdue} suffix />
             </DetailRow>
+            <DetailRow label="Issue QC">
+              <JobIssuesControl
+                key={job.id}
+                code={job.code}
+                issues={job.issues}
+                cvatUrl={job.cvat_url}
+                onOpenCvat={openCvat}
+              />
+            </DetailRow>
           </dl>
           {job.is_locked && (
             <div className="mt-4">
               <Notice tone="orange">Job đang bị khoá vì quá hạn — liên hệ PM.</Notice>
             </div>
           )}
-          {job.bucket === 'recheck' && job.last_return && <RecheckBox job={job} />}
+          {job.bucket === 'recheck' && job.last_return && <RecheckBox job={job} onOpenCvat={openCvat} />}
           <h3 className="mb-4 mt-6 text-lg font-bold">Lịch sử</h3>
           <Steps steps={job.steps} />
         </div>
@@ -120,7 +130,7 @@ export default function Qc1JobDrawer({
  * - QC2 trả thẳng về QC1.
  * Bấm → hộp thoại các issue đã ghi trên CVAT để QC1 đối chiếu Anno đã sửa chưa.
  */
-function RecheckBox({ job }: { job: Qc1JobDetail }) {
+function RecheckBox({ job, onOpenCvat }: { job: Qc1JobDetail; onOpenCvat?: () => void }) {
   const [open, setOpen] = useState(false)
   const ret = job.last_return!
   const issues = ret.issues ?? []
@@ -141,13 +151,12 @@ function RecheckBox({ job }: { job: Qc1JobDetail }) {
         <span className="min-w-0 flex-1">
           <span className="block font-semibold text-[#C11574]">{title}</span>
           <span className="mt-1 block text-sm text-[#141414]">{detail}</span>
-          {issues.length > 0 ? (
+          {ret.note && <span className="mt-1 block whitespace-pre-line text-sm text-[#141414]">{ret.note}</span>}
+          {issues.length > 0 && (
             <span className="mt-1 block text-sm text-[#525252]">
               {issues.length} issue đã ghi{pending ? ` · ${pending} chưa đánh dấu đã sửa` : ' · đã sửa hết'} — bấm để
               xem
             </span>
-          ) : (
-            ret.note && <span className="mt-1 block whitespace-pre-line text-sm text-[#525252]">{ret.note}</span>
           )}
         </span>
         {issues.length > 0 && <ChevronRight className="size-5 shrink-0 text-[#C11574]" />}
@@ -157,6 +166,7 @@ function RecheckBox({ job }: { job: Qc1JobDetail }) {
           title={`Issue đã ghi · ${job.code}`}
           issues={issues}
           cvatUrl={job.cvat_url}
+          onOpenCvat={onOpenCvat}
           onClose={() => setOpen(false)}
         />
       )}

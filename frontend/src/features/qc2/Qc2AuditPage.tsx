@@ -17,7 +17,9 @@ import {
 } from '../../shared/ui/primitives'
 import { Legend } from '../../shared/ui/widgets'
 import { cx } from '../../utils/cx'
+import { JobIssuesControl } from '../anno/components'
 import { useObjectUnit } from '../anno/useObjectUnit'
+import { SyncCvatJobsButton } from '../data/components'
 import { useProject } from '../projects/projectContext'
 import { getAudit, listAuditSamples, markFrame, startSample, type Qc2Audit, type Qc2Sample } from './api'
 import { AuditStatusBadge } from './Qc2AuditsPage'
@@ -39,13 +41,14 @@ export default function Qc2AuditPage() {
   const samples = useRequest(`qc2-samples:${orgId}:${auditId}`, () => listAuditSamples(orgId, auditId), {
     refreshMs: 30_000,
   })
-  const [override, setOverride] = useState<Qc2Sample | null>(null)
+  const [override, setOverride] = useState<{ base: Qc2Sample[] | null; sample: Qc2Sample } | null>(null)
 
   if ((audit.isLoading && !audit.data) || (samples.isLoading && !samples.data)) return <Loading />
   if (audit.error != null || !audit.data)
     return <ErrorBox message={getErrorMessage(audit.error)} onRetry={audit.retry} />
   const a = audit.data
-  const list = (samples.data ?? []).map((s) => (override && s.id === override.id ? override : s))
+  const activeOverride = override && override.base === samples.data ? override.sample : null
+  const list = (samples.data ?? []).map((s) => (activeOverride && s.id === activeOverride.id ? activeOverride : s))
   const chosenId = Number(params.get('sample')) || list.find((s) => s.result === 'pending')?.id || list[0]?.id
   const chosen = list.find((s) => s.id === chosenId)
   const judged = a.passed + a.rejected
@@ -58,6 +61,12 @@ export default function Qc2AuditPage() {
         actions={
           <>
             <AuditStatusBadge audit={a} />
+            <SyncCvatJobsButton
+              onSynced={() => {
+                audit.retry()
+                samples.retry()
+              }}
+            />
             <Button icon={<ChevronLeft className="size-4" />} onClick={() => navigate(`/projects/${orgId}/qc2/audits`)}>
               Danh sách audit
             </Button>
@@ -130,7 +139,15 @@ export default function Qc2AuditPage() {
             </p>
           </Card>
           {chosen ? (
-            <SamplePanel key={chosen.id} audit={a} sample={chosen} onSample={setOverride} />
+            <SamplePanel
+              key={chosen.id}
+              audit={a}
+              sample={chosen}
+              onSample={(s) => {
+                setOverride({ base: samples.data, sample: s })
+                samples.retry()
+              }}
+            />
           ) : (
             <Card>
               <p className="py-10 text-center text-sm text-[#6B6B6B]">Chọn một job mẫu để chấm.</p>
@@ -178,19 +195,31 @@ function SamplePanel({
             {sample.job.qc1_reviewer ? ` · QC1 ${sample.job.qc1_reviewer.full_name} đã kiểm` : ''}
           </p>
         </div>
-        {sample.job.cvat_url && (
-          <a
-            href={frameUrl(sample, firstUnseen ?? sample.frames[0]) ?? undefined}
-            target="_blank"
-            rel="noreferrer"
-            onClick={() => {
+        <div className="flex flex-wrap items-center gap-2">
+          <JobIssuesControl
+            key={sample.job.id}
+            code={sample.job.code}
+            issues={sample.job.issues}
+            cvatUrl={sample.job.cvat_url}
+            emptyLabel="Issue QC: không có"
+            onOpenCvat={() => {
               if (open) startSample(orgId, sample.id).catch(() => {})
             }}
-            className="inline-flex h-10 items-center gap-2 rounded-full border border-[#E3E2E3] px-4 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
-            <LinkExternal01 className="size-4" />
-            Mở CVAT
-          </a>
-        )}
+          />
+          {sample.job.cvat_url && (
+            <a
+              href={frameUrl(sample, firstUnseen ?? sample.frames[0]) ?? undefined}
+              target="_blank"
+              rel="noreferrer"
+              onClick={() => {
+                if (open) startSample(orgId, sample.id).catch(() => {})
+              }}
+              className="inline-flex h-10 items-center gap-2 rounded-full border border-[#E3E2E3] px-4 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
+              <LinkExternal01 className="size-4" />
+              Mở CVAT
+            </a>
+          )}
+        </div>
       </div>
 
       <div className="mt-5 border-t border-[#ECEBEC] pt-4">
@@ -300,6 +329,7 @@ function FrameDialog({
 }) {
   const { projectId: orgId } = useProject()
   const mark = sample.frame_marks?.[String(frame)]
+  const frameIssues = (sample.job.issues ?? []).filter((i) => i.frame === frame)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const url = frameUrl(sample, frame)
@@ -361,6 +391,35 @@ function FrameDialog({
             : 'Chưa xem.'}
           {!readOnly && ' Thấy lỗi thì ghi issue ngay trên CVAT (chế độ Review).'}
         </p>
+        {frameIssues.length > 0 && (
+          <div className="space-y-2 border-t border-[#ECEBEC] pt-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-[#6B6B6B]">
+              Issue QC trên frame #{frame} ({frameIssues.length})
+            </p>
+            <ul className="max-h-52 space-y-2 overflow-y-auto">
+              {frameIssues.map((issue) => (
+                <li key={issue.id} className="rounded-xl border border-[#ECEBEC] px-3 py-2 text-sm">
+                  <div className="flex items-center gap-2">
+                    <b>Issue #{issue.id}</b>
+                    <span
+                      className={cx(
+                        'ml-auto rounded-full px-2 py-0.5 text-xs font-semibold',
+                        issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
+                      )}>
+                      {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
+                    </span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-line text-[#141414]">
+                    {issue.message || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
+                  </p>
+                  <p className="mt-1 text-xs text-[#6B6B6B]">
+                    {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {error && <Notice tone="pink">{error}</Notice>}
       </div>
     </Modal>

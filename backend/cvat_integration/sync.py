@@ -19,10 +19,9 @@ import threading
 from datetime import datetime
 from typing import Any
 
+from accounts.models import Role, RoleAssignment
 from django.db import transaction
 from django.utils import timezone
-
-from accounts.models import Role, RoleAssignment
 from jobs.models import Job, JobStatus
 from jobs.submissions import cvat_time, track_progress
 from projects.models import ActivityLog, Batch, Dataset, Project
@@ -285,7 +284,7 @@ def sync_batch(batch, actor, client=None, count_objects=False):
         cvat_jobs = client.list_task_jobs(batch.cvat_task_id)
         annotation_jobs = [j for j in cvat_jobs if j.get("type", "annotation") == "annotation"]
         linked = _linked_users()
-        summary = {"jobs_created": 0, "jobs_updated": 0}
+        summary: dict[str, Any] = {"jobs_created": 0, "jobs_updated": 0}
         _sync_task_jobs(
             batch, annotation_jobs, actor, client, linked, summary, count_objects=count_objects, fetched_at=fetched_at
         )
@@ -363,7 +362,7 @@ def sync_job_states(project, actor=None, client=None):
     ]
     tasks = {t.pk: t for t in Batch.objects.filter(pk__in=set(known.values())).select_related("project", "dataset")}
     linked = _linked_users()
-    summary = {"jobs_created": 0, "jobs_updated": 0}
+    summary: dict[str, Any] = {"jobs_created": 0, "jobs_updated": 0}
     changed = []
     for cvat_job in cvat_jobs:
         task = tasks[known[cvat_job["id"]]]
@@ -373,7 +372,7 @@ def sync_job_states(project, actor=None, client=None):
         if summary["jobs_updated"] > before:
             changed.append(cvat_job["id"])
     summary["auto_qc_finished"] = auto_qc.poll(project, client, actor)  # Auto QC xong → trả Anno / giao QC1
-    if changed:  # người giữ job đổi theo bước mới (vd. Anno xong → QC1)
+    if changed:  # người giữ job đổi theo bước mới (vd. Anno xong → QC1) + đồng bộ issue mới nhất
         _push(
             Job.objects.filter(cvat_job_id__in=changed).select_related(
                 "project", "annotator__cvat_account", "qc1_reviewer__cvat_account"
@@ -381,6 +380,10 @@ def sync_job_states(project, actor=None, client=None):
             client,
             summary,
         )
+        try:
+            summary.update(sync_issues(project, client))
+        except CvatError as exc:
+            summary["issue_error"] = str(exc)
     return summary
 
 

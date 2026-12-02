@@ -4,14 +4,24 @@ Mỗi lượt đồng bộ đầy đủ: 2 lệnh CVAT cho cả organization (da
 Thêm issue mới, cập nhật trạng thái đã xử lý / nội dung, xoá issue không còn trên CVAT.
 """
 
+from accounts.models import Role, RoleAssignment
 from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-
-from accounts.models import Role, RoleAssignment
 from jobs.models import CvatIssue, Job
+from quality.issue_envelope import parse_envelope, should_skip_preqc
 
 from .models import CvatAccount
+
+
+def _is_auto_qc(issue, message: str) -> bool:
+    """Issue thuộc Auto QC / pre-QC (bot, tiền tố [AUTO-QC], hoặc [REF:auto:/preqc:]) — tách khỏi Issue QC."""
+    owner_username = ((issue.get("owner") or {}).get("username") or "").strip()
+    if settings.AUTO_QC_BOT and owner_username == settings.AUTO_QC_BOT:
+        return True
+    if message.lstrip().upper().startswith("[AUTO-QC]"):
+        return True
+    return should_skip_preqc(parse_envelope(message))
 
 
 def sync_issues(project, client):
@@ -35,13 +45,14 @@ def sync_issues(project, client):
             continue
         seen.add(issue["id"])
         owner_cvat = (issue.get("owner") or {}).get("id")
-        bot = (issue.get("owner") or {}).get("username") == settings.AUTO_QC_BOT
+        message = first_comment.get(issue["id"], "")
+        bot = _is_auto_qc(issue, message)
         fields = {
             "job": job,
             "frame": issue.get("frame") or 0,
             "owner_cvat_id": owner_cvat,
             "owner_id": users.get(owner_cvat),
-            "message": first_comment.get(issue["id"], ""),
+            "message": message,
             "resolved": bool(issue.get("resolved")),
             "is_auto_qc": bot,
             "created_at": parse_datetime(issue.get("created_date") or "") or timezone.now(),

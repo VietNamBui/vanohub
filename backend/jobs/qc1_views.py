@@ -10,21 +10,20 @@ Chỉ thấy job mình là QC1 (job.qc1_reviewer = mình). Nhóm trong hàng đ�
 from datetime import datetime, time, timedelta
 from typing import Any, cast
 
-from django.db import transaction
-from django.db.models import Q
-from django.shortcuts import get_object_or_404
-from django.utils import timezone
-from rest_framework import serializers
-from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import ProjectScopedPrimaryKeyRelatedField
 from cvat_integration.fpy_snapshot import capture_first_qc1_snapshot
 from cvat_integration.sync import sync_if_stale
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from projects.models import ActivityLog
 from quality.models import AuditSample, ErrorCategory, ReviewError, ReviewStage
+from rest_framework import serializers
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from .models import STAGE_STATUSES, FirstQc1Result, Job, JobStatus
 from .serializers import JobDetailSerializer, JobSerializer
@@ -91,7 +90,7 @@ def _detail(view, job, processed):
     if job.status in QC1_STATUSES and job.rework_round:
         from .anno_views import last_return
 
-        data["last_return"] = last_return(job)
+        data["last_return"] = last_return(job, issues=data["issues"])
         back = job.events.filter(action="qc2.reject", after__status=JobStatus.PENDING_QC1).order_by("-id").first()
         if back and (data["last_return"] is None or back.created_at >= data["last_return"]["at"]):
             data["last_return"] = {
@@ -106,6 +105,7 @@ def _detail(view, job, processed):
                 if back.actor
                 else None,
                 "to": "qc1",
+                "issues": data["issues"],
             }
     return data
 
@@ -114,6 +114,7 @@ class Qc1JobDetailView(ProjectScopedViewMixin, APIView):
     required_capabilities = {"*": Cap.REVIEW_QC1}
 
     def get(self, request, project_id, pk):
+        sync_if_stale(self.project, request.user)
         jobs, processed = _queryset(self)
         return Response(_detail(self, get_object_or_404(jobs, pk=pk), processed))
 
