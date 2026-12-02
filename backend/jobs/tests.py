@@ -320,9 +320,9 @@ class DataQueuePipelineTests(TestCase):
 
     def test_counts_per_cell(self):
         pipe = self.pm.get(self.f.url("job-queue/")).data["pipeline"]
-        self.assertEqual(pipe["anno"], {"unassigned": 1, "waiting": 2, "doing": 1, "total": 4})
-        self.assertEqual(pipe["qc1"], {"unassigned": 0, "waiting": 0, "doing": 1, "total": 1})
-        self.assertEqual(pipe["qc2"], {"unassigned": 1, "waiting": 0, "doing": 1, "total": 2})
+        self.assertEqual(pipe["anno"], {"unassigned": 1, "waiting": 2, "doing": 1, "total": 4, "overdue": 0})
+        self.assertEqual(pipe["qc1"], {"unassigned": 0, "waiting": 0, "doing": 1, "total": 1, "overdue": 0})
+        self.assertEqual(pipe["qc2"], {"unassigned": 1, "waiting": 0, "doing": 1, "total": 2, "overdue": 0})
         self.assertEqual(pipe["done"], 1)
 
     def test_counts_for_one_team(self):

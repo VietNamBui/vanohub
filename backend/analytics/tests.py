@@ -92,6 +92,118 @@ class ObjectLeaderboardTests(TestCase):
     def test_annotator_cannot_view(self):
         self.assertEqual(self._get(1, user=self.f.ann1).status_code, 403)
 
+    def test_team_sums_member_objects_against_team_kpi(self):
+        from teams.models import Team, TeamMember
+
+        team = Team.objects.create(project=self.f.project, name="Alpha")
+        TeamMember.objects.create(team=team, user=self.f.ann1)
+        TeamMember.objects.create(team=team, user=self.f.ann2)
+        r = self.f.client(self.f.pm).get(self.f.url("dashboard/leaderboard/?days=1&role=team"))
+        row = r.data["rows"][0]
+        self.assertEqual((row["team"]["name"], row["value"]), ("Alpha", 14))  # 10 + 4 hôm nay
+        self.assertEqual(row["target"], self.f.project.kpi_annotation_target * 2)  # 2 Anno trong team
+
+
+class RoleLeaderboardTests(TestCase):
+    """Bảng xếp hạng QC1 (lượt kiểm, trả về) và QC2 (lượt chấm, % đạt)."""
+
+    def setUp(self):
+        from accounts.testing import ProjectFixture
+
+        self.f = ProjectFixture()
+
+    def _get(self, role):
+        return self.f.client(self.f.pm).get(self.f.url(f"dashboard/leaderboard/?days=1&role={role}")).data
+
+    def test_qc1_counts_decisions_and_returns(self):
+        from jobs.models import JobStatus
+        from projects.models import ActivityLog
+
+        f = self.f
+        for after in (JobStatus.PENDING_QC2, JobStatus.REWORK):
+            job = f.job(status=after)
+            ActivityLog.record(
+                project=f.project,
+                actor=None,
+                action="job.status",
+                target=job,
+                job=job,
+                before={"status": JobStatus.QC1_REVIEWING},
+                after={"status": after, "by": f.qc1.id},
+            )
+        data = self._get("qc1")
+        row = next(r for r in data["rows"] if r["user"]["id"] == f.qc1.id)
+        self.assertEqual((row["rank"], row["value"], row["returned"], row["return_rate"]), (1, 2, 1, 50.0))
+        self.assertEqual(data["target"], f.project.kpi_qc1_target)
+
+    def test_qc2_counts_reviewed_samples_and_pass_rate(self):
+        from django.utils import timezone
+
+        from quality.models import Audit, AuditSample
+
+        f = self.f
+        audit = Audit.objects.create(
+            project=f.project,
+            batch=f.batch,
+            scope=Audit.Scope.JOB,
+            method="random",
+            sampling_rate=50,
+            seed=0,
+            eligible_count=0,
+            auditor=f.qc2,
+            created_by=f.pm,
+        )
+        for result in (AuditSample.Result.PASS, AuditSample.Result.REJECT):
+            AuditSample.objects.create(
+                audit=audit, job=f.job(), result=result, reviewed_by=f.qc2, reviewed_at=timezone.now()
+            )
+        row = next(r for r in self._get("qc2")["rows"] if r["user"]["id"] == f.qc2.id)
+        self.assertEqual((row["value"], row["pass_rate"]), (2, 50.0))
+
+
+class DashboardGroupedTests(TestCase):
+    """Luồng Job (quá hạn, bàn giao), FPY toàn bộ job và biểu đồ theo Ngày / Tuần / Tháng."""
+
+    def setUp(self):
+        from accounts.testing import ProjectFixture
+
+        self.f = ProjectFixture()
+
+    def test_pipeline_overdue_and_handover(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from jobs.models import Job, JobStatus
+        from jobs.pipeline import pipeline_counts
+
+        f = self.f
+        f.job(status=JobStatus.PENDING_ANNOTATION, deadline=timezone.now() - timedelta(days=1))
+        f.job(status=JobStatus.PENDING_ANNOTATION)
+        f.job(status=JobStatus.APPROVED)
+        f.job(status=JobStatus.DELIVERED)
+        counts = pipeline_counts(Job.objects.filter(project=f.project))
+        self.assertEqual((counts["anno"]["total"], counts["anno"]["overdue"]), (2, 1))  # quá hạn không cộng vào tổng
+        self.assertEqual(counts["handover"], {"waiting": 1, "delivered": 1})
+
+    def test_grouped_output_by_week_and_month(self):
+        from django.utils import timezone
+
+        from jobs.models import ObjectCountLog
+
+        f = self.f
+        ObjectCountLog.objects.create(job=f.job(), annotator=f.ann1, counted_at=timezone.now(), object_count=12)
+        client = f.client(f.pm)
+        for group, count in (("day", 7), ("week", 8), ("month", 6)):
+            data = client.get(f.url(f"dashboard/analysis/?metric=output&group={group}")).data
+            self.assertEqual(len(data["rows"]), count, group)
+            self.assertEqual(data["rows"][-1]["value"], 12, group)  # kỳ cuối = kỳ hiện tại
+            self.assertEqual(data["total"], 12, group)
+
+    def test_dashboard_has_overall_job_fpy(self):
+        data = self.f.client(self.f.pm).get(self.f.url("dashboard/")).data
+        self.assertIn("value", data["fpy"])
+
 
 def _pos_3d(*, track_id=None, shape_id=None):
     pos = [0.0] * 16

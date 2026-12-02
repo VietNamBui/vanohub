@@ -18,6 +18,7 @@ from projects.models import Batch, DataStatus
 from projects.queries import _member_row
 
 from . import metrics, production, working_time
+from .fpy import aggregate_fpy
 
 DONE = [JobStatus.APPROVED, JobStatus.DELIVERED]
 
@@ -132,6 +133,8 @@ class DashboardView(ProjectScopedViewMixin, APIView):
                 ),
                 "team_kpi": _team_kpi(project),
                 "kpi_person": project.kpi_annotation_target,
+                # FPY toàn bộ job (CL01, như Chất lượng › Tổng quan): % job đạt ngay lần QC1 đầu, mọi thời gian.
+                "fpy": aggregate_fpy(project, jobs)["job_fpy"],
                 "tasks": tasks,
                 "qc2_queue": JobSerializer(queue[:5], many=True, context={"project": project}).data,
                 "qc2_queue_count": queue.count(),
@@ -147,47 +150,194 @@ class DashboardView(ProjectScopedViewMixin, APIView):
 
 
 LEADERBOARD_DAYS = (1, 3, 7, 30)
+LEADERBOARD_ROLES = ("anno", "qc1", "qc2", "team")
+LEADERBOARD_UNIT = {"anno": "cuboid", "qc1": "job", "qc2": "lượt", "team": "cuboid"}
+
+
+def _ranked(items, value_of, name_of):
+    """[(hạng, item)] nhiều → ít; bằng nhau thì cùng hạng (1, 1, 3…) và xếp theo tên."""
+    ordered = sorted(items, key=lambda it: (-value_of(it), name_of(it).lower()))
+    out, rank, previous = [], 0, None
+    for position, item in enumerate(ordered, start=1):
+        value = value_of(item)
+        if value != previous:
+            rank, previous = position, value
+        out.append((rank, item))
+    return out
+
+
+def _user_name(user):
+    return user.get_full_name() or user.username
+
+
+def _anno_stats(project, start):
+    """Theo Anno trong khoảng: object (cách tính KPI), job đã nộp, [đạt QC1 lần đầu, đã có kết luận QC1 đầu]."""
+    from jobs.models import AnnotationSubmission
+
+    objects = {uid: out["anno"] for uid, out in production.output_between(project, start).items() if out["anno"]}
+    submitted = dict(
+        AnnotationSubmission.objects.filter(job__project=project, submitted_at__gte=start)
+        .values_list("annotator")
+        .annotate(n=Count("id"))
+    )
+    first = {}
+    for uid, result in (
+        Job.objects.filter(project=project, first_qc1_decided_at__gte=start, annotator__isnull=False)
+        .exclude(first_qc1_result="")
+        .values_list("annotator", "first_qc1_result")
+    ):
+        entry = first.setdefault(uid, [0, 0])
+        entry[0] += result == "pass"
+        entry[1] += 1
+    return objects, submitted, first
+
+
+def leaderboard(project, days, role="anno"):
+    """Bảng xếp hạng trong `days` ngày gần nhất (tính cả hôm nay), theo vai trò (ĐỀ XUẤT, chưa chốt):
+
+    anno — cuboid (object, cách tính KPI) / KPI Anno; job đã nộp; % đạt QC1 lần đầu (job có kết luận QC1 đầu
+           trong khoảng). Gồm mọi Anno (kể cả 0) + người khác có object trong khoảng.
+    qc1  — lượt kiểm (mỗi lần cho Đạt / Trả về) / KPI QC1; số lần trả về; % trả về.
+    qc2  — lượt QC2 đã chấm / KPI QC2; số lỗi đã ghi; % đạt.
+    team — tổng cuboid của thành viên / (KPI Anno × số Anno của team); job đã nộp; % đạt QC1 lần đầu.
+    """
+    from accounts.serializers import UserBriefSerializer
+    from projects.models import ActivityLog
+    from quality.models import AuditSample, ReviewError
+    from teams.models import Team, TeamMember
+
+    start = production.start_of_today() - timedelta(days=days - 1)
+    assignments = list(RoleAssignment.objects.filter(project=project).select_related("user"))
+    members = list(TeamMember.objects.filter(team__project=project).select_related("team"))
+    team_of = {m.user_id: {"id": m.team_id, "name": m.team.name} for m in members}
+    rows = []
+
+    def person(rank, user, value, target, **extra):
+        return {
+            "rank": rank,
+            "user": UserBriefSerializer(user).data,
+            "team": team_of.get(user.pk),
+            "value": value,
+            "target": target,
+            "percent": metrics.pct(value, target),
+            **extra,
+        }
+
+    if role in ("anno", "team"):
+        objects, submitted, first = _anno_stats(project, start)
+        target = project.kpi_annotation_target * days
+        if role == "anno":
+            users = {a.user_id: a.user for a in assignments if a.role == Role.ANNOTATOR or a.user_id in objects}
+            for rank, user in _ranked(users.values(), lambda u: objects.get(u.pk, 0), _user_name):
+                value = objects.get(user.pk, 0)
+                passed, decided = first.get(user.pk, (0, 0))
+                rows.append(
+                    person(
+                        rank,
+                        user,
+                        value,
+                        target,
+                        objects=value,
+                        submitted=submitted.get(user.pk, 0),
+                        first_pass=metrics.pct(passed, decided),
+                    )
+                )
+        else:
+            annotators = {a.user_id for a in assignments if a.role == Role.ANNOTATOR}
+            by_team = {}
+            for m in members:
+                by_team.setdefault(m.team_id, []).append(m.user_id)
+            teams = list(Team.objects.filter(project=project))
+
+            def team_value(team):
+                return sum(objects.get(uid, 0) for uid in by_team.get(team.pk, []))
+
+            for rank, team in _ranked(teams, team_value, lambda t: t.name):
+                ids = by_team.get(team.pk, [])
+                team_target = target * sum(1 for uid in ids if uid in annotators)
+                passed = sum(first.get(uid, (0, 0))[0] for uid in ids)
+                decided = sum(first.get(uid, (0, 0))[1] for uid in ids)
+                value = team_value(team)
+                rows.append(
+                    {
+                        "rank": rank,
+                        "user": None,
+                        "team": {"id": team.pk, "name": team.name},
+                        "members": len(ids),
+                        "value": value,
+                        "target": team_target,
+                        "percent": metrics.pct(value, team_target),
+                        "submitted": sum(submitted.get(uid, 0) for uid in ids),
+                        "first_pass": metrics.pct(passed, decided),
+                    }
+                )
+    elif role == "qc1":
+        checked, returned = {}, {}
+        for uid, status in ActivityLog.objects.filter(
+            project=project,
+            action="job.status",
+            created_at__gte=start,
+            before__status__in=[JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING],
+            after__status__in=[JobStatus.PENDING_QC2, JobStatus.REWORK],
+        ).values_list("after__by", "after__status"):
+            if uid:
+                checked[uid] = checked.get(uid, 0) + 1
+                returned[uid] = returned.get(uid, 0) + (status == JobStatus.REWORK)
+        users = {a.user_id: a.user for a in assignments if a.role == Role.QC1 or a.user_id in checked}
+        target = project.kpi_qc1_target * days
+        for rank, user in _ranked(users.values(), lambda u: checked.get(u.pk, 0), _user_name):
+            value = checked.get(user.pk, 0)
+            back = returned.get(user.pk, 0)
+            rows.append(person(rank, user, value, target, returned=back, return_rate=metrics.pct(back, value)))
+    else:  # qc2
+        reviewed, passed = {}, {}
+        for uid, result in AuditSample.objects.filter(
+            audit__project=project, reviewed_at__gte=start, reviewed_by__isnull=False
+        ).values_list("reviewed_by", "result"):
+            reviewed[uid] = reviewed.get(uid, 0) + 1
+            passed[uid] = passed.get(uid, 0) + (result == AuditSample.Result.PASS)
+        errors = dict(
+            ReviewError.objects.filter(job__project=project, stage="qc2", created_at__gte=start)
+            .values_list("reported_by")
+            .annotate(n=Count("id"))
+        )
+        users = {a.user_id: a.user for a in assignments if a.role == Role.QC2 or a.user_id in reviewed}
+        target = project.kpi_qc2_target * days
+        for rank, user in _ranked(users.values(), lambda u: reviewed.get(u.pk, 0), _user_name):
+            value = reviewed.get(user.pk, 0)
+            rows.append(
+                person(
+                    rank,
+                    user,
+                    value,
+                    target,
+                    errors=errors.get(user.pk, 0),
+                    pass_rate=metrics.pct(passed.get(user.pk, 0), value),
+                )
+            )
+    per_day = {
+        "anno": project.kpi_annotation_target,
+        "team": project.kpi_annotation_target,
+        "qc1": project.kpi_qc1_target,
+        "qc2": project.kpi_qc2_target,
+    }[role]
+    return {
+        "days": days,
+        "role": role,
+        "unit": LEADERBOARD_UNIT[role],
+        "start": start.date().isoformat(),
+        "target": per_day * days,
+        "rows": rows,
+    }
 
 
 def object_leaderboard(project, days):
-    """Xếp hạng nhân sự theo số object làm được trong `days` ngày gần nhất (tính cả hôm nay).
-
-    Object = cách tính sản lượng Anno (phần tăng thêm mỗi lần lưu trên CVAT, xem jobs.submissions).
-    Gồm mọi Anno của organization (kể cả chưa làm object nào) + người khác có object trong khoảng.
-    Bằng object thì cùng hạng (1, 1, 3…); cùng hạng xếp theo tên.
-    """
-    from accounts.serializers import UserBriefSerializer
-    from teams.models import TeamMember
-
-    start = production.start_of_today() - timedelta(days=days - 1)
-    objects = {uid: out["anno"] for uid, out in production.output_between(project, start).items() if out["anno"]}
-    assignments = RoleAssignment.objects.filter(project=project).select_related("user")
-    users = {a.user_id: a.user for a in assignments if a.role == Role.ANNOTATOR or a.user_id in objects}
-    teams = {
-        m.user_id: {"id": m.team_id, "name": m.team.name}
-        for m in TeamMember.objects.filter(team__project=project, user_id__in=users).select_related("team")
-    }
-    target = project.kpi_annotation_target * days
-    ordered = sorted(users.values(), key=lambda u: (-objects.get(u.pk, 0), (u.get_full_name() or u.username).lower()))
-    rows, rank, previous = [], 0, None
-    for position, user in enumerate(ordered, start=1):
-        value = objects.get(user.pk, 0)
-        if value != previous:
-            rank, previous = position, value
-        rows.append(
-            {
-                "rank": rank,
-                "user": UserBriefSerializer(user).data,
-                "team": teams.get(user.pk),
-                "objects": value,
-                "percent": metrics.pct(value, target),
-            }
-        )
-    return {"days": days, "start": start.date().isoformat(), "target": target, "rows": rows}
+    """Bảng xếp hạng Anno theo số object (dùng ở Nhân sự tổ chức / Team để sắp xếp theo object)."""
+    return leaderboard(project, days, "anno")
 
 
 class ObjectLeaderboardView(ProjectScopedViewMixin, APIView):
-    """GET /api/projects/{id}/dashboard/leaderboard/?days=1|3|7|30 — bảng xếp hạng nhân sự theo số object.
+    """GET /api/projects/{id}/dashboard/leaderboard/?days=1|3|7|30&role=anno|qc1|qc2|team — bảng xếp hạng.
 
     Dùng ở Dashboard (bảng xếp hạng) và ở Nhân sự tổ chức / Team (sắp xếp theo object).
     """
@@ -198,19 +348,104 @@ class ObjectLeaderboardView(ProjectScopedViewMixin, APIView):
         days = _days(request, default=1)
         if days not in LEADERBOARD_DAYS:
             days = 1
+        role = request.query_params.get("role", "anno")
+        if role not in LEADERBOARD_ROLES:
+            role = "anno"
         sync_if_stale(self.project, request.user)  # Anno vừa lưu trên CVAT → hạng cập nhật ngay
-        return Response(object_leaderboard(self.project, days))
+        return Response(leaderboard(self.project, days, role))
+
+
+ANALYSIS_GROUPS = {"day": 7, "week": 8, "month": 6}
+
+
+def period_buckets(group):
+    """Các kỳ của biểu đồ Dashboard, cũ → mới; kỳ cuối là kỳ hiện tại (tính tới lúc xem).
+
+    day = 7 ngày gần nhất · week = 8 tuần gần nhất (tuần bắt đầu thứ Hai) · month = 6 tháng gần nhất.
+    Mỗi kỳ: {"start", "end", "label", "days"} — days = số ngày của kỳ (để nhân KPI ngày).
+    """
+    today = production.start_of_today()
+    count = ANALYSIS_GROUPS[group]
+    buckets = []
+    if group == "day":
+        for i in range(count - 1, -1, -1):
+            start = today - timedelta(days=i)
+            buckets.append(
+                {"start": start, "end": start + timedelta(days=1), "label": start.strftime("%d/%m"), "days": 1}
+            )
+    elif group == "week":
+        monday = today - timedelta(days=today.weekday())
+        for i in range(count - 1, -1, -1):
+            start = monday - timedelta(weeks=i)
+            last = start + timedelta(days=6)
+            label = f"{start:%d}–{last:%d/%m}" if start.month == last.month else f"{start:%d/%m}–{last:%d/%m}"
+            buckets.append({"start": start, "end": start + timedelta(days=7), "label": label, "days": 7})
+    else:
+        first = today.replace(day=1)
+        months = []
+        for _ in range(count):
+            months.append(first)
+            first = (first - timedelta(days=1)).replace(day=1)
+        for start in reversed(months):
+            end = (start + timedelta(days=32)).replace(day=1)
+            buckets.append({"start": start, "end": end, "label": f"{start:%m/%Y}", "days": (end - start).days})
+    return buckets
+
+
+def grouped_analysis(project, metric, group):
+    """Khối "Sản lượng" trên Dashboard theo Ngày / Tuần / Tháng.
+
+    output  = object Anno làm được mỗi kỳ (cách tính KPI) + KPI cả team của kỳ;
+    quality = % đạt QC1 mỗi kỳ (đạt / (đạt + trả về));
+    errors  = lỗi theo danh mục trong cả khoảng (từ đầu kỳ đầu tiên).
+    """
+    buckets = period_buckets(group)
+    first = buckets[0]["start"]
+    jobs = Job.objects.filter(project=project)
+    if metric == "errors":
+        rows = metrics.error_counts(project, jobs, first)
+        total = sum(r["total"] for r in rows)
+        for row in rows:
+            row["percent"] = metrics.pct(row["total"], total)
+        return {"metric": metric, "group": group, "rows": rows[:5], "total": total}
+    if metric == "quality":
+        passed, returned = metrics.qc1_decisions(
+            metrics.status_events(project, list(jobs.values_list("pk", flat=True)), first)
+        )
+        rows = []
+        for b in buckets:
+            p = sum(1 for _, at in passed if b["start"] <= at < b["end"])
+            r = sum(1 for _, at in returned if b["start"] <= at < b["end"])
+            rows.append({"label": b["label"], "start": b["start"].date().isoformat(), "value": metrics.pct(p, p + r)})
+        return {"metric": metric, "group": group, "rows": rows, "kpi": 100 - project.kpi_qc1_return_max}
+    team_kpi = _team_kpi(project)
+    rows = [
+        {
+            "label": b["label"],
+            "start": b["start"].date().isoformat(),
+            "value": _objects_between(project, b["start"], b["end"]),
+            "kpi": team_kpi * b["days"],
+        }
+        for b in buckets
+    ]
+    return {"metric": "output", "group": group, "rows": rows, "total": sum(r["value"] for r in rows)}
 
 
 class DashboardAnalysisView(ProjectScopedViewMixin, APIView):
-    """GET /api/projects/{id}/dashboard/analysis/?metric=output|errors|quality&days=3|7|30 — khối "Phân tích"."""
+    """GET /api/projects/{id}/dashboard/analysis/?metric=output|errors|quality&days=3|7|30 — khối "Phân tích".
+
+    Có ?group=day|week|month thì trả số liệu theo kỳ (xem grouped_analysis) thay cho theo `days`.
+    """
 
     required_capabilities = {"*": Cap.VIEW_DASHBOARD}
 
     def get(self, request, project_id):
         project = self.project
-        days = _days(request)
         metric = request.query_params.get("metric", "output")
+        group = request.query_params.get("group")
+        if group in ANALYSIS_GROUPS:  # Dashboard mới: Ngày / Tuần / Tháng
+            return Response(grouped_analysis(project, metric, group))
+        days = _days(request)
         start = metrics.period_start(days)
         jobs = Job.objects.filter(project=project)
         if metric == "errors":

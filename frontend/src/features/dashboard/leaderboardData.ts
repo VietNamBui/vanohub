@@ -1,6 +1,6 @@
 import { useRequest } from '../../shared/hooks/useRequest'
 import { useProject } from '../projects/projectContext'
-import { getLeaderboard, type LeaderboardDays } from './api'
+import { getLeaderboard, type LeaderboardDays, type LeaderboardRole } from './api'
 
 /** Khoảng thời gian của bảng xếp hạng / cột "Object" ở Nhân sự tổ chức và Team. */
 export const PERIOD_OPTIONS: { value: LeaderboardDays; label: string }[] = [
@@ -13,15 +13,15 @@ export const PERIOD_OPTIONS: { value: LeaderboardDays; label: string }[] = [
 export const periodLabel = (days: LeaderboardDays) => PERIOD_OPTIONS.find((o) => o.value === days)?.label ?? ''
 
 /** Bảng xếp hạng theo object của organization đang mở (cùng khoá cache cho Dashboard, Nhân sự, Team). */
-export function useLeaderboard(days: LeaderboardDays) {
+export function useLeaderboard(days: LeaderboardDays, role: LeaderboardRole = 'anno') {
   const { projectId: orgId } = useProject()
-  return useRequest(`leaderboard:${orgId}:${days}`, () => getLeaderboard(orgId, days))
+  return useRequest(`leaderboard:${orgId}:${days}:${role}`, () => getLeaderboard(orgId, days, role))
 }
 
 /** Số object của từng người trong khoảng `days` ({user_id: object}); null khi đang tải. */
 export function useObjectCounts(days: LeaderboardDays) {
   const { data } = useLeaderboard(days)
-  return data ? new Map(data.rows.map((r) => [r.user.id, r.objects])) : null
+  return data ? new Map(data.rows.flatMap((r) => (r.user ? [[r.user.id, r.value] as const] : []))) : null
 }
 
 export type SortDir = 'desc' | 'asc' | null

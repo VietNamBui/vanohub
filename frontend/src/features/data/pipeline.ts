@@ -5,11 +5,16 @@ import { cleanParams } from '../../shared/api/types'
 export type PipelineStage = 'anno' | 'qc1' | 'qc2'
 export type PipelineBucket = 'unassigned' | 'waiting' | 'doing'
 
+/** Số job từng ô của một bước. overdue = job quá hạn ở bước đó (trùng với 3 ô kia, không cộng vào total). */
+export type StageCounts = Record<PipelineBucket | 'total' | 'overdue', number>
+
 export interface PipelineCounts {
-  anno: Record<PipelineBucket | 'total', number>
-  qc1: Record<PipelineBucket | 'total', number>
-  qc2: Record<PipelineBucket | 'total', number>
+  anno: StageCounts
+  qc1: StageCounts
+  qc2: StageCounts
   done: number
+  /** Bàn giao: waiting = đã duyệt, chờ Deliver; delivered = đã bàn giao. */
+  handover: { waiting: number; delivered: number }
 }
 
 export const STAGE_LABEL: Record<PipelineStage, string> = { anno: 'Anno', qc1: 'QC1', qc2: 'QC2' }
