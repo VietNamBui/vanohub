@@ -23,7 +23,7 @@ export interface DayValue {
   value: number | null
 }
 
-/** Cột theo ngày: dưới KPI màu hồng, đạt KPI xanh nhạt, ngày đang chọn xanh đậm. */
+/** Cột theo ngày: dưới KPI màu hồng, đạt KPI xanh nhạt, ngày đang chọn xanh đậm; số ghi trên đầu mỗi cột. */
 /** width / height (px): vẽ đúng kích thước khung (mặc định 560 × 200, co giãn theo chiều ngang). */
 export function KpiBarChart({
   rows,
@@ -44,18 +44,19 @@ export function KpiBarChart({
   const left = 36
   const bottom = 26
   const max = niceMax(Math.max(kpi, ...rows.map((r) => r.value ?? 0)) * 1.1)
-  const plotH = height - bottom - 12
+  // Dải trên cùng (TOP) để số ghi trên đầu cột cao nhất không bị cắt.
+  const TOP = 16
+  const plotH = height - bottom - TOP
   const step = (width - left) / Math.max(rows.length, 1)
   const bar = Math.min(32, step * 0.6)
-  const y = (v: number) => 12 + plotH - (v / max) * plotH
-  const sel = rows[Math.min(selected, rows.length - 1)]
+  const y = (v: number) => TOP + plotH - (v / max) * plotH
   const labelEvery = Math.ceil(rows.length / 7)
 
   return (
     <div>
       {yLabel && <p className="mb-1 pl-1 text-xs text-[#6B6B6B]">{yLabel}</p>}
       <svg viewBox={`0 0 ${width} ${height}`} className="w-full" role="img" aria-label={yLabel}>
-        {[0, 0.5, 1].map((t) => (
+        {(Number.isInteger(max / 2) ? [0, 0.5, 1] : [0, 1]).map((t) => (
           <g key={t}>
             <text x={left - 8} y={y(max * t) + 4} textAnchor="end" fontSize="11" fill={AXIS}>
               {short(Math.round(max * t))}
@@ -90,8 +91,22 @@ export function KpiBarChart({
               onMouseEnter={() => setSelected(i)}
               onClick={() => setSelected(i)}
               className="cursor-pointer">
-              <rect x={left + i * step} y={12} width={step} height={plotH} fill="transparent" />
-              <rect x={x} y={y(v)} width={bar} height={Math.max(0, 12 + plotH - y(v))} rx={4} fill={fill} />
+              <title>
+                {dayMonth(row.date)}: {v.toLocaleString('vi-VN')} {unit}
+                {kpi > 0 ? ` · KPI ${kpi.toLocaleString('vi-VN')}` : ''}
+              </title>
+              <rect x={left + i * step} y={0} width={step} height={TOP + plotH} fill="transparent" />
+              <rect x={x} y={y(v)} width={bar} height={Math.max(0, TOP + plotH - y(v))} rx={4} fill={fill} />
+              {/* Số trên đầu cột: nằm ngay trên cột, không đè lên cột nào. */}
+              <text
+                x={x + bar / 2}
+                y={y(v) - 4}
+                textAnchor="middle"
+                fontSize="11"
+                fontWeight={active ? 700 : 600}
+                fill={active ? '#1570EF' : '#3D3D3D'}>
+                {short(v)}
+              </text>
               {(i % labelEvery === 0 || active) &&
                 (active ? (
                   <g>
@@ -108,28 +123,6 @@ export function KpiBarChart({
             </g>
           )
         })}
-        {sel && (
-          <g>
-            <rect
-              x={Math.min(width - 150, Math.max(left, left + selected * step + step / 2 - 70))}
-              y={Math.max(0, y(sel.value ?? 0) - 30)}
-              width={140}
-              height={22}
-              rx={11}
-              fill="#fff"
-              stroke={GRID}
-            />
-            <text
-              x={Math.min(width - 80, Math.max(left + 70, left + selected * step + step / 2))}
-              y={Math.max(15, y(sel.value ?? 0) - 15)}
-              textAnchor="middle"
-              fontSize="11"
-              fontWeight="600"
-              fill="#141414">
-              {dayMonth(sel.date)} · {(sel.value ?? 0).toLocaleString('vi-VN')} {unit}
-            </text>
-          </g>
-        )}
       </svg>
     </div>
   )
