@@ -4,10 +4,11 @@ Mỗi lượt đồng bộ đầy đủ: 2 lệnh CVAT cho cả organization (da
 Thêm issue mới, cập nhật trạng thái đã xử lý / nội dung, xoá issue không còn trên CVAT.
 """
 
-from accounts.models import Role, RoleAssignment
 from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+
+from accounts.models import Role, RoleAssignment
 from jobs.models import CvatIssue, Job
 from quality.issue_envelope import parse_envelope, should_skip_preqc
 

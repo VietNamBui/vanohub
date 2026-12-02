@@ -1,9 +1,10 @@
 from datetime import timedelta
 
-from accounts.models import Role
-from accounts.testing import ProjectFixture, make_user
 from django.test import TestCase
 from django.utils import timezone
+
+from accounts.models import Role
+from accounts.testing import ProjectFixture, make_user
 from projects.models import ActivityLog
 
 from .models import JobStatus
@@ -401,7 +402,6 @@ class JobDetailIssuesTests(TestCase):
 
     def test_detail_lists_qc_issues_without_auto_qc(self):
         from accounts.testing import ProjectFixture
-
         from jobs.models import CvatIssue
 
         f = ProjectFixture()
@@ -417,7 +417,6 @@ class JobDetailIssuesTests(TestCase):
 
     def test_anno_and_qc1_details_list_issues_on_first_round_and_unlinked_owners(self):
         from accounts.testing import ProjectFixture
-
         from jobs.models import CvatIssue
 
         f = ProjectFixture()
@@ -438,9 +437,9 @@ class JobDetailIssuesTests(TestCase):
         self.assertEqual([(i["id"], i["frame"], i["resolved"]) for i in qc1_issues], expected)
 
     def test_reassigned_job_excludes_previous_annotator_self_issue(self):
-        from accounts.testing import ProjectFixture
         from django.db.models import Prefetch
 
+        from accounts.testing import ProjectFixture
         from jobs.anno_views import job_issues
         from jobs.models import CvatIssue, Job
 
@@ -470,7 +469,6 @@ class JobDetailIssuesTests(TestCase):
         from accounts.testing import ProjectFixture
         from cvat_integration.issues import sync_issues
         from cvat_integration.models import CvatAccount
-
         from jobs.anno_views import job_issues
         from jobs.models import CvatIssue
 

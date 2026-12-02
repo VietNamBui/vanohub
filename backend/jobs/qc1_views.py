@@ -10,20 +10,21 @@ Chỉ thấy job mình là QC1 (job.qc1_reviewer = mình). Nhóm trong hàng đ�
 from datetime import datetime, time, timedelta
 from typing import Any, cast
 
-from accounts.permissions import Cap, ProjectScopedViewMixin
-from accounts.serializers import ProjectScopedPrimaryKeyRelatedField
-from cvat_integration.fpy_snapshot import capture_first_qc1_snapshot
-from cvat_integration.sync import sync_if_stale
 from django.db import transaction
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from projects.models import ActivityLog
-from quality.models import AuditSample, ErrorCategory, ReviewError, ReviewStage
 from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from accounts.permissions import Cap, ProjectScopedViewMixin
+from accounts.serializers import ProjectScopedPrimaryKeyRelatedField
+from cvat_integration.fpy_snapshot import capture_first_qc1_snapshot
+from cvat_integration.sync import sync_if_stale
+from projects.models import ActivityLog
+from quality.models import AuditSample, ErrorCategory, ReviewError, ReviewStage
 
 from .models import STAGE_STATUSES, FirstQc1Result, Job, JobStatus
 from .serializers import JobDetailSerializer, JobSerializer

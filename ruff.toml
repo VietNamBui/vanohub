@@ -1,0 +1,28 @@
+target-version = "py314"
+line-length = 120
+src = ["backend"]
+extend-exclude = ["**/migrations"]
+
+[lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "PERF"]
+ignore = [
+    "E501",    # Line length handled separately
+    "PERF401", # Explicit append loops are fine for readability
+    "RUF012",  # Django class attributes (Meta, fields, list_display, etc.)
+]
+
+[lint.per-file-ignores]
+# Antigravity run_workflow scripts: globals are injected by the runner and top-level await is supported.
+".agents/workflows/*.py" = ["F821", "F704"]
+
+[lint.isort]
+known-first-party = [
+    "accounts",
+    "analytics",
+    "config",
+    "cvat_integration",
+    "jobs",
+    "projects",
+    "quality",
+    "teams",
+]

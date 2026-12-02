@@ -1,0 +1,13 @@
+[run]
+branch = True
+omit =
+    */migrations/*
+    */tests.py
+    */test_*.py
+    */testing.py
+    */management/*
+    */conftest.py
+
+[report]
+skip_covered = True
+show_missing = True

@@ -1,13 +1,14 @@
 from typing import Any
 
-from accounts.models import Role, RoleAssignment, User
-from accounts.testing import ProjectFixture
-from cvat_integration import sync
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from jobs.models import Job, JobStatus
 from rest_framework.test import APIClient, APITestCase
+
+from accounts.models import Role, RoleAssignment, User
+from accounts.testing import ProjectFixture
+from cvat_integration import sync
+from jobs.models import Job, JobStatus
 
 from .models import ActivityLog, Dataset, Project
 

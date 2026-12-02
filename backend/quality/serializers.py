@@ -1,6 +1,7 @@
+from rest_framework import serializers
+
 from accounts.serializers import ProjectScopedPrimaryKeyRelatedField, UserBriefSerializer
 from jobs.models import Job
-from rest_framework import serializers
 
 from .models import Audit, AuditSample, ErrorCategory, ReviewError, Severity
 

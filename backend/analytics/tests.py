@@ -10,13 +10,13 @@ class AnnoSpeedTests(TestCase):
         from datetime import timedelta
         from unittest import mock
 
-        from accounts.testing import ProjectFixture
-        from cvat_integration.models import CvatAccount
         from django.test import override_settings
         from django.utils import timezone
-        from jobs.models import ObjectCountLog
 
+        from accounts.testing import ProjectFixture
         from analytics.working_time import anno_speed
+        from cvat_integration.models import CvatAccount
+        from jobs.models import ObjectCountLog
 
         f = ProjectFixture()
         CvatAccount.objects.create(user=f.ann1, cvat_user_id=11, cvat_username="ann1")
@@ -45,9 +45,9 @@ class AnnoSpeedTests(TestCase):
         self.assertEqual(session.post.call_args.kwargs["params"]["readonly"], "1")
 
     def test_no_clickhouse_returns_none(self):
-        from accounts.testing import ProjectFixture
         from django.utils import timezone
 
+        from accounts.testing import ProjectFixture
         from analytics.working_time import anno_speed
 
         self.assertIsNone(anno_speed(ProjectFixture().project, timezone.now(), timezone.now()))
@@ -144,9 +144,10 @@ class ObjectLeaderboardTests(TestCase):
     def setUp(self):
         from datetime import timedelta
 
+        from django.utils import timezone
+
         from accounts.models import Role
         from accounts.testing import ProjectFixture, make_user
-        from django.utils import timezone
         from jobs.models import ObjectCountLog
 
         self.f = f = ProjectFixture()
@@ -228,6 +229,7 @@ class RoleLeaderboardTests(TestCase):
 
     def test_qc2_counts_reviewed_samples_and_pass_rate(self):
         from django.utils import timezone
+
         from quality.models import Audit, AuditSample
 
         f = self.f
@@ -262,6 +264,7 @@ class DashboardGroupedTests(TestCase):
         from datetime import timedelta
 
         from django.utils import timezone
+
         from jobs.models import Job, JobStatus
         from jobs.pipeline import pipeline_counts
 
@@ -276,6 +279,7 @@ class DashboardGroupedTests(TestCase):
 
     def test_grouped_output_by_week_and_month(self):
         from django.utils import timezone
+
         from jobs.models import ObjectCountLog
 
         f = self.f
@@ -339,9 +343,8 @@ class ThreeLevelFpyTests(TestCase):
 
     def test_per_track_id_and_job_level_fpy_with_frames_span_missing_and_unmapped(self):
         from accounts.testing import ProjectFixture
-        from jobs.models import FirstQc1Result
-
         from analytics.fpy import evaluate_job_fpy
+        from jobs.models import FirstQc1Result
 
         f = ProjectFixture()
         job = f.job(
@@ -452,11 +455,11 @@ class ThreeLevelFpyTests(TestCase):
         self.assertEqual((s1["status"], s1["fpy"]), ("pass", 100.0))
 
     def test_aggregate_micro_average_and_cl01_edge_deviance_and_qc2_isolation(self):
-        from accounts.testing import ProjectFixture
         from django.utils import timezone
-        from jobs.models import FirstQc1Result, JobStatus
 
+        from accounts.testing import ProjectFixture
         from analytics.fpy import aggregate_fpy
+        from jobs.models import FirstQc1Result, JobStatus
 
         f = ProjectFixture()
         now = timezone.now()
@@ -659,8 +662,9 @@ class ThreeLevelFpyTests(TestCase):
         self.assertEqual(outsider.get(f"/api/projects/{f.project.id}/quality/overview/").status_code, 404)
 
     def test_leaderboard_first_pass_matches_aggregate_fpy_for_legacy_jobs(self):
-        from accounts.testing import ProjectFixture
         from django.utils import timezone
+
+        from accounts.testing import ProjectFixture
         from jobs.models import FirstQc1Result, JobStatus
 
         f = ProjectFixture()

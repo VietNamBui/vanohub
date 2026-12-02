@@ -19,9 +19,10 @@ import threading
 from datetime import datetime
 from typing import Any
 
-from accounts.models import Role, RoleAssignment
 from django.db import transaction
 from django.utils import timezone
+
+from accounts.models import Role, RoleAssignment
 from jobs.models import Job, JobStatus
 from jobs.submissions import cvat_time, track_progress
 from projects.models import ActivityLog, Batch, Dataset, Project

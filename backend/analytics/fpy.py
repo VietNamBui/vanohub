@@ -103,7 +103,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
     for tid_str, spans in raw_tracks.items():
         try:
             tid = int(tid_str)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         active = _expand_spans(spans)
         if active:
@@ -111,7 +111,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
     for sid_str, spans in raw_shapes.items():
         try:
             sid = int(sid_str)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             continue
         active = _expand_spans(spans)
         if active:

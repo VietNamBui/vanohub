@@ -11,6 +11,14 @@ Nhóm "Job của tôi" (ĐỀ XUẤT, chưa chốt):
 import contextlib
 from datetime import datetime, time, timedelta
 
+from django.db import transaction
+from django.db.models import F, Q
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from analytics.metrics import period_start
 from analytics.production import daily_output, kpi_line, kpi_targets, output_between, start_of_today
@@ -18,14 +26,7 @@ from cvat_integration import auto_qc
 from cvat_integration.client import CvatError
 from cvat_integration.issues import qc1_errors
 from cvat_integration.sync import sync_if_stale
-from django.db import transaction
-from django.db.models import F, Q
-from django.shortcuts import get_object_or_404
-from django.utils import timezone
 from quality.models import ReviewError
-from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from .models import STAGE_STATUSES, AnnotationSubmission, Job, JobStatus
 from .serializers import JobDetailSerializer, JobSerializer

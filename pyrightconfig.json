@@ -1,0 +1,17 @@
+{
+  "include": ["backend"],
+  "exclude": [
+    "**/.venv",
+    "**/migrations",
+    "**/generated",
+    "**/__pycache__",
+    "frontend"
+  ],
+  "ignore": [".agents/workflows"],
+  "extraPaths": ["backend"],
+  "stubPath": "typings",
+  "venvPath": ".",
+  "venv": ".venv",
+  "pythonVersion": "3.14",
+  "typeCheckingMode": "standard"
+}

@@ -1,21 +1,22 @@
 from datetime import timedelta
 
+from django.db import transaction
+from django.db.models import Count, Prefetch, Q
+from django.utils import timezone
+from rest_framework import mixins, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
 from accounts.models import Role, User
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import UserBriefSerializer
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.sync import sync_if_stale
 from cvat_integration.workflow import push_stage_quietly
-from django.db import transaction
-from django.db.models import Count, Prefetch, Q
-from django.utils import timezone
 from jobs.models import CvatIssue, JobStatus
 from projects.models import ActivityLog
-from rest_framework import mixins, viewsets
-from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
-from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from .models import Audit, AuditSample, ErrorCategory, ReviewError, ReviewStage
 from .qc2 import maybe_close

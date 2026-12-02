@@ -21,6 +21,7 @@ import contextlib
 from datetime import timedelta
 
 from django.utils import timezone
+
 from jobs.models import STAGE_STATUSES, FirstQc1Result, Job, JobStatus, ObjectCountLog
 from jobs.submissions import cvat_submitted_at, log_object_count, record_submission
 from projects.models import ActivityLog

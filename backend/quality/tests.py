@@ -1,6 +1,7 @@
+from django.test import TestCase
+
 from accounts.models import Role
 from accounts.testing import ProjectFixture, make_user
-from django.test import TestCase
 from jobs.models import Job, JobStatus
 
 from .models import Audit, AuditSample, ReviewError
@@ -211,6 +212,7 @@ class Qc2WorkScreenTests(TestCase):
 
     def test_return_to_qc1_for_recheck(self):
         from django.utils import timezone
+
         from jobs.models import CvatIssue
 
         CvatIssue.objects.create(
@@ -244,6 +246,7 @@ class Qc2WorkScreenTests(TestCase):
         from django.db import connection
         from django.test.utils import CaptureQueriesContext
         from django.utils import timezone
+
         from jobs.models import CvatIssue
 
         now = timezone.now()

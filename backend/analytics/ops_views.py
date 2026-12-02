@@ -3,18 +3,19 @@
 from datetime import timedelta
 from typing import Protocol, cast
 
+from django.db.models import Count, Q
+from django.utils import timezone
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
 from accounts.models import Role, RoleAssignment
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from cvat_integration.sync import sync_if_stale
-from django.db.models import Count, Q
-from django.utils import timezone
 from jobs.models import OPEN_STATUSES, Job, JobStatus
 from jobs.serializers import JobSerializer
 from jobs.submissions import credited_objects
 from projects.models import Batch, DataStatus
 from projects.queries import _member_row
-from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from . import metrics, production, working_time
 from .fpy import aggregate_fpy, first_qc1_pass_counts_by_annotator
