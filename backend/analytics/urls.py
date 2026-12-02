@@ -12,6 +12,7 @@ urlpatterns = [
     # Giao diện mới (uxui.pdf)
     path(f"{P}dashboard/", ops_views.DashboardView.as_view(), name="dashboard"),
     path(f"{P}dashboard/analysis/", ops_views.DashboardAnalysisView.as_view(), name="dashboard-analysis"),
+    path(f"{P}dashboard/leaderboard/", ops_views.ObjectLeaderboardView.as_view(), name="dashboard-leaderboard"),
     path(f"{P}quality/overview/", ops_views.QualityOverviewView.as_view(), name="quality-overview"),
     path(f"{P}quality/people/", ops_views.QualityPeopleView.as_view(), name="quality-people"),
     path(f"{P}members/<int:user_id>/detail/", ops_views.MemberDetailView.as_view(), name="member-detail"),

@@ -21,6 +21,9 @@ import {
   Td,
   Th,
 } from '../../../shared/ui/primitives'
+import type { LeaderboardDays } from '../../dashboard/api'
+import { PeriodDropdown, SortableTh } from '../../dashboard/leaderboard'
+import { nextSort, periodLabel, sortByObjects, useObjectCounts, type SortDir } from '../../dashboard/leaderboardData'
 import { useProject } from '../../projects/projectContext'
 import { listOrgMembers } from '../api'
 import { MemberStatusDot, PositionBadges } from '../components'
@@ -42,13 +45,18 @@ export default function MembersPage() {
     null,
   )
   const canManage = can('manage_team')
+  // Cột "Object": số object mỗi người làm trong khoảng đang chọn; bấm tiêu đề cột để sắp xếp.
+  const [days, setDays] = useState<LeaderboardDays>(1)
+  const [sort, setSort] = useState<SortDir>(null)
+  const counts = useObjectCounts(days)
 
-  const members = (data ?? [])
+  const filtered = (data ?? [])
     .filter((m) => filter === 'all' || m.direct_roles.includes(filter) || (filter === 'qc2' && m.roles.includes('qc2')))
     .filter((m) => {
       const q = term.trim().toLowerCase()
       return !q || m.user.full_name.toLowerCase().includes(q) || m.user.username.toLowerCase().includes(q)
     })
+  const members = sortByObjects(filtered, (m) => m.user.id, counts, sort)
   const done = () => {
     setDialog(null)
     retry()
@@ -87,7 +95,7 @@ export default function MembersPage() {
           </>
         }
       />
-      <div className="mb-4">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <Segmented<Filter>
           value={filter}
           onChange={setFilter}
@@ -98,6 +106,10 @@ export default function MembersPage() {
             { value: 'qc2', label: 'QC2' },
           ]}
         />
+        <span className="flex items-center gap-2 text-sm text-[#6B6B6B]">
+          Object trong
+          <PeriodDropdown value={days} onChange={setDays} />
+        </span>
       </div>
       <Card bodyClassName="p-5">
         {isLoading && <Loading />}
@@ -113,12 +125,15 @@ export default function MembersPage() {
                 <Th>Vị trí</Th>
                 <Th>Trạng thái</Th>
                 <Th>Job đang giữ</Th>
+                <SortableTh dir={sort} onClick={() => setSort(nextSort(sort))}>
+                  Object · {periodLabel(days).toLowerCase()}
+                </SortableTh>
                 <Th className="w-[22%]">Sản lượng hôm nay</Th>
                 <Th />
               </tr>
             </thead>
             <tbody>
-              {members.length === 0 && <EmptyRow colSpan={9}>Không có nhân sự.</EmptyRow>}
+              {members.length === 0 && <EmptyRow colSpan={10}>Không có nhân sự.</EmptyRow>}
               {members.map((m) => (
                 <tr
                   key={m.user.id}
@@ -147,6 +162,15 @@ export default function MembersPage() {
                     <MemberStatusDot status={m.status} />
                   </Td>
                   <Td>{m.held.total}</Td>
+                  <Td className="font-semibold">
+                    {counts == null ? (
+                      <span className="font-normal text-[#A3A3A3]">…</span>
+                    ) : counts.has(m.user.id) ? (
+                      formatNumber(counts.get(m.user.id) ?? 0)
+                    ) : (
+                      <span className="font-normal text-[#A3A3A3]">—</span>
+                    )}
+                  </Td>
                   <Td>
                     <div className="text-sm">
                       {formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)}{' '}

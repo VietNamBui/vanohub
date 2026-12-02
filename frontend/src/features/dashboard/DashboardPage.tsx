@@ -1,41 +1,20 @@
-import {
-  BarChart10,
-  Calendar,
-  Check,
-  CheckCircle,
-  ChevronDown,
-  ChevronRight,
-  Clock,
-  Download01,
-  LineChartUp01,
-  Zap,
-} from '@untitledui/icons'
-import { useState, type ReactNode } from 'react'
-import { Button as AriaButton, ListBox, ListBoxItem, Popover, Select, SelectValue } from 'react-aria-components'
-import { Link, useNavigate } from 'react-router'
+import { BarChart10, Calendar, CheckCircle, Clock, Download01, LineChartUp01, Zap } from '@untitledui/icons'
+import { useState } from 'react'
 import { getErrorMessage } from '../../shared/api/errors'
 import { useRequest } from '../../shared/hooks/useRequest'
 import { useElementSize } from '../../shared/hooks/useElementSize'
 import { KpiBarChart, StackedBars, StepAreaChart } from '../../shared/ui/charts'
-import { dayMonth, elapsed, formatNumber, percent } from '../../shared/ui/format'
-import {
-  Badge,
-  Button,
-  Card,
-  Drawer,
-  ErrorBox,
-  Loading,
-  POPOVER_ANIM,
-  Progress,
-  Ring,
-} from '../../shared/ui/primitives'
+import { Dropdown } from '../../shared/ui/Dropdown'
+import { elapsed, formatNumber, percent } from '../../shared/ui/format'
+import { Badge, Button, Card, Drawer, ErrorBox, Loading, Progress } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
 import DataQueueBoard from './DataQueueBoard'
+import { LeaderboardCard } from './leaderboard'
 import AssignJobsDialog from '../data/dialogs/AssignJobsDialog'
 import type { Job } from '../jobs/types'
 import { listOrgMembers } from '../people/api'
 import { useProject } from '../projects/projectContext'
-import { getAnalysis, getDashboard, type Analysis, type Dashboard, type Metric, type TaskState } from './api'
+import { getAnalysis, getDashboard, type Analysis, type Dashboard, type Metric } from './api'
 
 const METRICS: { value: Metric; label: string }[] = [
   { value: 'output', label: 'Sản lượng' },
@@ -44,7 +23,7 @@ const METRICS: { value: Metric; label: string }[] = [
 ]
 const DAYS = [3, 7, 30]
 
-/** Dashboard PM: Job hoàn thành · Job quá hạn · Sản lượng hôm nay · Phân tích · Task cần xử lý · Data Queue. */
+/** Dashboard PM: Data Queue · Job hoàn thành · Job quá hạn · Sản lượng · Tốc độ · Phân tích · Bảng xếp hạng. */
 export default function DashboardPage() {
   const { projectId: orgId } = useProject()
   const { data, error, isLoading, retry } = useRequest(`dashboard:${orgId}`, () => getDashboard(orgId))
@@ -102,10 +81,10 @@ export default function DashboardPage() {
           </div>
           <AnalysisCard />
         </div>
-        {/* Task cần xử lý: cao đúng bằng cột trái (thẻ số liệu + Phân tích), danh sách dài thì cuộn bên trong. */}
-        <div className="relative min-h-105 xl:min-h-0">
-          <div className="xl:absolute xl:inset-0">
-            <TaskPanel tasks={data.tasks} />
+        {/* Bảng xếp hạng dạng cột: cao đúng bằng cột trái (thẻ số liệu + Phân tích). */}
+        <div className="relative xl:min-h-0">
+          <div className="h-full xl:absolute xl:inset-0">
+            <LeaderboardCard />
           </div>
         </div>
       </div>
@@ -167,66 +146,6 @@ function Tile({
       </span>
       <span className="mt-2.5 block truncate text-[28px] font-bold leading-tight">{value}</span>
     </button>
-  )
-}
-
-/**
- * Chọn nhanh trong tiêu đề thẻ (Chỉ số, Khoảng thời gian): nút dạng viên + danh sách bật xuống, có dấu ✓ ở mục đang chọn.
- * Dùng Select của react-aria nên đi được bằng bàn phím (↑ ↓ Enter, Esc để đóng).
- */
-function Dropdown<T extends string | number>({
-  value,
-  options,
-  onChange,
-  label,
-  icon,
-}: {
-  value: T
-  options: { value: T; label: string }[]
-  onChange: (v: T) => void
-  label: string
-  icon?: ReactNode
-}) {
-  return (
-    <Select aria-label={label} selectedKey={value} onSelectionChange={(key) => key != null && onChange(key as T)}>
-      <AriaButton
-        className={cx(
-          'inline-flex h-9 items-center gap-1.5 rounded-full border border-[#E3E2E3] bg-white pl-3 pr-2.5 text-sm text-[#141414] outline-none',
-          'transition-colors hover:bg-[#F7F7F7] focus-visible:ring-2 focus-visible:ring-[#1570EF] pressed:bg-[#F1F0F1]',
-          'in-data-open:border-[#1570EF] in-data-open:bg-[#EAF2FD] in-data-open:text-[#1570EF]',
-        )}>
-        {icon && <span className="text-[#6B6B6B] [&>svg]:size-4">{icon}</span>}
-        <SelectValue className="flex items-center font-semibold leading-5" />
-        <ChevronDown className="size-4 shrink-0 text-[#6B6B6B] transition-transform duration-200 in-data-open:rotate-180" />
-      </AriaButton>
-      <Popover
-        placement="bottom end"
-        offset={6}
-        className={cx(
-          'min-w-(--trigger-width) rounded-2xl border border-[#ECEBEC] bg-white p-1.5 shadow-lg outline-none',
-          POPOVER_ANIM,
-        )}>
-        <ListBox className="outline-none">
-          {options.map((o) => (
-            <ListBoxItem
-              key={o.value}
-              id={o.value}
-              textValue={o.label}
-              className={cx(
-                'flex cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-sm whitespace-nowrap text-[#141414] outline-none transition-colors',
-                'hover:bg-[#F7F7F7] focus:bg-[#F7F7F7] selected:bg-[#EAF2FD] selected:font-semibold selected:text-[#1570EF]',
-              )}>
-              {({ isSelected }) => (
-                <>
-                  <span className="flex-1">{o.label}</span>
-                  <Check className={cx('size-4 shrink-0', !isSelected && 'invisible')} />
-                </>
-              )}
-            </ListBoxItem>
-          ))}
-        </ListBox>
-      </Popover>
-    </Select>
   )
 }
 
@@ -370,75 +289,6 @@ function downloadCsv(data: Analysis) {
   a.download = `phan-tich-${data.metric}-${data.days}-ngay.csv`
   a.click()
   URL.revokeObjectURL(url)
-}
-
-const STATE_TONE: Record<TaskState, 'blue' | 'green' | 'pink' | 'orange'> = {
-  in_progress: 'blue',
-  done: 'green',
-  overdue: 'pink',
-  paused: 'orange',
-}
-
-/** Chiều cao một dòng task (px) — để tính số task vừa khung. */
-const TASK_ROW = 52
-
-function TaskPanel({ tasks }: { tasks: Dashboard['tasks'] }) {
-  const navigate = useNavigate()
-  const { projectId: orgId } = useProject()
-  // Không cuộn: chỉ hiện số task vừa đủ chiều cao còn trống, phần còn lại xem ở "Xem tất cả".
-  const [box, rect] = useElementSize<HTMLDivElement>()
-  const fit = rect ? Math.max(1, Math.floor(rect.h / TASK_ROW)) : tasks.length
-  const shown = tasks.slice(0, fit)
-  return (
-    <section className="flex h-full flex-col rounded-2xl border border-[#ECEBEC] bg-white p-5">
-      <h2 className="text-lg font-semibold">Task cần xử lý</h2>
-      <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-[#6B6B6B]">
-        {[
-          ['#1570EF', 'Đang làm'],
-          ['#17B26A', 'Hoàn thành'],
-          ['#C11574', 'Quá hạn'],
-          ['#F79009', 'Đang hoãn'],
-        ].map(([c, l]) => (
-          <span key={l} className="flex items-center gap-1">
-            <span className="size-1.5 rounded-full" style={{ background: c }} />
-            {l}
-          </span>
-        ))}
-      </div>
-      <div ref={box} className="mt-2 min-h-0 flex-1 overflow-hidden">
-        {tasks.length === 0 && <p className="py-8 text-center text-sm text-[#6B6B6B]">Không có task đang chạy.</p>}
-        {shown.map((task) => (
-          <button
-            key={task.id}
-            type="button"
-            onClick={() => navigate(`/projects/${orgId}/data/jobs?task=${task.id}`)}
-            style={{ height: TASK_ROW }}
-            className="flex w-full items-center gap-3 rounded-lg border-b border-[#ECEBEC] px-1 text-left transition-colors last:border-0 hover:bg-[#FAFAFA]">
-            <Ring value={percent(task.done, task.total)} tone={STATE_TONE[task.state]} size={20} />
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold">{task.name}</span>
-            <span className="shrink-0 text-xs text-[#6B6B6B]">
-              {task.done}/{task.total} job
-            </span>
-            <span
-              className={cx(
-                'flex shrink-0 items-center gap-1 text-xs',
-                task.state === 'overdue' ? 'text-[#C11574]' : 'text-[#6B6B6B]',
-              )}>
-              <Calendar className="size-3.5" />
-              {dayMonth(task.deadline)}
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-[#6B6B6B]" />
-          </button>
-        ))}
-      </div>
-      <Link
-        to={`/projects/${orgId}/data/tasks`}
-        className="group mt-2 flex items-center justify-center gap-1 rounded-xl border-t border-[#ECEBEC] pt-3 text-sm font-semibold text-[#1570EF]!">
-        Xem tất cả
-        <ChevronRight className="size-4 transition-transform group-hover:translate-x-0.5" />
-      </Link>
-    </section>
-  )
 }
 
 function DoneDrawer({ data, onClose }: { data: Dashboard; onClose: () => void }) {

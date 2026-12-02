@@ -47,6 +47,52 @@ class AnnoSpeedTests(TestCase):
         self.assertIsNone(anno_speed(ProjectFixture().project, timezone.now(), timezone.now()))
 
 
+class ObjectLeaderboardTests(TestCase):
+    """Bảng xếp hạng theo số object: đúng khoảng ngày, cùng object thì cùng hạng, chỉ PM xem được."""
+
+    def setUp(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.models import Role
+        from accounts.testing import ProjectFixture, make_user
+        from jobs.models import ObjectCountLog
+
+        self.f = f = ProjectFixture()
+        self.ann3 = make_user("P_ann3", Role.ANNOTATOR, project=f.project)
+        now = timezone.now()
+        # ann1: 10 object hôm nay. ann2: 6 object cách đây 2 ngày, hôm nay lưu lên 10 → hôm nay tính 4.
+        # ann3: chưa làm gì.
+        job1, job2 = f.job(annotator=f.ann1), f.job(annotator=f.ann2)
+        ObjectCountLog.objects.create(job=job1, annotator=f.ann1, counted_at=now, object_count=10)
+        ObjectCountLog.objects.create(job=job2, annotator=f.ann2, counted_at=now - timedelta(days=2), object_count=6)
+        ObjectCountLog.objects.create(job=job2, annotator=f.ann2, counted_at=now, object_count=10)
+
+    def _get(self, days, user=None):
+        return self.f.client(user or self.f.pm).get(self.f.url(f"dashboard/leaderboard/?days={days}"))
+
+    def test_today_ranks_by_objects(self):
+        r = self._get(1)
+        self.assertEqual(r.status_code, 200)
+        rows = [(x["rank"], x["user"]["id"], x["objects"]) for x in r.data["rows"]]
+        self.assertEqual(rows, [(1, self.f.ann1.id, 10), (2, self.f.ann2.id, 4), (3, self.ann3.id, 0)])
+        self.assertEqual(r.data["target"], self.f.project.kpi_annotation_target)
+
+    def test_three_days_include_older_work_and_share_rank(self):
+        r = self._get(3)
+        top = [(x["rank"], x["objects"]) for x in r.data["rows"][:2]]
+        self.assertEqual(top, [(1, 10), (1, 10)])  # ann1 = 10, ann2 = 6 + 4 → cùng hạng 1
+        self.assertEqual(r.data["rows"][2]["rank"], 3)
+        self.assertEqual(r.data["target"], self.f.project.kpi_annotation_target * 3)
+
+    def test_unknown_period_falls_back_to_today(self):
+        self.assertEqual(self._get(5).data["days"], 1)
+
+    def test_annotator_cannot_view(self):
+        self.assertEqual(self._get(1, user=self.f.ann1).status_code, 403)
+
+
 def _pos_3d(*, track_id=None, shape_id=None):
     pos = [0.0] * 16
     if track_id is not None:

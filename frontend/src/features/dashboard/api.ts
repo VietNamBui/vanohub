@@ -119,6 +119,31 @@ export interface PersonQuality {
 const p = (orgId: number, path: string) => `/projects/${orgId}/${path}`
 
 export const getDashboard = async (orgId: number) => (await apiClient.get<Dashboard>(p(orgId, 'dashboard/'))).data
+/** Khoảng tính bảng xếp hạng: hôm nay, 3 ngày, 7 ngày, 1 tháng (30 ngày) — tính cả hôm nay. */
+export type LeaderboardDays = 1 | 3 | 7 | 30
+
+export interface LeaderboardRow {
+  /** Bằng object thì cùng hạng (1, 1, 3…). */
+  rank: number
+  user: { id: number; username: string; full_name: string }
+  team: { id: number; name: string } | null
+  objects: number
+  /** % so với KPI Anno của khoảng (KPI / ngày × số ngày). */
+  percent: number | null
+}
+
+export interface Leaderboard {
+  days: LeaderboardDays
+  /** Ngày bắt đầu khoảng (YYYY-MM-DD). */
+  start: string
+  /** KPI một Anno trong cả khoảng. */
+  target: number
+  /** Mọi Anno của organization + người khác có object trong khoảng, nhiều object trước. */
+  rows: LeaderboardRow[]
+}
+
+export const getLeaderboard = async (orgId: number, days: LeaderboardDays) =>
+  (await apiClient.get<Leaderboard>(p(orgId, 'dashboard/leaderboard/'), { params: { days } })).data
 export const getAnalysis = async (orgId: number, metric: Metric, days: number) =>
   (await apiClient.get<Analysis>(p(orgId, 'dashboard/analysis/'), { params: { metric, days } })).data
 export const getQualityOverview = async (orgId: number, f: QualityFilters) =>

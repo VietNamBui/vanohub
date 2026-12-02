@@ -24,6 +24,9 @@ import {
   Td,
   Th,
 } from '../../../shared/ui/primitives'
+import type { LeaderboardDays } from '../../dashboard/api'
+import { PeriodDropdown, SortableTh } from '../../dashboard/leaderboard'
+import { nextSort, periodLabel, sortByObjects, useObjectCounts, type SortDir } from '../../dashboard/leaderboardData'
 import { useProject } from '../../projects/projectContext'
 import { createTeam, deleteTeam, listTeams, updateTeam } from '../../teams/api'
 import type { Team } from '../../teams/types'
@@ -35,7 +38,8 @@ import TeamEditDialog from '../TeamEditDialog'
 import type { OrgMember } from '../types'
 import { toast } from '../../../shared/ui/toast'
 
-/** Nhân sự › Team — mỗi team một tab; thành viên xếp hạng theo % KPI ngày ở vị trí chính. */
+/** Nhân sự › Team — mỗi team một tab; thành viên xếp hạng theo % KPI ngày ở vị trí chính,
+ * hoặc theo số object trong khoảng đang chọn khi bấm tiêu đề cột "Object". */
 export default function TeamBoardPage() {
   const { projectId: orgId, can } = useProject()
   const [params, setParams] = useSearchParams()
@@ -48,12 +52,16 @@ export default function TeamBoardPage() {
   const [memberDialog, setMemberDialog] = useState<{ kind: 'position' | 'remove'; member: OrgMember } | null>(null)
   const { run } = useAction()
   const canManage = can('manage_team')
+  const [days, setDays] = useState<LeaderboardDays>(1)
+  const [sort, setSort] = useState<SortDir>(null)
+  const counts = useObjectCounts(days)
 
   const list = teams.data ?? []
   const current = list.find((t) => String(t.id) === params.get('team')) ?? list[0]
-  const rows = (members.data ?? [])
+  const byKpi = (members.data ?? [])
     .filter((m) => current && m.team?.id === current.id)
     .sort((a, b) => b.kpi.percent - a.kpi.percent || a.user.full_name.localeCompare(b.user.full_name))
+  const rows = sortByObjects(byKpi, (m) => m.user.id, counts, sort)
 
   async function remove(team: Team) {
     if (!window.confirm(`Xoá team ${team.name}? Thành viên vẫn ở lại organization (không thuộc team nào).`)) return
@@ -95,7 +103,10 @@ export default function TeamBoardPage() {
         ) : (
           <span />
         )}
-        <span className="text-sm text-[#6B6B6B]">Xếp hạng theo % KPI ngày</span>
+        <span className="flex items-center gap-2 text-sm text-[#6B6B6B]">
+          {sort ? `Xếp hạng theo object · ${periodLabel(days).toLowerCase()}` : 'Xếp hạng theo % KPI ngày'}
+          <PeriodDropdown value={days} onChange={setDays} />
+        </span>
       </div>
       <Card bodyClassName="p-5">
         {(teams.isLoading || members.isLoading) && <Loading />}
@@ -113,13 +124,16 @@ export default function TeamBoardPage() {
                   <Th>Vị trí đang giữ</Th>
                   <Th>Trạng thái</Th>
                   <Th>Job đang giữ</Th>
+                  <SortableTh dir={sort} onClick={() => setSort(nextSort(sort))}>
+                    Object · {periodLabel(days).toLowerCase()}
+                  </SortableTh>
                   <Th className="w-[24%]">KPI 1 ngày</Th>
                   <Th className="w-12" />
                 </tr>
               </thead>
               <tbody>
                 {rows.length === 0 && (
-                  <EmptyRow colSpan={7}>Team chưa có thành viên. Gán team ở Nhân sự tổ chức → Đổi vị trí.</EmptyRow>
+                  <EmptyRow colSpan={8}>Team chưa có thành viên. Gán team ở Nhân sự tổ chức → Đổi vị trí.</EmptyRow>
                 )}
                 {rows.map((m, i) => (
                   <tr
@@ -137,6 +151,15 @@ export default function TeamBoardPage() {
                       <MemberStatusDot status={m.status} />
                     </Td>
                     <Td>{m.held.total}</Td>
+                    <Td className="font-semibold">
+                      {counts == null ? (
+                        <span className="font-normal text-[#A3A3A3]">…</span>
+                      ) : counts.has(m.user.id) ? (
+                        formatNumber(counts.get(m.user.id) ?? 0)
+                      ) : (
+                        <span className="font-normal text-[#A3A3A3]">—</span>
+                      )}
+                    </Td>
                     <Td>
                       <div className="text-sm">
                         {formatNumber(m.kpi.value)}/{formatNumber(m.kpi.target)} {m.kpi.unit} · {m.kpi.percent}%

@@ -146,6 +146,62 @@ class DashboardView(ProjectScopedViewMixin, APIView):
         )
 
 
+LEADERBOARD_DAYS = (1, 3, 7, 30)
+
+
+def object_leaderboard(project, days):
+    """Xếp hạng nhân sự theo số object làm được trong `days` ngày gần nhất (tính cả hôm nay).
+
+    Object = cách tính sản lượng Anno (phần tăng thêm mỗi lần lưu trên CVAT, xem jobs.submissions).
+    Gồm mọi Anno của organization (kể cả chưa làm object nào) + người khác có object trong khoảng.
+    Bằng object thì cùng hạng (1, 1, 3…); cùng hạng xếp theo tên.
+    """
+    from accounts.serializers import UserBriefSerializer
+    from teams.models import TeamMember
+
+    start = production.start_of_today() - timedelta(days=days - 1)
+    objects = {uid: out["anno"] for uid, out in production.output_between(project, start).items() if out["anno"]}
+    assignments = RoleAssignment.objects.filter(project=project).select_related("user")
+    users = {a.user_id: a.user for a in assignments if a.role == Role.ANNOTATOR or a.user_id in objects}
+    teams = {
+        m.user_id: {"id": m.team_id, "name": m.team.name}
+        for m in TeamMember.objects.filter(team__project=project, user_id__in=users).select_related("team")
+    }
+    target = project.kpi_annotation_target * days
+    ordered = sorted(users.values(), key=lambda u: (-objects.get(u.pk, 0), (u.get_full_name() or u.username).lower()))
+    rows, rank, previous = [], 0, None
+    for position, user in enumerate(ordered, start=1):
+        value = objects.get(user.pk, 0)
+        if value != previous:
+            rank, previous = position, value
+        rows.append(
+            {
+                "rank": rank,
+                "user": UserBriefSerializer(user).data,
+                "team": teams.get(user.pk),
+                "objects": value,
+                "percent": metrics.pct(value, target),
+            }
+        )
+    return {"days": days, "start": start.date().isoformat(), "target": target, "rows": rows}
+
+
+class ObjectLeaderboardView(ProjectScopedViewMixin, APIView):
+    """GET /api/projects/{id}/dashboard/leaderboard/?days=1|3|7|30 — bảng xếp hạng nhân sự theo số object.
+
+    Dùng ở Dashboard (bảng xếp hạng) và ở Nhân sự tổ chức / Team (sắp xếp theo object).
+    """
+
+    required_capabilities = {"*": [Cap.VIEW_DASHBOARD, Cap.MANAGE_TEAM]}
+
+    def get(self, request, project_id):
+        days = _days(request, default=1)
+        if days not in LEADERBOARD_DAYS:
+            days = 1
+        sync_if_stale(self.project, request.user)  # Anno vừa lưu trên CVAT → hạng cập nhật ngay
+        return Response(object_leaderboard(self.project, days))
+
+
 class DashboardAnalysisView(ProjectScopedViewMixin, APIView):
     """GET /api/projects/{id}/dashboard/analysis/?metric=output|errors|quality&days=3|7|30 — khối "Phân tích"."""
 
