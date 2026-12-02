@@ -201,10 +201,7 @@ export function SearchBox({ orgId, mine }: { orgId: number; mine?: boolean }) {
             )}
           </div>
           {history.length === 0 ? (
-            <p className="px-3 pb-2 pt-1 text-sm text-[#6B6B6B]">
-              Chưa có lịch sử. Gõ mã job (vd. J-123), tên task{mine ? '' : ' hoặc tên nhân sự'} để tìm — kết quả bạn mở
-              sẽ hiện ở đây.
-            </p>
+            <p className="px-3 pb-2 pt-1 text-sm text-[#6B6B6B]">Chưa có lịch sử</p>
           ) : (
             history.map((h) => (
               <div key={h.path} className="group flex items-center rounded-lg hover:bg-[#F7F7F7]">
