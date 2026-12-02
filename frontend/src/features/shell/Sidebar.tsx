@@ -153,6 +153,10 @@ const MENU: Group[] = [
   },
 ]
 
+/** Vị trí có thẻ KPI (thứ tự "nặng" → "nhẹ") và quyền tương ứng; khoá trùng tiền tố đường dẫn (anno/…, qc1/…). */
+const KPI_ORDER: KpiPosition[] = ['qc2', 'qc1', 'anno']
+const KPI_CAP: Record<KpiPosition, Capability> = { qc2: 'perform_audit', qc1: 'review_qc1', anno: 'annotate' }
+
 const allowed = (can: (cap: Capability) => boolean, cap?: Capability | Capability[]) =>
   !cap || (Array.isArray(cap) ? cap.some(can) : can(cap))
 
@@ -176,16 +180,16 @@ export default function Sidebar({
     .filter((g) => (g.items ? g.items.length > 0 : allowed(can, g.cap) && !(g.hideFor && can(g.hideFor))))
     // Nhiều Dashboard cá nhân (vd. vừa Anno vừa QC1) → ghi rõ "Dashboard Anno", "Dashboard QC1".
     .map((g, _, all) => (g.role && all.filter((x) => x.role).length > 1 ? { ...g, label: `${g.label} ${g.role}` } : g))
-  // Thẻ KPI hôm nay: vị trí "nặng" nhất mà người này làm (QC2 → QC1 → Anno); PM xem KPI ở Dashboard.
+  // Thẻ KPI hôm nay đi theo trang đang xem: trang Anno → KPI object, trang QC1 / QC2 → KPI job.
+  // Trang chung (Hướng dẫn, Cài đặt…) giữ vị trí vừa xem; chưa xem trang nào thì lấy vị trí "nặng" nhất
+  // (QC2 → QC1 → Anno). PM xem KPI ở Dashboard nên không có thẻ này.
+  const positions = KPI_ORDER.filter((p) => can(KPI_CAP[p]))
+  const fromRoute = positions.find((p) => sub === p || sub.startsWith(`${p}/`)) ?? null
+  const [lastKpi, setLastKpi] = useState<KpiPosition | null>(fromRoute)
+  if (fromRoute && fromRoute !== lastKpi) setLastKpi(fromRoute)
   const kpi: KpiPosition | null = can('view_dashboard')
     ? null
-    : can('perform_audit')
-      ? 'qc2'
-      : can('review_qc1')
-        ? 'qc1'
-        : can('annotate')
-          ? 'anno'
-          : null
+    : (fromRoute ?? (lastKpi && positions.includes(lastKpi) ? lastKpi : (positions[0] ?? null)))
   const activeGroup = groups.find((g) => g.items?.some((i) => sub === i.to || sub.startsWith(`${i.to}/`)))?.key
   // Chỉ mở một nhóm một lúc (mở nhóm khác thì nhóm đang mở tự đóng). undefined = mở nhóm chứa trang hiện tại.
   const [expanded, setExpanded] = useState<string | null | undefined>(undefined)
