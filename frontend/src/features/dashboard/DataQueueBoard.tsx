@@ -6,6 +6,7 @@ import { ErrorBox, Loading } from '../../shared/ui/primitives'
 import { cx } from '../../utils/cx'
 import { useProject } from '../projects/projectContext'
 import { BUCKET_LABEL, getPipeline, type PipelineBucket, type PipelineStage } from '../data/pipeline'
+import JobDrawer from '../data/dialogs/JobDrawer'
 import PipelineDrawer from './PipelineDrawer'
 
 interface StageMeta {
@@ -69,6 +70,8 @@ export default function DataQueueBoard() {
   const { projectId: orgId } = useProject()
   const { data, error, isLoading, retry } = useRequest(`pipeline:${orgId}`, () => getPipeline(orgId))
   const [open, setOpen] = useState<{ stage: StageMeta; bucket?: PipelineBucket } | null>(null)
+  // Job đang xem chi tiết (mở từ ngăn của một bước); đóng thì quay lại ngăn bước đó, đúng tab cũ.
+  const [jobId, setJobId] = useState<number | null>(null)
   const total = data
     ? STAGES.reduce((s, st) => s + data.pipeline[st.key as PipelineStage].total, 0) + data.pipeline.done
     : 0
@@ -111,13 +114,18 @@ export default function DataQueueBoard() {
           </button>
         </div>
       )}
-      {open && data && (
+      {jobId != null && <JobDrawer jobId={jobId} onClose={() => setJobId(null)} onChanged={retry} />}
+      {open && data && jobId == null && (
         <PipelineDrawer
           stage={open.stage.key}
           title={open.stage.title}
           sub={open.stage.sub}
           counts={open.stage.key === 'done' ? { total: data.pipeline.done } : data.pipeline[open.stage.key]}
           initialBucket={open.bucket}
+          onOpenJob={(id, bucket) => {
+            setOpen({ ...open, bucket })
+            setJobId(id)
+          }}
           onClose={() => setOpen(null)}
         />
       )}

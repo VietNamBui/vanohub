@@ -39,7 +39,7 @@ function Deadline({ job, done }: { job: Job; done: boolean }) {
   return <span className="text-xs text-[#6B6B6B]">Hạn {dayMonth(job.deadline)}</span>
 }
 
-function JobRow({ job, stage, orgId }: { job: Job; stage: PipelineStage | 'done'; orgId: number }) {
+function JobRow({ job, stage, onOpen }: { job: Job; stage: PipelineStage | 'done'; onOpen: () => void }) {
   const person = holder(job, stage)
   const tags: ReactNode[] = []
   if (job.rework_round > 0)
@@ -61,9 +61,10 @@ function JobRow({ job, stage, orgId }: { job: Job; stage: PipelineStage | 'done'
       </Badge>,
     )
   return (
-    <Link
-      to={`/projects/${orgId}/data/jobs?job=${job.id}`}
-      className="group block rounded-2xl border border-[#ECEBEC] px-4 py-3 text-[#141414]! transition-colors hover:border-[#B2CCFF] hover:bg-[#F5F8FF]">
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group block w-full rounded-2xl border border-[#ECEBEC] px-4 py-3 text-left text-[#141414] transition-colors hover:border-[#B2CCFF] hover:bg-[#F5F8FF]">
       <span className="flex items-center justify-between gap-3">
         <b className="shrink-0">{job.code}</b>
         <Deadline job={job} done={stage === 'done'} />
@@ -82,11 +83,19 @@ function JobRow({ job, stage, orgId }: { job: Job; stage: PipelineStage | 'done'
         <ChevronRight className="size-4 shrink-0 text-[#C4C4C4] group-hover:text-[#1570EF]" />
       </span>
       {tags.length > 0 && <span className="mt-2 flex flex-wrap gap-1.5">{tags}</span>}
-    </Link>
+    </button>
   )
 }
 
-function JobList({ stage, pipelineKey }: { stage: PipelineStage | 'done'; pipelineKey: string }) {
+function JobList({
+  stage,
+  pipelineKey,
+  onOpenJob,
+}: {
+  stage: PipelineStage | 'done'
+  pipelineKey: string
+  onOpenJob: (jobId: number) => void
+}) {
   const { projectId: orgId } = useProject()
   const { data, error, isLoading, retry } = useRequest(`pipeline-jobs:${orgId}:${pipelineKey}`, () =>
     listTaskJobs(orgId, { pipeline: pipelineKey, page_size: LIMIT }),
@@ -98,7 +107,7 @@ function JobList({ stage, pipelineKey }: { stage: PipelineStage | 'done'; pipeli
     <div className="space-y-2.5">
       {jobs.length === 0 && <p className="py-10 text-center text-sm text-[#6B6B6B]">Không có job nào ở đây.</p>}
       {jobs.map((job) => (
-        <JobRow key={job.id} job={job} stage={stage} orgId={orgId} />
+        <JobRow key={job.id} job={job} stage={stage} onOpen={() => onOpenJob(job.id)} />
       ))}
       {data.count > jobs.length && (
         <p className="pt-1 text-center text-xs text-[#6B6B6B]">
@@ -119,6 +128,7 @@ export default function PipelineDrawer({
   sub,
   counts,
   initialBucket,
+  onOpenJob,
   onClose,
 }: {
   stage: PipelineStage | 'done'
@@ -127,6 +137,8 @@ export default function PipelineDrawer({
   /** Số job từng ô (bước Hoàn thành: chỉ total). */
   counts: Partial<Record<PipelineBucket, number>> & { total: number }
   initialBucket?: PipelineBucket
+  /** Bấm một job: mở ngăn chi tiết job đó (kèm ô đang xem để quay lại đúng tab). */
+  onOpenJob: (jobId: number, bucket: PipelineBucket) => void
   onClose: () => void
 }) {
   const { projectId: orgId } = useProject()
@@ -173,7 +185,7 @@ export default function PipelineDrawer({
             />
           </div>
         )}
-        <JobList key={key} stage={stage} pipelineKey={key} />
+        <JobList key={key} stage={stage} pipelineKey={key} onOpenJob={(id) => onOpenJob(id, bucket)} />
       </div>
     </Drawer>
   )
