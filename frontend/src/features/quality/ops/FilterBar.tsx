@@ -53,12 +53,14 @@ function FilterSelect({
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-[11px] leading-4 text-[#6B6B6B]">{label}</span>
+          {/* Chỉ lấy chữ của mục đang chọn — mặc định SelectValue vẽ lại cả dòng trong danh sách (kèm dấu ✓). */}
           <SelectValue
             className={cx(
               'block truncate text-sm font-semibold leading-5',
               active ? 'text-[#1570EF]' : 'text-[#141414]',
-            )}
-          />
+            )}>
+            {({ selectedText }) => selectedText}
+          </SelectValue>
         </span>
         <ChevronDown className="size-4 shrink-0 text-[#6B6B6B] transition-transform duration-200 in-data-open:rotate-180" />
       </AriaButton>

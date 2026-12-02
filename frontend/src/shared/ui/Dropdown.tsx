@@ -30,7 +30,10 @@ export function Dropdown<T extends string | number>({
           'in-data-open:border-[#1570EF] in-data-open:bg-[#EAF2FD] in-data-open:text-[#1570EF]',
         )}>
         {icon && <span className="text-[#6B6B6B] [&>svg]:size-4">{icon}</span>}
-        <SelectValue className="flex items-center whitespace-nowrap font-semibold leading-5" />
+        {/* Chỉ lấy chữ của mục đang chọn — mặc định SelectValue vẽ lại cả dòng trong danh sách (kèm dấu ✓). */}
+        <SelectValue className="flex items-center whitespace-nowrap font-semibold leading-5">
+          {({ selectedText }) => selectedText}
+        </SelectValue>
         <ChevronDown className="size-4 shrink-0 text-[#6B6B6B] transition-transform duration-200 in-data-open:rotate-180" />
       </AriaButton>
       <Popover
