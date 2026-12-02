@@ -1,6 +1,8 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 
+from cvat_integration import guide_views
+
 from . import shell_views, views
 
 # Các route lồng trong dự án dùng tiền tố regex có project_id → view nhận kwargs["project_id"].
@@ -16,6 +18,23 @@ router.register(f"{P}/announcements", views.AnnouncementViewSet, basename="annou
 router.register(f"{P}/guidelines", views.GuidelineViewSet, basename="guideline")
 
 urlpatterns = [
+    # Guideline theo Project, đồng bộ annotation guide của CVAT (cvat_integration/guides.py).
+    path("projects/<int:project_id>/project-guides/", guide_views.ProjectGuideListView.as_view(), name="project-guides"),
+    path(
+        "projects/<int:project_id>/project-guides/<int:dataset_id>/",
+        guide_views.ProjectGuideDetailView.as_view(),
+        name="project-guide",
+    ),
+    path(
+        "projects/<int:project_id>/project-guides/<int:dataset_id>/files/",
+        guide_views.ProjectGuideFilesView.as_view(),
+        name="project-guide-files",
+    ),
+    path(
+        "projects/<int:project_id>/project-guides/<int:dataset_id>/files/<uuid:uuid>/",
+        guide_views.ProjectGuideFileView.as_view(),
+        name="project-guide-file",
+    ),
     path("projects/<int:project_id>/settings/", views.ProjectSettingsView.as_view(), name="project-settings"),
     path("projects/<int:project_id>/members/", views.ProjectMembersView.as_view(), name="project-members"),
     path(

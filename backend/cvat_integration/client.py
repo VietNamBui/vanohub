@@ -465,3 +465,69 @@ class CvatClient:
 
     def update_organization(self, org_id, **fields):
         return self._request("PATCH", f"organizations/{org_id}", json=fields)
+
+    # ---------------------------------------------------------------- guideline (annotation guide)
+
+    def get_guide(self, guide_id):
+        """Annotation guide của CVAT: {"id", "project_id", "task_id", "markdown", "updated_date", ...}."""
+        return self._get(f"guides/{guide_id}")
+
+    def create_project_guide(self, project_id, markdown=""):
+        """Tạo guide cho một CVAT project (mỗi project chỉ có một guide)."""
+        return self._request(
+            "POST", "guides", json={"project_id": project_id, "markdown": markdown}
+        )
+
+    def update_guide_markdown(self, guide_id, markdown):
+        """Đổi nội dung guide. CVAT tự xoá các asset không còn được nhắc trong markdown."""
+        return self._request("PATCH", f"guides/{guide_id}", json={"markdown": markdown})
+
+    def upload_guide_asset(self, guide_id, filename, content, content_type):
+        """Tải một file (ảnh / PDF) lên làm asset của guide → {"uuid", "filename", ...}."""
+        return self._request(
+            "POST",
+            "assets",
+            data={"guide_id": str(guide_id)},
+            files={"file": (filename, content, content_type)},
+            timeout=max(float(self.timeout), 60.0),
+        )
+
+    def download_guide_asset(self, asset_uuid, max_bytes):
+        """Nội dung một asset của guide: (bytes, content_type). Giới hạn dung lượng để không đọc file quá lớn."""
+        path = f"assets/{asset_uuid}"
+        url = f"{self.base_url}/api/{path}"
+        response: Any = None
+        try:
+            response = self.session.get(
+                url,
+                timeout=max(float(self.timeout), 60.0),
+                allow_redirects=False,
+                stream=True,
+            )
+            if response.status_code == 404:
+                raise CvatNotFoundError(f"Không tìm thấy trên CVAT: {path}")
+            if response.status_code in (401, 403):
+                raise CvatError("Tài khoản CVAT không có quyền đọc file guideline.")
+            if not response.ok or 300 <= response.status_code < 400:
+                raise CvatError(f"CVAT trả lỗi {response.status_code} cho {path}")
+            self._check_content_length(response, path, max_bytes)
+            chunks, total = [], 0
+            for chunk in response.iter_content(chunk_size=_STREAM_CHUNK_SIZE):
+                total += len(chunk)
+                if total > max_bytes:
+                    raise CvatError(
+                        f"File guideline vượt quá giới hạn dung lượng ({path})."
+                    )
+                chunks.append(chunk)
+            content_type = (
+                response.headers.get("Content-Type") or "application/octet-stream"
+            ).split(";")[0]
+            return b"".join(chunks), content_type
+        except requests.RequestException as exc:
+            logger.warning(
+                "CVAT asset download failed: %s (%s)", path, type(exc).__name__
+            )
+            raise CvatError("Không kết nối được tới máy chủ CVAT.") from exc
+        finally:
+            if response is not None:
+                response.close()
