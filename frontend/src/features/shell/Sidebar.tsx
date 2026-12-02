@@ -128,6 +128,7 @@ const MENU: Group[] = [
       { to: 'quality/overview', label: 'Tổng quan', cap: 'manage_audits' },
       { to: 'quality/people', label: 'Theo người', cap: 'manage_audits' },
       { to: 'quality/audits', label: 'Audit', cap: 'manage_audits' },
+      { to: 'quality/guidelines', label: 'Guidelines', cap: 'manage_quality_catalog' },
     ],
   },
   {

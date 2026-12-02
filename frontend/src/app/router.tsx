@@ -3,7 +3,7 @@ import { createBrowserRouter, Navigate } from 'react-router'
 import AnnoDashboardPage from '../features/anno/AnnoDashboardPage'
 import MyJobsPage from '../features/anno/MyJobsPage'
 import LoginPage from '../features/auth/LoginPage'
-import GuidelinesPage from '../features/guides/GuidelinesPage'
+import ProjectGuidesPage from '../features/guides/ProjectGuidesPage'
 import RequireAuth from '../features/auth/RequireAuth'
 import {
   AuditConfigPage,
@@ -78,6 +78,7 @@ export const router = createBrowserRouter([
           guarded('people/teams', 'manage_team', <TeamBoardPage />),
           guarded('quality/overview', ['manage_audits', 'view_dashboard'], <QualityOverviewPage />),
           guarded('quality/people', ['manage_audits', 'view_dashboard'], <QualityPeoplePage />),
+          guarded('quality/guidelines', 'manage_quality_catalog', <ProjectGuidesPage />),
           guarded('quality/audits', 'manage_audits', <AuditListPage />),
           guarded('quality/audits/:auditId', 'manage_audits', <AuditDetailPage />),
           guarded('qc2/strategy', 'manage_audits', <AuditStrategyPage />),
@@ -86,7 +87,7 @@ export const router = createBrowserRouter([
           guarded('qc2/audits/:auditId', 'perform_audit', <Qc2AuditPage />),
           guarded('qc1/dashboard', 'review_qc1', <Qc1DashboardPage />),
           guarded('qc1/queue', 'review_qc1', <Qc1QueuePage />),
-          guarded('guidelines', 'view_guidelines', <GuidelinesPage />),
+          guarded('guidelines', 'view_guidelines', <ProjectGuidesPage />),
           guarded('announcements', 'view_project', <AnnouncementsPage />),
           guarded('config/general', 'manage_settings', <GeneralPage />),
           guarded('config/kpi', 'manage_settings', <KpiPage />),
