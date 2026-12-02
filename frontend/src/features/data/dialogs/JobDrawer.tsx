@@ -14,6 +14,7 @@ import { StageBadge, StateBadge } from '../components'
 import { jobStage } from '../pipeline'
 import AssignJobsDialog, { type AssignPick } from './AssignJobsDialog'
 import { AssignQc2Dialog } from './QueueDialogs'
+import { IssueListModal } from '../../anno/components'
 
 /**
  * Chi tiết job (ngăn trượt bên phải): trạng thái CVAT, người phụ trách, hạn, lịch sử Anno → QC1 → QC2 → Delivery.
@@ -35,8 +36,11 @@ export default function JobDrawer({
   const [draftPeople, setDraftPeople] = useState<AssignPick | null>(null)
   const [draftQc2, setDraftQc2] = useState<UserBrief | null>(null)
   const [draftDeadline, setDraftDeadline] = useState<string | null>(null)
+  // Pop-up danh sách issue QC (frame, nội dung, người ghi) khi bấm dòng "Issue QC".
+  const [showIssues, setShowIssues] = useState(false)
   const { run, pending } = useAction()
 
+  const openIssues = (job?.issues ?? []).filter((i) => !i.resolved).length
   const editable = Boolean(job && can('manage_jobs') && !['approved', 'delivered'].includes(job.status))
   const people: AssignPick | null =
     draftPeople ?? (job ? { annotator: job.annotator, qc1_reviewer: job.qc1_reviewer } : null)
@@ -243,92 +247,21 @@ export default function JobDrawer({
                 </span>
               )}
             </Row>
-          </dl>
-          {job.fpy && (job.fpy.measured || job.fpy.first_qc1_result) && (
-            <div className="border-t border-[#ECEBEC] px-6 py-5">
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-lg font-bold">FPY vòng 0 (QC1)</h3>
-                {job.fpy.first_qc1_result && (
-                  <Badge tone={job.fpy.first_qc1_result === 'pass' ? 'green' : 'pink'}>
-                    {job.fpy.first_qc1_result === 'pass' ? 'Job Pass lần đầu' : 'Job Reject lần đầu'}
-                  </Badge>
-                )}
-              </div>
-              {job.fpy.measured ? (
-                <>
-                  <div className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                    <span className="text-xl font-bold text-[#141414]">
-                      {job.fpy.fpy != null ? `${String(job.fpy.fpy).replace('.', ',')}%` : '—'}
-                    </span>
-                    {job.fpy.edge_deviance != null && (
-                      <span className="rounded-full bg-[#FEF0C7] px-2 py-0.5 text-xs font-semibold text-[#B54708]">
-                        +{String(job.fpy.edge_deviance).replace('.', ',')}% Edge Deviance
-                      </span>
-                    )}
-                    <span className="text-xs text-[#6B6B6B]">
-                      {job.fpy.passed_tracks}/{job.fpy.denominator} track sạch
-                      {job.fpy.missing_tracks > 0 ? ` · ${job.fpy.missing_tracks} thiếu` : ''}
-                    </span>
-                  </div>
-                  <div className="mb-3 flex h-2 w-full overflow-hidden rounded-full bg-[#F1F0F1]">
-                    <div className="h-full bg-[#17B26A]" style={{ width: `${job.fpy.fpy ?? 0}%` }} />
-                    <div className="h-full bg-[#F79009]" style={{ width: `${job.fpy.edge_deviance ?? 0}%` }} />
-                    <div className="h-full bg-[#C11574]" style={{ width: `${job.fpy.fail_rate ?? 0}%` }} />
-                  </div>
-                  {(job.fpy.unmapped_issues > 0 || job.fpy.unlinked_owner_issues > 0) && (
-                    <p className="mb-3 text-xs text-[#B54708]">
-                      {job.fpy.unmapped_issues > 0 && `Có ${job.fpy.unmapped_issues} issue chưa neo vào track_id. `}
-                      {job.fpy.unlinked_owner_issues > 0 &&
-                        `Có ${job.fpy.unlinked_owner_issues} issue từ tài khoản CVAT chưa liên kết.`}
-                    </p>
-                  )}
-                  {job.fpy.tracks.length > 0 && (
-                    <div className="max-h-56 overflow-y-auto rounded-lg border border-[#ECEBEC]">
-                      <table className="w-full border-collapse text-left text-xs">
-                        <thead className="sticky top-0 bg-[#FAFAFA] text-[#6B6B6B]">
-                          <tr className="border-b border-[#ECEBEC]">
-                            <th className="px-3 py-2 font-medium">Track / Object</th>
-                            <th className="px-2 py-2 font-medium">Trạng thái</th>
-                            <th className="px-2 py-2 text-right font-medium">Frame sạch</th>
-                            <th className="px-3 py-2 text-right font-medium">FPY · Edge</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#F1F0F1]">
-                          {job.fpy.tracks.map((tr) => (
-                            <tr key={`${tr.kind}-${tr.object_id}`}>
-                              <td className="px-3 py-1.5 font-mono font-medium">
-                                {tr.kind === 'track' ? `Track #${tr.object_id}` : `Shape #${tr.object_id}`}
-                              </td>
-                              <td className="px-2 py-1.5">
-                                <Badge tone={tr.status === 'pass' ? 'green' : tr.status === 'edge' ? 'orange' : 'pink'}>
-                                  {tr.status === 'pass' ? 'Pass' : tr.status === 'edge' ? 'Edge' : 'Fail'}
-                                </Badge>
-                              </td>
-                              <td className="px-2 py-1.5 text-right font-mono text-[#525252]">
-                                {tr.pass_frames}/{tr.active_frames}f
-                              </td>
-                              <td className="px-3 py-1.5 text-right font-mono">
-                                <b>{tr.fpy != null ? `${String(tr.fpy).replace('.', ',')}%` : '—'}</b>
-                                {tr.edge_deviance != null && tr.edge_deviance > 0 && (
-                                  <span className="ml-1 text-[#B54708]">
-                                    +{String(tr.edge_deviance).replace('.', ',')}%
-                                  </span>
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </>
+            <Row label="Issue QC">
+              {(job.issues ?? []).length === 0 ? (
+                <span className="text-[#6B6B6B]">Không có issue</span>
               ) : (
-                <p className="text-xs text-[#6B6B6B]">
-                  Chưa có snapshot track vòng 0 (job được kiểm trước khi bật đo track FPY).
-                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowIssues(true)}
+                  className="flex items-center gap-2 rounded-full border border-[#FBCFE8] bg-[#FDF2FA] px-3 py-1 font-semibold text-[#C11574] transition-colors hover:bg-[#FCE7F6]">
+                  <AlertCircle className="size-4" />
+                  {job.issues?.length} issue
+                  {openIssues > 0 && <span className="font-normal">· {openIssues} chưa sửa</span>}
+                </button>
               )}
-            </div>
-          )}
+            </Row>
+          </dl>
           <div className="border-t border-[#ECEBEC] px-6 py-5">
             <h3 className="mb-4 text-lg font-bold">Lịch sử</h3>
             <Steps steps={job.steps} />
@@ -355,6 +288,14 @@ export default function JobDrawer({
             setDraftPeople(pick)
             setPicking(false)
           }}
+        />
+      )}
+      {showIssues && job && (
+        <IssueListModal
+          title={`Issue QC · ${job.code}`}
+          issues={job.issues ?? []}
+          cvatUrl={job.cvat_url}
+          onClose={() => setShowIssues(false)}
         />
       )}
     </Drawer>

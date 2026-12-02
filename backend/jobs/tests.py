@@ -395,3 +395,22 @@ class OpenCvatStartsJobTests(TestCase):
         step = next(s for s in ann.get(self.f.url(f"my/jobs/{job.id}/")).data["steps"] if s["state"] == "current")
         self.assertEqual((step["label"], step["sub"]), ("Anno", "Đang làm"))
         self.assertIsNotNone(step["at"])
+
+
+class JobDetailIssuesTests(TestCase):
+    """Ngăn chi tiết job (PM): danh sách issue QC kèm frame / nội dung, không gồm issue Auto QC."""
+
+    def test_detail_lists_qc_issues_without_auto_qc(self):
+        from accounts.testing import ProjectFixture
+        from jobs.models import CvatIssue
+
+        f = ProjectFixture()
+        job = f.job(status=JobStatus.REWORK, annotator=f.ann1)
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=501, frame=7, owner=f.qc1, message="Lệch lông mày", created_at=timezone.now()
+        )
+        CvatIssue.objects.create(
+            job=job, cvat_issue_id=502, frame=8, message="[AUTO-QC] ...", is_auto_qc=True, created_at=timezone.now()
+        )
+        issues = f.client(f.pm).get(f.url(f"jobs/{job.id}/")).data["issues"]
+        self.assertEqual([(i["id"], i["frame"], i["message"]) for i in issues], [(501, 7, "Lệch lông mày")])

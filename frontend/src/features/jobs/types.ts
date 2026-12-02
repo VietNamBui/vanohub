@@ -125,12 +125,23 @@ export interface JobFpyDetail {
   tracks: TrackFpyRow[]
 }
 
+/** Issue QC ghi trên CVAT vào job (không tính issue Auto QC và issue chính Anno tự ghi). */
+export interface JobIssue {
+  id: number
+  frame: number
+  message: string
+  resolved: boolean
+  created_at: string
+  by: string | null
+}
+
 export interface JobDetail extends Job {
   timeline: ActivityLog[]
   history: JobHistoryItem[]
   steps: JobStep[]
   errors: JobErrorBrief[]
   fpy?: JobFpyDetail
+  issues?: JobIssue[]
 }
 
 export interface JobFilters {

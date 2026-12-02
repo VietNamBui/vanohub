@@ -1,6 +1,6 @@
 import { apiClient } from '../../shared/api/client'
 import type { UserBrief } from '../../shared/api/types'
-import type { Job, JobDetail } from '../jobs/types'
+import type { Job, JobDetail, JobIssue } from '../jobs/types'
 
 /** Màn Anno tự tải lại ngầm sau chừng này (và khi quay lại tab) — sản lượng / số object đổi mỗi lần lưu trên CVAT. */
 export const ANNO_REFRESH_MS = 30_000
@@ -46,14 +46,7 @@ export interface LastReturn {
   issues: JobIssue[]
 }
 
-export interface JobIssue {
-  id: number
-  frame: number
-  message: string
-  resolved: boolean
-  created_at: string
-  by: string | null
-}
+export type { JobIssue } from '../jobs/types'
 
 export interface MyJobDetail extends JobDetail {
   bucket: JobBucket

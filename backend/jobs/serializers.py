@@ -161,9 +161,10 @@ class JobDetailSerializer(JobSerializer):
     # property Serializer.errors không bị che lúc chạy.
     errors = serializers.SerializerMethodField()  # type: ignore[assignment]  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]
     fpy = serializers.SerializerMethodField()
+    issues = serializers.SerializerMethodField()
 
     class Meta(JobSerializer.Meta):
-        fields = JobSerializer.Meta.fields + ["timeline", "history", "steps", "errors", "fpy"]
+        fields = JobSerializer.Meta.fields + ["timeline", "history", "steps", "errors", "fpy", "issues"]
         read_only_fields = fields
 
     def get_timeline(self, job):
@@ -180,6 +181,12 @@ class JobDetailSerializer(JobSerializer):
         from .history import job_steps
 
         return job_steps(job)
+
+    def get_issues(self, job):
+        """Issue QC ghi trên CVAT vào job (frame, nội dung, người ghi, đã sửa chưa) — như màn Anno."""
+        from .anno_views import job_issues  # import trễ: anno_views import serializers
+
+        return job_issues(job)
 
     def get_errors(self, job):
         errors = job.review_errors.select_related("category", "reported_by")
