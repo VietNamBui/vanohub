@@ -28,15 +28,21 @@ class AnnoSpeedTests(TestCase):
             {"job_id": 900, "user_id": 11, "ms": 30 * 60 * 1000},  # Anno làm 30 phút
             {"job_id": 900, "user_id": 12, "ms": 60 * 60 * 1000},
         ]  # QC1 mở job 1 giờ → không tính
-        response = mock.Mock(raise_for_status=lambda: None, json=lambda: {"data": rows})
+        response = mock.Mock(status_code=200, raise_for_status=lambda: None, json=lambda: {"data": rows})
+        session = mock.MagicMock()
+        session.__enter__.return_value = session
+        session.post.return_value = response
         with (
             override_settings(CLICKHOUSE_URL="http://ch"),
-            mock.patch("analytics.working_time.requests.post", return_value=response) as post,
+            mock.patch("analytics.working_time.requests.Session", return_value=session),
         ):
             speed = anno_speed(f.project, now.replace(hour=0, minute=0), now + timedelta(minutes=1))
         assert speed is not None
         self.assertEqual((speed["objects"], speed["hours"], speed["per_hour"]), (30, 0.5, 60.0))
-        self.assertEqual(post.call_args.kwargs["params"]["readonly"], "1")
+        self.assertFalse(session.trust_env)
+        self.assertFalse(session.post.call_args.kwargs["allow_redirects"])
+        self.assertEqual(session.post.call_args.kwargs["timeout"], 10)
+        self.assertEqual(session.post.call_args.kwargs["params"]["readonly"], "1")
 
     def test_no_clickhouse_returns_none(self):
         from django.utils import timezone
@@ -45,6 +51,91 @@ class AnnoSpeedTests(TestCase):
         from analytics.working_time import anno_speed
 
         self.assertIsNone(anno_speed(ProjectFixture().project, timezone.now(), timezone.now()))
+
+    def test_clickhouse_rejects_redirect_3xx(self):
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from analytics.working_time import _working_ms
+
+        now = timezone.now()
+        session = mock.MagicMock()
+        session.__enter__.return_value = session
+        session.post.return_value = mock.Mock(status_code=302, json=lambda: {"data": []})
+        with (
+            override_settings(CLICKHOUSE_URL="http://ch:8123", CLICKHOUSE_DB="cvat"),
+            mock.patch("analytics.working_time.requests.Session", return_value=session),
+        ):
+            res = _working_ms([900], now, now + timedelta(hours=1))
+        self.assertIsNone(res)
+        self.assertFalse(session.trust_env)
+        self.assertFalse(session.post.call_args.kwargs["allow_redirects"])
+
+    def test_clickhouse_rejects_invalid_db_and_url(self):
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from analytics.working_time import _working_ms, available
+
+        now = timezone.now()
+        for bad_db in ("cvat; DROP TABLE events", "1bad", "a" * 65, "cvat\n", ""):
+            with (
+                self.subTest(bad_db=bad_db),
+                override_settings(CLICKHOUSE_URL="http://ch:8123", CLICKHOUSE_DB=bad_db),
+                mock.patch("analytics.working_time.requests.Session") as session_cls,
+            ):
+                self.assertFalse(available())
+                self.assertIsNone(_working_ms([900], now, now + timedelta(hours=1)))
+                session_cls.assert_not_called()
+
+        for bad_url in (
+            "ftp://ch:8123",
+            "http://user:superpass@ch:8123",
+            "http://ch:99999",
+            "http://ch:0",
+            "http://ch?readonly=0",
+            "http://ch#frag",
+            "http://ch\r\n",
+        ):
+            with (
+                self.subTest(bad_url=bad_url),
+                override_settings(CLICKHOUSE_URL=bad_url, CLICKHOUSE_DB="cvat"),
+                mock.patch("analytics.working_time.requests.Session") as session_cls,
+            ):
+                self.assertFalse(available())
+                self.assertIsNone(_working_ms([900], now, now + timedelta(hours=1)))
+                session_cls.assert_not_called()
+
+    def test_clickhouse_request_exception_redacts_secrets_in_warning_log(self):
+        from datetime import timedelta
+        from unittest import mock
+
+        import requests
+        from django.test import override_settings
+        from django.utils import timezone
+
+        from analytics.working_time import _working_ms
+
+        now = timezone.now()
+        session = mock.MagicMock()
+        session.__enter__.return_value = session
+        session.post.side_effect = requests.ConnectionError("Failed password=ch_secret_pw Bearer tok_secret_12345")
+        with (
+            override_settings(CLICKHOUSE_URL="http://ch:8123", CLICKHOUSE_DB="cvat"),
+            mock.patch("analytics.working_time.requests.Session", return_value=session),
+            self.assertLogs("analytics.working_time", level="WARNING") as logs,
+        ):
+            self.assertIsNone(_working_ms([900], now, now + timedelta(hours=1)))
+        joined = "\n".join(logs.output)
+        self.assertNotIn("ch_secret_pw", joined)
+        self.assertNotIn("tok_secret_12345", joined)
+        self.assertIn("[REDACTED]", joined)
 
 
 class ObjectLeaderboardTests(TestCase):

@@ -52,6 +52,8 @@ class User(AbstractUser):
     last_seen_at = models.DateTimeField(null=True, blank=True)
     # Cài đặt › Thông báo của riêng người dùng: {"progress": bool, "email_digest": bool}.
     notify_prefs = models.JSONField(default=dict, blank=True)
+    # Tăng khi đổi mật khẩu, đăng xuất hoặc bị thu hồi quyền → vô hiệu mọi JWT cũ ngay lập tức.
+    token_version = models.PositiveIntegerField(default=1)
 
     if TYPE_CHECKING:
         id: int

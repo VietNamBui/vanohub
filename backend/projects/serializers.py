@@ -4,7 +4,8 @@ from rest_framework import serializers
 
 from accounts.models import Role, expand_roles
 from accounts.permissions import get_project_capabilities
-from accounts.serializers import UserBriefSerializer
+from accounts.serializers import ProjectScopedPrimaryKeyRelatedField, UserBriefSerializer
+from teams.models import Team
 
 from .models import ActivityLog, Announcement, Batch, Dataset, Delivery, Guideline, Project
 
@@ -223,6 +224,12 @@ class DatasetSerializer(ProjectScopedSerializer):
 class BatchSerializer(ProjectScopedSerializer):
     """ "Task" trên giao diện = một CVAT task. Tên đồng bộ từ CVAT; PM đặt deadline và team phụ trách."""
 
+    team = ProjectScopedPrimaryKeyRelatedField(
+        Team.objects.all(),
+        required=False,
+        allow_null=True,
+        does_not_exist="Team không thuộc organization này.",
+    )
     dataset_name = serializers.CharField(source="dataset.name", read_only=True)
     job_count = serializers.IntegerField(read_only=True)
     done_count = serializers.IntegerField(read_only=True)
@@ -284,6 +291,10 @@ class BatchSerializer(ProjectScopedSerializer):
 
 
 class DeliverySerializer(ProjectScopedSerializer):
+    batch = ProjectScopedPrimaryKeyRelatedField(
+        Batch.objects.all(),
+        does_not_exist="Batch không thuộc dự án này.",
+    )
     batch_name = serializers.CharField(source="batch.name", read_only=True)
     delivered_by = UserBriefSerializer(read_only=True)
     job_count = serializers.IntegerField(source="batch.jobs.count", read_only=True)
@@ -320,6 +331,12 @@ class ActivityLogSerializer(serializers.ModelSerializer):
 
 class AnnouncementSerializer(ProjectScopedSerializer):
     sender = UserBriefSerializer(read_only=True)
+    target_team = ProjectScopedPrimaryKeyRelatedField(
+        Team.objects.all(),
+        required=False,
+        allow_null=True,
+        does_not_exist="Team không thuộc dự án này.",
+    )
     target_team_name = serializers.CharField(source="target_team.name", read_only=True, default=None)
 
     class Meta:  # pyright: ignore[reportIncompatibleVariableOverride]  # DRF Meta is a config namespace, not a subtype

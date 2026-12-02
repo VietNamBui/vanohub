@@ -9,17 +9,22 @@ ClickHouse không cấu hình / lỗi → trả None (dashboard hiện "—"), k
 """
 
 import logging
+import re
 from collections import defaultdict
 from datetime import UTC
+from urllib.parse import urlparse
 
 import requests
 from django.conf import settings
 
+from config.settings import redact_secrets
 from jobs.models import Job
 
 from .production import output_between
 
 logger = logging.getLogger(__name__)
+
+_CLICKHOUSE_DB_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 
 QUERY = """
 SELECT job_id, user_id, sum(duration) AS ms
@@ -32,8 +37,50 @@ FORMAT JSON
 """
 
 
+def _validate_clickhouse_url(url: str) -> bool:
+    """Kiểm tra CLICKHOUSE_URL: chỉ chấp nhận http(s)://<host>[:port][/path], không chứa thông tin đăng nhập."""
+    raw_input = url or ""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_input):
+        logger.warning("ClickHouse: CLICKHOUSE_URL chứa ký tự điều khiển không hợp lệ.")
+        return False
+    raw = raw_input.strip()
+    if not raw:
+        return False
+    if any(ch.isspace() for ch in raw):
+        logger.warning("ClickHouse: CLICKHOUSE_URL chứa khoảng trắng không hợp lệ.")
+        return False
+    try:
+        parsed = urlparse(raw)
+        port = parsed.port
+    except ValueError:
+        logger.warning("ClickHouse: CLICKHOUSE_URL không hợp lệ.")
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        logger.warning("ClickHouse: CLICKHOUSE_URL không hợp lệ: cần dạng http(s)://<host>.")
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        logger.warning("ClickHouse: CLICKHOUSE_URL không được chứa thông tin đăng nhập trong URL.")
+        return False
+    if parsed.query or parsed.fragment or "?" in raw or "#" in raw:
+        logger.warning("ClickHouse: CLICKHOUSE_URL không được chứa query string hoặc fragment.")
+        return False
+    if port is not None and not (1 <= port <= 65535):
+        logger.warning("ClickHouse: CLICKHOUSE_URL có port ngoài phạm vi 1..65535.")
+        return False
+    return True
+
+
+def _validate_clickhouse_db(db: object) -> bool:
+    if not isinstance(db, str) or not _CLICKHOUSE_DB_RE.fullmatch(db):
+        logger.warning("ClickHouse: CLICKHOUSE_DB không hợp lệ.")
+        return False
+    return True
+
+
 def available():
-    return bool(settings.CLICKHOUSE_URL)
+    return _validate_clickhouse_url(getattr(settings, "CLICKHOUSE_URL", "")) and _validate_clickhouse_db(
+        getattr(settings, "CLICKHOUSE_DB", "")
+    )
 
 
 def _utc(dt):
@@ -42,26 +89,38 @@ def _utc(dt):
 
 def _working_ms(cvat_job_ids, start, end):
     """{(cvat_job_id, cvat_user_id): mili giây} hoặc None nếu không đọc được ClickHouse."""
+    raw_url = getattr(settings, "CLICKHOUSE_URL", "") or ""
+    db = getattr(settings, "CLICKHOUSE_DB", "")
+    if not (_validate_clickhouse_url(raw_url) and _validate_clickhouse_db(db)):
+        return None
+    url = raw_url.strip()
     if not cvat_job_ids:
         return {}
     params = {
-        "param_jobs": "[" + ",".join(str(i) for i in cvat_job_ids) + "]",
+        "param_jobs": "[" + ",".join(str(int(i)) for i in cvat_job_ids) + "]",
         "param_start": _utc(start),
         "param_end": _utc(end),
         "readonly": "1",  # chỉ đọc: ClickHouse từ chối mọi câu lệnh ghi
     }
     try:
-        response = requests.post(
-            settings.CLICKHOUSE_URL,
-            params=params,
-            timeout=10,
-            data=QUERY.format(db=settings.CLICKHOUSE_DB).encode("utf-8"),
-            auth=(settings.CLICKHOUSE_USER, settings.CLICKHOUSE_PASSWORD) if settings.CLICKHOUSE_USER else None,
-        )
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.post(
+                url,
+                params=params,
+                timeout=10,
+                allow_redirects=False,
+                data=QUERY.format(db=db).encode("utf-8"),
+                auth=(settings.CLICKHOUSE_USER, settings.CLICKHOUSE_PASSWORD) if settings.CLICKHOUSE_USER else None,
+            )
+        status_code = getattr(response, "status_code", None)
+        if isinstance(status_code, int) and not isinstance(status_code, bool) and 300 <= status_code < 400:
+            logger.warning("ClickHouse: từ chối chuyển hướng HTTP %s.", status_code)
+            return None
         response.raise_for_status()
         rows = response.json().get("data", [])
     except (requests.RequestException, ValueError) as exc:
-        logger.warning("ClickHouse: không đọc được giờ làm: %s", exc)
+        logger.warning("ClickHouse: không đọc được giờ làm: %s", redact_secrets(str(exc)))
         return None
     return {(int(r["job_id"]), int(r["user_id"])): int(r["ms"]) for r in rows if r.get("user_id") is not None}
 

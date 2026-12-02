@@ -20,6 +20,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.permissions import Cap, ProjectScopedViewMixin
+from accounts.serializers import ProjectScopedPrimaryKeyRelatedField
 from cvat_integration.fpy_snapshot import capture_first_qc1_snapshot
 from cvat_integration.sync import sync_if_stale
 from projects.models import ActivityLog
@@ -118,7 +119,10 @@ class Qc1JobDetailView(ProjectScopedViewMixin, APIView):
 
 
 class Qc1ErrorSerializer(serializers.Serializer):
-    category = serializers.PrimaryKeyRelatedField(queryset=ErrorCategory.objects.filter(is_active=True))
+    category = ProjectScopedPrimaryKeyRelatedField(
+        ErrorCategory.objects.filter(is_active=True),
+        does_not_exist="Danh mục lỗi không thuộc organization này.",
+    )
     location = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
     description = serializers.CharField(max_length=1000)
 

@@ -43,6 +43,21 @@ class TeamTests(TestCase):
     def test_qc2_only_cannot_manage_teams(self):
         self.assertEqual(self.f.client(self.f.qc2).get(self.f.url("teams/")).status_code, 403)
 
+    def test_transfer_to_team_oracle_equivalence_across_projects(self):
+        from projects.models import Project
+
+        other = Project.objects.create(name="ForeignTeamOrg")
+        foreign_team = Team.objects.create(project=other, name="ForeignTeam")
+        r_missing = self.pm.post(
+            self.f.url("teams/transfer/"), {"user": self.f.ann1.id, "to_team": 999999}, format="json"
+        )
+        r_foreign = self.pm.post(
+            self.f.url("teams/transfer/"), {"user": self.f.ann1.id, "to_team": foreign_team.id}, format="json"
+        )
+        self.assertEqual(r_missing.status_code, 400)
+        self.assertEqual(r_foreign.status_code, 400)
+        self.assertEqual(r_missing.data, r_foreign.data)
+
 
 class TeamDeleteTests(TestCase):
     def setUp(self):

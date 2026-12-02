@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from accounts.serializers import UserBriefSerializer
+from accounts.serializers import ProjectScopedPrimaryKeyRelatedField, UserBriefSerializer
 from jobs.models import Job
 
 from .models import Audit, AuditSample, ErrorCategory, ReviewError, Severity
@@ -199,7 +199,10 @@ class CreateAuditSerializer(serializers.Serializer):
 
 
 class ErrorInputSerializer(serializers.Serializer):
-    category = serializers.PrimaryKeyRelatedField(queryset=ErrorCategory.objects.filter(is_active=True))
+    category = ProjectScopedPrimaryKeyRelatedField(
+        ErrorCategory.objects.filter(is_active=True),
+        does_not_exist="Loại lỗi không thuộc dự án này.",
+    )
     severity = serializers.ChoiceField(choices=Severity.choices, required=False)
     location = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
     description = serializers.CharField(required=False, allow_blank=True, default="")

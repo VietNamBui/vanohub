@@ -2,21 +2,24 @@ from collections.abc import Iterable
 from typing import Protocol, cast
 
 from django.db import transaction
-from django.db.models import Count, Max, Prefetch, Q
+from django.db.models import Count, F, Max, Prefetch, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import NotFound, ValidationError
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from accounts import credentials
+from accounts.datetime_utils import parse_int_param
 from accounts.models import Role, RoleAssignment, User, expand_roles
 from accounts.pagination import StandardPagination
 from accounts.permissions import CAPABILITY_ROLES, Cap, ProjectScopedViewMixin
-from accounts.serializers import UserBriefSerializer
+from accounts.serializers import ProjectScopedPrimaryKeyRelatedField, UserBriefSerializer
 from accounts.validation import validated_dict
+from accounts.views import DynamicScopeRateMixin
 from cvat_integration.assignee import schedule_assignee_push
 from cvat_integration.client import CvatClient, CvatError, CvatNotFoundError, sanitize_cvat_gateway_error
 from cvat_integration.membership import ensure_org_members
@@ -85,9 +88,13 @@ class ProjectSettingsView(ProjectScopedViewMixin, APIView):
             from cvat_integration.client import CvatClient
 
             try:
-                CvatClient().update_organization(self.project.cvat_org_id, name=new_name)
+                with CvatClient() as client:
+                    client.update_organization(self.project.cvat_org_id, name=new_name)
             except CvatError as exc:
-                return Response({"detail": f"Không đổi được tên trên CVAT: {exc}"}, status=status.HTTP_502_BAD_GATEWAY)
+                return Response(
+                    {"detail": f"Không đổi được tên trên CVAT: {sanitize_cvat_gateway_error(exc)}"},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
         serializer.save()
         changed = {k: v for k, v in serializer.data.items() if before.get(k) != v}
         if changed:
@@ -115,7 +122,7 @@ class ProjectMembersView(ProjectScopedViewMixin, APIView):
         return Response(member_rows(self.project, role=request.query_params.get("role")))
 
     def post(self, request, project_id):
-        if request.data.get("user"):
+        if isinstance(request.data, dict) and request.data.get("user") is not None:
             return self._add_existing(request)
         serializer = CreateMemberSerializer(data=request.data, context={"project": self.project})
         serializer.is_valid(raise_exception=True)
@@ -144,7 +151,7 @@ class ProjectMembersView(ProjectScopedViewMixin, APIView):
                 target=user,
                 after={"roles": data["roles"], "team": team.name if team else None},
             )
-        return Response(
+        response = Response(
             {
                 "user": UserBriefSerializer(user).data,
                 "username": user.username,
@@ -154,6 +161,8 @@ class ProjectMembersView(ProjectScopedViewMixin, APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+        response["Cache-Control"] = "no-store"
+        return response
 
     def _add_existing(self, request):
         serializer = AddExistingMemberSerializer(data=request.data, context={"project": self.project})
@@ -183,6 +192,98 @@ class ProjectMembersView(ProjectScopedViewMixin, APIView):
         return Response(row, status=status.HTTP_201_CREATED)
 
 
+def _parse_user_pk(user_id):
+    try:
+        return parse_int_param(user_id, "user_id")
+    except ValidationError as exc:
+        raise NotFound("Người này không thuộc dự án.") from exc
+
+
+def _lock_member_work_and_user(project, user_id):
+    """Khoá theo thứ tự chuẩn AuditSample → Job → User trước khi cập nhật hoặc gỡ thành viên."""
+    parsed_user_id = _parse_user_pk(user_id)
+    list(
+        AuditSample.objects.select_for_update(of=("self",))
+        .filter(
+            audit__project=project,
+            auditor_id=parsed_user_id,
+            result=AuditSample.Result.PENDING,
+        )
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    list(
+        Job.objects.select_for_update(of=("self",))
+        .filter(project=project, status__in=OPEN_STATUSES)
+        .filter(Q(annotator_id=parsed_user_id) | Q(qc1_reviewer_id=parsed_user_id))
+        .order_by("id")
+        .values_list("id", flat=True)
+    )
+    user = User.objects.select_for_update(of=("self",)).filter(pk=parsed_user_id).first()
+    if user is None or not RoleAssignment.objects.filter(project=project, user=user).exists():
+        raise NotFound("Người này không thuộc dự án.")
+    return user
+
+
+def _validate_wanted_roles(current, raw_wanted):
+    wanted_list = [] if raw_wanted is None else raw_wanted
+    if not isinstance(wanted_list, list):
+        raise ValidationError({"roles": "Danh sách vị trí không hợp lệ."})
+    invalid = [str(r) for r in wanted_list if r not in GRANTABLE_ROLES]
+    if invalid:
+        raise ValidationError({"roles": f"Không gán được: {', '.join(invalid)}."})
+    wanted = set(wanted_list)
+    keep_pm = current & {Role.PROJECT_MANAGER}
+    if not wanted and not keep_pm:
+        raise ValidationError({"roles": "Chọn ít nhất một vị trí."})
+    return wanted, keep_pm
+
+
+def _apply_member_roles(project, user, actor, current, raw_wanted):
+    wanted, keep_pm = _validate_wanted_roles(current, raw_wanted)
+    removed = (current - keep_pm) - wanted
+    for role in sorted(removed):
+        reason = _role_removal_blocker(project, user, role)
+        if reason:
+            raise ValidationError({"roles": f"Không gỡ được {Role(role).label}: {reason}"})
+    if removed:
+        RoleAssignment.objects.filter(project=project, user=user, role__in=removed).delete()
+        User.objects.filter(pk=user.pk).update(token_version=F("token_version") + 1)
+    RoleAssignment.objects.bulk_create(
+        [
+            RoleAssignment(user=user, role=role, project=project, granted_by=actor)
+            for role in sorted(wanted - expand_roles(current))
+        ]
+    )
+
+
+def _apply_member_team(project, user, team_id):
+    team = None
+    if team_id is not None and team_id != "":
+        parsed_team = parse_int_param(team_id, "team")
+        team = Team.objects.select_for_update(of=("self",)).filter(pk=parsed_team, project=project).first()
+        if team is None:
+            raise ValidationError({"team": "Team không thuộc organization này."})
+    current_team = (
+        TeamMember.objects.select_for_update(of=("self",))
+        .filter(user=user, team__project=project)
+        .select_related("team")
+        .first()
+    )
+    if team and current_team and current_team.team_id != team.id:
+        # Chốt 2026-11-28: mỗi người một team; muốn sang team khác phải rời team hiện tại trước.
+        raise ValidationError(
+            {
+                "team": f"{user.get_full_name() or user.username} đang ở {current_team.team.name}. "
+                f"Gỡ khỏi {current_team.team.name} trước rồi mới thêm vào team khác."
+            }
+        )
+    if team is None:
+        TeamMember.objects.filter(user=user, team__project=project).delete()
+    elif not current_team:
+        TeamMember.objects.create(team=team, user=user)
+
+
 class ProjectMemberDetailView(ProjectScopedViewMixin, APIView):
     """PATCH  /api/projects/{id}/members/{user_id}/ {"roles": [...], "team": id|null} — "Đổi vị trí".
     DELETE /api/projects/{id}/members/{user_id}/ — xoá khỏi organization; job người đó đang giữ về "Chưa giao".
@@ -194,52 +295,15 @@ class ProjectMemberDetailView(ProjectScopedViewMixin, APIView):
 
     def patch(self, request, project_id, user_id):
         project = self.project
-        user = _project_member(project, user_id)
-        current = set(RoleAssignment.objects.filter(project=project, user=user).values_list("role", flat=True))
+        if not isinstance(request.data, dict):
+            raise ValidationError({"detail": "Dữ liệu yêu cầu không hợp lệ."})
         with transaction.atomic():
+            user = _lock_member_work_and_user(project, user_id)
+            current = set(RoleAssignment.objects.filter(project=project, user=user).values_list("role", flat=True))
             if "roles" in request.data:
-                wanted = request.data.get("roles") or []
-                invalid = [r for r in wanted if r not in GRANTABLE_ROLES]
-                if invalid:
-                    raise ValidationError({"roles": f"Không gán được: {', '.join(invalid)}."})
-                wanted = set(wanted)
-                keep_pm = current & {Role.PROJECT_MANAGER}
-                if not wanted and not keep_pm:
-                    raise ValidationError({"roles": "Chọn ít nhất một vị trí."})
-                removed = (current - keep_pm) - wanted
-                for role in removed:
-                    reason = _role_removal_blocker(project, user, role)
-                    if reason:
-                        raise ValidationError({"roles": f"Không gỡ được {Role(role).label}: {reason}"})
-                RoleAssignment.objects.filter(project=project, user=user, role__in=removed).delete()
-                RoleAssignment.objects.bulk_create(
-                    [
-                        RoleAssignment(user=user, role=role, project=project, granted_by=request.user)
-                        for role in wanted - current
-                    ]
-                )
+                _apply_member_roles(project, user, request.user, current, request.data.get("roles"))
             if "team" in request.data:
-                team_id = request.data.get("team")
-                team = None
-                if team_id:
-                    team = Team.objects.filter(pk=team_id, project=project).first()
-                    if team is None:
-                        raise ValidationError({"team": "Team không thuộc organization này."})
-                current_team = (
-                    TeamMember.objects.filter(user=user, team__project=project).select_related("team").first()
-                )
-                if team and current_team and current_team.team_id != team.id:
-                    # Chốt 2026-11-28: mỗi người một team; muốn sang team khác phải rời team hiện tại trước.
-                    raise ValidationError(
-                        {
-                            "team": f"{user.get_full_name() or user.username} đang ở {current_team.team.name}. "
-                            f"Gỡ khỏi {current_team.team.name} trước rồi mới thêm vào team khác."
-                        }
-                    )
-                if team is None:
-                    TeamMember.objects.filter(user=user, team__project=project).delete()
-                elif not current_team:
-                    TeamMember.objects.create(team=team, user=user)
+                _apply_member_team(project, user, request.data.get("team"))
             ActivityLog.record(
                 project=project,
                 actor=request.user,
@@ -252,15 +316,16 @@ class ProjectMemberDetailView(ProjectScopedViewMixin, APIView):
 
     def delete(self, request, project_id, user_id):
         project = self.project
-        user = _project_member(project, user_id)
-        if user.pk == request.user.pk:
-            raise ValidationError("Không tự xoá mình khỏi organization.")
-        if RoleAssignment.objects.filter(project=project, user=user, role=Role.PROJECT_MANAGER).exists():
-            raise ValidationError("Không xoá được Project Manager (quản lý trên CVAT organization).")
         with transaction.atomic():
+            user = _lock_member_work_and_user(project, user_id)
+            if user.pk == request.user.pk:
+                raise ValidationError("Không tự xoá mình khỏi organization.")
+            if RoleAssignment.objects.filter(project=project, user=user, role=Role.PROJECT_MANAGER).exists():
+                raise ValidationError("Không xoá được Project Manager (quản lý trên CVAT organization).")
             released = release_member_jobs(project, user)
             RoleAssignment.objects.filter(project=project, user=user).delete()
             TeamMember.objects.filter(user=user, team__project=project).delete()
+            User.objects.filter(pk=user.pk).update(token_version=F("token_version") + 1)
             ActivityLog.record(
                 project=project,
                 actor=request.user,
@@ -319,9 +384,17 @@ class RemindCvatLinkView(ProjectScopedViewMixin, APIView):
 USER_SEARCH_LIMIT = 500
 
 
+class UserSearchThrottle(DynamicScopeRateMixin, UserRateThrottle):
+    """Giới hạn tốc độ tìm kiếm tài khoản VanoHub theo người gọi."""
+
+    scope = "user_search"
+    default_rate = "60/minute"
+
+
 class UserSearchView(ProjectScopedViewMixin, APIView):
     """GET /api/projects/{id}/user-search/?q= — tìm tài khoản VanoHub (tên, tài khoản, email) chưa thuộc organization."""
 
+    throttle_classes = [UserSearchThrottle]
     required_capabilities = {"*": Cap.MANAGE_TEAM}
 
     def get(self, request, project_id):
@@ -357,19 +430,19 @@ class ProjectMemberRolesView(ProjectScopedViewMixin, APIView):
 
     def post(self, request, project_id, user_id):
         project = self.project
-        current = set(RoleAssignment.objects.filter(project=project, user_id=user_id).values_list("role", flat=True))
-        if not current:
-            raise NotFound("Người này không thuộc dự án.")
-        role = request.data.get("role")
+        role = request.data.get("role") if isinstance(request.data, dict) else None
         if role not in GRANTABLE_ROLES:
             raise ValidationError({"role": f"Không gán được vai trò này. Cho phép: {', '.join(GRANTABLE_ROLES)}."})
-        if role in expand_roles(current):
-            raise ValidationError({"role": "Người này đã có vai trò này."})
-        assignment = RoleAssignment.objects.create(project=project, user_id=user_id, role=role)
-        ActivityLog.record(
-            project=project, actor=request.user, action="member.add_role", target=assignment.user, after={"role": role}
-        )
-        return Response(_roles_payload(user_id, current | {role}), status=status.HTTP_201_CREATED)
+        with transaction.atomic():
+            user = _lock_member_work_and_user(project, user_id)
+            current = set(RoleAssignment.objects.filter(project=project, user=user).values_list("role", flat=True))
+            if role in expand_roles(current):
+                raise ValidationError({"role": "Người này đã có vai trò này."})
+            RoleAssignment.objects.create(project=project, user=user, role=role, granted_by=request.user)
+            ActivityLog.record(
+                project=project, actor=request.user, action="member.add_role", target=user, after={"role": role}
+            )
+        return Response(_roles_payload(user.pk, current | {role}), status=status.HTTP_201_CREATED)
 
 
 def _roles_payload(user_id, direct):
@@ -412,27 +485,27 @@ class ProjectMemberRoleDetailView(ProjectScopedViewMixin, APIView):
 
     def delete(self, request, project_id, user_id, role):
         project = self.project
-        assignments = RoleAssignment.objects.filter(project=project, user_id=user_id).select_related("user")
-        current = {a.role for a in assignments}
-        if not current:
-            raise NotFound("Người này không thuộc dự án.")
-        if role not in GRANTABLE_ROLES:
-            raise ValidationError("Không gỡ được vai trò này (PM lấy từ Owner / Maintainer của CVAT organization).")
-        if role not in current:
-            if role in expand_roles(current):
-                raise ValidationError("Vai trò này đi kèm vai trò PM — không gỡ riêng được.")
-            raise ValidationError("Người này không có vai trò này.")
-        if current == {role}:
-            raise ValidationError("Phải còn ít nhất một vai trò. Gán vai trò khác trước khi gỡ vai trò này.")
-        user = assignments[0].user
-        reason = _role_removal_blocker(project, user, role)
-        if reason:
-            raise ValidationError(reason)
-        assignments.filter(role=role).delete()
-        ActivityLog.record(
-            project=project, actor=request.user, action="member.remove_role", target=user, before={"role": role}
-        )
-        return Response(_roles_payload(user_id, current - {role}))
+        with transaction.atomic():
+            user = _lock_member_work_and_user(project, user_id)
+            assignments = RoleAssignment.objects.filter(project=project, user=user)
+            current = {a.role for a in assignments}
+            if role not in GRANTABLE_ROLES:
+                raise ValidationError("Không gỡ được vai trò này (PM lấy từ Owner / Maintainer của CVAT organization).")
+            if role not in current:
+                if role in expand_roles(current):
+                    raise ValidationError("Vai trò này đi kèm vai trò PM — không gỡ riêng được.")
+                raise ValidationError("Người này không có vai trò này.")
+            if current == {role}:
+                raise ValidationError("Phải còn ít nhất một vai trò. Gán vai trò khác trước khi gỡ vai trò này.")
+            reason = _role_removal_blocker(project, user, role)
+            if reason:
+                raise ValidationError(reason)
+            assignments.filter(role=role).delete()
+            User.objects.filter(pk=user.pk).update(token_version=F("token_version") + 1)
+            ActivityLog.record(
+                project=project, actor=request.user, action="member.remove_role", target=user, before={"role": role}
+            )
+        return Response(_roles_payload(user.pk, current - {role}))
 
 
 class AddExistingMemberSerializer(serializers.Serializer):
@@ -442,7 +515,12 @@ class AddExistingMemberSerializer(serializers.Serializer):
         allow_empty=False,
         error_messages={"empty": "Chọn ít nhất một vị trí."},
     )
-    team = serializers.PrimaryKeyRelatedField(queryset=Team.objects.all(), required=False, allow_null=True)
+    team = ProjectScopedPrimaryKeyRelatedField(
+        Team.objects.all(),
+        required=False,
+        allow_null=True,
+        does_not_exist="Team không thuộc organization này.",
+    )
 
     def validate_user(self, user):
         if RoleAssignment.objects.filter(project=self.context["project"], user=user).exists():
@@ -472,7 +550,12 @@ class CreateMemberSerializer(serializers.Serializer):
         allow_empty=False,
         error_messages={"empty": "Chọn ít nhất một vai trò."},
     )
-    team = serializers.PrimaryKeyRelatedField(queryset=Team.objects.all(), required=False, allow_null=True)
+    team = ProjectScopedPrimaryKeyRelatedField(
+        Team.objects.all(),
+        required=False,
+        allow_null=True,
+        does_not_exist="Team không thuộc organization này.",
+    )
 
     def validate_full_name(self, value):
         value = " ".join(value.split())
@@ -490,15 +573,27 @@ class CreateMemberSerializer(serializers.Serializer):
 
     def validate_team(self, team):
         if team and team.project_id != self.context["project"].id:
-            raise serializers.ValidationError("Team không thuộc dự án này.")
+            raise serializers.ValidationError("Team không thuộc organization này.")
         return team
 
 
 def _project_member(project, user_id):
-    user = User.objects.filter(pk=user_id, role_assignments__project=project).distinct().first()
+    parsed_user_id = _parse_user_pk(user_id)
+    user = User.objects.filter(pk=parsed_user_id, role_assignments__project=project).distinct().first()
     if user is None:
         raise NotFound("Người này không thuộc dự án.")
     return user
+
+
+def _ensure_credential_target_manageable(actor, project, target):
+    if actor.is_superuser:
+        return
+    if target.is_superuser or target.is_staff:
+        raise ValidationError("Không thao tác mật khẩu của tài khoản quản trị hệ thống.")
+    if target.role_assignments.filter(role=Role.PROJECT_MANAGER).exists():
+        raise ValidationError("Không thao tác mật khẩu của Project Manager.")
+    if target.role_assignments.exclude(project=project).exists():
+        raise ValidationError("Thành viên thuộc nhiều organization — liên hệ quản trị viên hệ thống.")
 
 
 class MemberCredentialView(ProjectScopedViewMixin, APIView):
@@ -513,12 +608,15 @@ class MemberCredentialView(ProjectScopedViewMixin, APIView):
 
     def get(self, request, project_id, user_id):
         user = _project_member(self.project, user_id)
+        _ensure_credential_target_manageable(request.user, self.project, user)
         encrypted = user.initial_password_encrypted
         password = credentials.decrypt(encrypted) if encrypted else None
         state = "initial" if password else ("unreadable" if encrypted else "changed")
         if password:
             ActivityLog.record(project=self.project, actor=request.user, action="member.view_password", target=user)
-        return Response({"username": user.username, "password": password, "status": state})
+        response = Response({"username": user.username, "password": password, "status": state})
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class MemberResetPasswordView(ProjectScopedViewMixin, APIView):
@@ -530,15 +628,21 @@ class MemberResetPasswordView(ProjectScopedViewMixin, APIView):
     required_capabilities = {"*": Cap.MANAGE_TEAM}
 
     def post(self, request, project_id, user_id):
-        user = _project_member(self.project, user_id)
-        if user.pk == request.user.pk:
-            raise ValidationError("Tự đổi mật khẩu của mình ở menu tài khoản.")
-        if user.role_assignments.filter(role=Role.PROJECT_MANAGER).exists():
-            raise ValidationError("Không cấp lại mật khẩu cho Project Manager.")
-        password = credentials.set_initial_password(user)
-        user.save(update_fields=["password", "initial_password_encrypted"])
-        ActivityLog.record(project=self.project, actor=request.user, action="member.reset_password", target=user)
-        return Response({"username": user.username, "password": password, "status": "initial"})
+        parsed_user_id = _parse_user_pk(user_id)
+        with transaction.atomic():
+            user = User.objects.select_for_update(of=("self",)).filter(pk=parsed_user_id).first()
+            if user is None or not RoleAssignment.objects.filter(project=self.project, user=user).exists():
+                raise NotFound("Người này không thuộc dự án.")
+            if user.pk == request.user.pk:
+                raise ValidationError("Tự đổi mật khẩu của mình ở menu tài khoản.")
+            _ensure_credential_target_manageable(request.user, self.project, user)
+            password = credentials.set_initial_password(user)
+            user.token_version += 1
+            user.save(update_fields=["password", "initial_password_encrypted", "token_version"])
+            ActivityLog.record(project=self.project, actor=request.user, action="member.reset_password", target=user)
+        response = Response({"username": user.username, "password": password, "status": "initial"})
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class PermissionMatrixView(ProjectScopedViewMixin, APIView):
@@ -613,7 +717,7 @@ class DatasetViewSet(
         try:
             return Response({"labels": dataset_labels(dataset)})
         except CvatError as exc:
-            return Response({"labels": [], "detail": str(exc)})
+            return Response({"labels": [], "detail": sanitize_cvat_gateway_error(exc)})
 
     @action(detail=True, methods=["post"])
     def lock(self, request, project_id, pk=None):
@@ -643,7 +747,7 @@ class ProjectCvatSyncView(ProjectScopedViewMixin, APIView):
                 self.project, request.user, count_objects=bool(request.data.get("count_objects"))
             )
         except CvatError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+            return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response(result)
 
 

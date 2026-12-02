@@ -26,16 +26,37 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env")
 
 
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_list(name: str, default: str = "") -> list[str]:
+    return [item.strip() for item in os.getenv(name, default).split(",") if item.strip()]
+
+
+_RUNNING_TESTS = (
+    "test" in sys.argv[1:2]
+    or "pytest" in os.path.basename(sys.argv[0])
+    or "pytest" in sys.modules
+    or "PYTEST_CURRENT_TEST" in os.environ
+)
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
 SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+CREDENTIAL_ENCRYPTION_KEYS = _env_list("CREDENTIAL_ENCRYPTION_KEYS")
+CREDENTIAL_LEGACY_SECRET_KEY_FALLBACK = _env_bool("CREDENTIAL_LEGACY_SECRET_KEY_FALLBACK", True)
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = os.getenv("DJANGO_DEBUG", "False").lower() == "true"
+DEBUG = _env_bool("DJANGO_DEBUG", False)
 
-ALLOWED_HOSTS: list[str] = []
+ALLOWED_HOSTS = _env_list("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1" if DEBUG else "")
 
 
 # Application definition
@@ -101,8 +122,36 @@ DATABASES = {
         "PASSWORD": os.environ["POSTGRES_PASSWORD"],
         "HOST": os.getenv("POSTGRES_HOST", "localhost"),
         "PORT": os.getenv("POSTGRES_PORT", "5432"),
+        "OPTIONS": {
+            "sslmode": os.getenv("POSTGRES_SSLMODE", "prefer"),
+        },
     }
 }
+
+
+# Cache
+# Dùng chung giữa nhiều worker Gunicorn cho DRF rate throttling (mặc định PostgreSQL DatabaseCache;
+# khi chạy test mặc định dùng locmem để các test không cần DB vẫn chạy độc lập).
+DJANGO_CACHE_BACKEND = os.getenv("DJANGO_CACHE_BACKEND", "locmem" if _RUNNING_TESTS else "db").strip().lower()
+DJANGO_CACHE_LOCATION = os.getenv("DJANGO_CACHE_LOCATION", "django_cache").strip() or "django_cache"
+
+CACHES: dict[str, dict[str, Any]]
+if DJANGO_CACHE_BACKEND == "locmem":
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": DJANGO_CACHE_LOCATION,
+        }
+    }
+elif DJANGO_CACHE_BACKEND in ("", "db"):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": DJANGO_CACHE_LOCATION,
+        }
+    }
+else:
+    raise ValueError(f"Unsupported DJANGO_CACHE_BACKEND={DJANGO_CACHE_BACKEND!r}; expected 'db' or 'locmem'.")
 
 
 # Password validation
@@ -140,33 +189,92 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = "static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 
-# Email
-# https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
-
-MAILERS: dict[str, Any] = {
-    "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
-    },
-}
+# Email (nhắc liên kết CVAT, thông báo cho PM). Django 6.1 cấu hình bằng MAILERS:
+# đặt EMAIL_HOST trong backend/.env → gửi qua SMTP; không đặt → console khi DEBUG=True,
+# hoặc SMTP backend mặc định khi DEBUG=False (tránh lỗi mail.E001 của check --deploy).
+MAILERS: dict[str, Any]
+if os.getenv("EMAIL_HOST"):
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+            "OPTIONS": {
+                "host": os.getenv("EMAIL_HOST"),
+                "port": int(os.getenv("EMAIL_PORT", "587")),
+                "username": os.getenv("EMAIL_HOST_USER", ""),
+                "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
+                "use_tls": os.getenv("EMAIL_USE_TLS", "1") == "1",
+            },
+        },
+    }
+elif os.getenv("DJANGO_EMAIL_BACKEND"):
+    MAILERS = {
+        "default": {
+            "BACKEND": os.environ["DJANGO_EMAIL_BACKEND"],
+        },
+    }
+elif not DEBUG:
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+        },
+    }
+else:
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.console.EmailBackend",
+        },
+    }
+DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "VanoHub <no-reply@vanohub.local>")
+# Địa chỉ giao diện VanoHub (đặt link trong email).
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
 
 AUTH_USER_MODEL = "accounts.User"
 
 
+# Security & HTTPS
+CSRF_TRUSTED_ORIGINS = _env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
+if _env_bool("DJANGO_SECURE_PROXY_SSL_HEADER", False):
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_SSL_REDIRECT = False if _RUNNING_TESTS else _env_bool("DJANGO_SECURE_SSL_REDIRECT", not DEBUG)
+SECURE_REDIRECT_EXEMPT = [r"^api/health/$"]
+SECURE_HSTS_SECONDS = int(os.getenv("DJANGO_SECURE_HSTS_SECONDS", "0" if DEBUG else "31536000"))
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS", not DEBUG)
+SECURE_HSTS_PRELOAD = _env_bool("DJANGO_SECURE_HSTS_PRELOAD", not DEBUG)
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+
+
 # Django REST Framework
 # - JWTAuthentication: frontend React gửi header "Authorization: Bearer <access token>".
-# - SessionAuthentication: để dùng được trang API có giao diện (browsable API) sau khi
-#   đăng nhập /admin/ — tiện khi học và kiểm thử thủ công.
+# - SessionAuthentication & BrowsableAPIRenderer chỉ bật khi DEBUG=True để kiểm thử cục bộ;
+#   production chỉ dùng JWT + JSONRenderer và bật rate throttling theo anon/user.
 # - Mặc định mọi API đều yêu cầu đăng nhập; API nào mở công khai phải tự khai báo.
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "accounts.authentication.JWTAuthenticationWithLastSeen",
-        "rest_framework.authentication.SessionAuthentication",
+        *(["rest_framework.authentication.SessionAuthentication"] if DEBUG else []),
     ],
     "DEFAULT_PERMISSION_CLASSES": [
         "rest_framework.permissions.IsAuthenticated",
     ],
+    "DEFAULT_RENDERER_CLASSES": [
+        "rest_framework.renderers.JSONRenderer",
+        *(["rest_framework.renderers.BrowsableAPIRenderer"] if DEBUG else []),
+    ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "rest_framework.throttling.AnonRateThrottle",
+        "rest_framework.throttling.UserRateThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": os.getenv("DJANGO_THROTTLE_ANON", "120/minute"),
+        "user": os.getenv("DJANGO_THROTTLE_USER", "2000/minute"),
+        "auth_login": os.getenv("DJANGO_THROTTLE_AUTH_LOGIN", "15/minute"),
+        "password_change": os.getenv("DJANGO_THROTTLE_PASSWORD_CHANGE", "10/minute"),
+        "user_search": os.getenv("DJANGO_THROTTLE_USER_SEARCH", "60/minute"),
+    },
     "EXCEPTION_HANDLER": "config.exceptions.vanohub_exception_handler",
 }
 
@@ -200,40 +308,24 @@ CVAT_ACCESS_TOKEN = os.getenv("CVAT_ACCESS_TOKEN", "")
 # Vd. CVAT_URL=http://127.0.0.1:8080 + CVAT_HOST_HEADER=localhost:8080. Để trống = không gửi.
 CVAT_HOST_HEADER = os.getenv("CVAT_HOST_HEADER", "")
 CVAT_USERNAME = os.getenv("CVAT_USERNAME", "")
+CVAT_PASSWORD = os.getenv("CVAT_PASSWORD", "")
+CVAT_REQUIRE_HTTPS = _env_bool("CVAT_REQUIRE_HTTPS", False)
+CVAT_MAX_RESPONSE_BYTES = int(os.getenv("CVAT_MAX_RESPONSE_BYTES", str(50 * 1024 * 1024)))
+CVAT_MAX_REQUEST_DURATION = float(os.getenv("CVAT_MAX_REQUEST_DURATION", "120"))
 
-# Email (nhắc liên kết CVAT, thông báo cho PM). Django 6.1 cấu hình bằng MAILERS (xem phía trên):
-# đặt EMAIL_HOST trong backend/.env → gửi qua SMTP; không đặt → in email ra console của backend.
-if os.getenv("EMAIL_HOST"):
-    MAILERS = {
-        "default": {
-            "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
-            "OPTIONS": {
-                "host": os.getenv("EMAIL_HOST"),
-                "port": int(os.getenv("EMAIL_PORT", "587")),
-                "username": os.getenv("EMAIL_HOST_USER", ""),
-                "password": os.getenv("EMAIL_HOST_PASSWORD", ""),
-                "use_tls": os.getenv("EMAIL_USE_TLS", "1") == "1",
-            },
-        },
-    }
-DEFAULT_FROM_EMAIL = os.getenv("DEFAULT_FROM_EMAIL", "VanoHub <no-reply@vanohub.local>")
-# Địa chỉ giao diện VanoHub (đặt link trong email).
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
-if "test" in sys.argv[1:2]:
+if _RUNNING_TESTS:
     CVAT_URL = ""  # test dùng CVAT giả; không bao giờ gọi / sửa CVAT thật
     AUTO_QC_URL = ""  # test không gọi tool Auto QC thật
     CLICKHOUSE_URL = ""  # test không đọc ClickHouse thật
     # Hash mật khẩu nhanh khi chạy test (mỗi test tạo nhiều user) — không dùng ngoài test.
     PASSWORD_HASHERS = ["django.contrib.auth.hashers.MD5PasswordHasher"]
-CVAT_PASSWORD = os.getenv("CVAT_PASSWORD", "")
 
 
 # CORS: cho phép frontend Vite (khác cổng) gọi API.
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
-    if origin.strip()
-]
+CORS_ALLOWED_ORIGINS = _env_list(
+    "CORS_ALLOWED_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173" if DEBUG else "",
+)
 
 # Logging: che giấu token / mật khẩu và gom log ngoại lệ API có cấu trúc (config.exceptions).
 _AUTH_HEADER_RE = re.compile(r'(?i)(authorization\s*[:=]\s*)(?:bearer|token|basic)\s+[^\s,;\]"\']+')
@@ -252,10 +344,15 @@ _SECRET_ATTRS = (
 
 
 def _iter_secret_literals() -> list[str]:
-    candidates = [globals().get(attr, "") for attr in _SECRET_ATTRS] + [
-        os.getenv("POSTGRES_PASSWORD", ""),
-        os.getenv("EMAIL_HOST_PASSWORD", ""),
-    ]
+    encryption_keys = [k for k in (globals().get("CREDENTIAL_ENCRYPTION_KEYS") or ()) if isinstance(k, str)]
+    candidates = (
+        [globals().get(attr, "") for attr in _SECRET_ATTRS]
+        + encryption_keys
+        + [
+            os.getenv("POSTGRES_PASSWORD", ""),
+            os.getenv("EMAIL_HOST_PASSWORD", ""),
+        ]
+    )
     return sorted({c for c in candidates if isinstance(c, str) and len(c) >= 6}, key=len, reverse=True)
 
 

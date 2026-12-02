@@ -241,3 +241,46 @@ class Qc2WorkScreenTests(TestCase):
         self.assertEqual([j["id"] for j in data["jobs"]], [self.job.id])
         self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/pass/"), {}, format="json")
         self.assertEqual(self.qc2.get(self.f.url("qc2/dashboard/")).data["kpi_today"]["value"], 1)
+
+
+class QualityErrorCategoryOracleTests(TestCase):
+    """Không phân biệt được ID ErrorCategory không tồn tại với ID thuộc organization khác (400 đồng nhất)."""
+
+    def setUp(self):
+        self.f = ProjectFixture("QOracle")
+        self.other = ProjectFixture("QOracleOther")
+        self.qc1 = self.f.client(self.f.qc1)
+        self.qc2 = self.f.client(self.f.qc2)
+
+    def test_qc2_reject_category_oracle_equivalence(self):
+        job = self.f.job(status=JobStatus.PENDING_QC2, frame_count=10)
+        sample = _sample(job, auditor=self.f.qc2)
+        r_missing = self.qc2.post(
+            self.f.url(f"audit-samples/{sample.id}/reject/"),
+            {"errors": [{"category": 999999, "description": "x"}]},
+            format="json",
+        )
+        r_foreign = self.qc2.post(
+            self.f.url(f"audit-samples/{sample.id}/reject/"),
+            {"errors": [{"category": self.other.category.id, "description": "x"}]},
+            format="json",
+        )
+        self.assertEqual(r_missing.status_code, 400)
+        self.assertEqual(r_foreign.status_code, 400)
+        self.assertEqual(r_missing.data, r_foreign.data)
+
+    def test_qc1_return_category_oracle_equivalence(self):
+        job = self.f.job(status=JobStatus.PENDING_QC1, frame_count=10)
+        r_missing = self.qc1.post(
+            self.f.url(f"qc1/jobs/{job.id}/return/"),
+            {"category": 999999, "description": "x"},
+            format="json",
+        )
+        r_foreign = self.qc1.post(
+            self.f.url(f"qc1/jobs/{job.id}/return/"),
+            {"category": self.other.category.id, "description": "x"},
+            format="json",
+        )
+        self.assertEqual(r_missing.status_code, 400)
+        self.assertEqual(r_foreign.status_code, 400)
+        self.assertEqual(r_missing.data, r_foreign.data)

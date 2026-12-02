@@ -16,32 +16,81 @@ import hmac
 import json
 import logging
 from datetime import timedelta
+from urllib.parse import urlparse
 
 import requests
 from django.conf import settings
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from config.settings import redact_secrets
 from jobs.models import STAGE_STATUSES, Job
 
-from .client import CvatError
+from .client import CvatError, sanitize_cvat_gateway_error
 
 logger = logging.getLogger(__name__)
 
 RUNNING, ISSUES, PASSED, SKIPPED, FAILED = "running", "issues", "passed", "skipped", "failed"
 
 
+def _is_redirect_status(response) -> int | None:
+    status_code = getattr(response, "status_code", None)
+    if isinstance(status_code, int) and not isinstance(status_code, bool) and 300 <= status_code < 400:
+        return status_code
+    return None
+
+
+def _validate_auto_qc_url(url: str) -> bool:
+    """Kiểm tra AUTO_QC_URL: chỉ chấp nhận http(s)://<host>[:port][/path], không chứa credentials/query/fragment."""
+    raw_input = url or ""
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_input):
+        logger.warning("AUTO_QC_URL không hợp lệ: chứa ký tự điều khiển.")
+        return False
+    raw = raw_input.strip()
+    if not raw:
+        return False
+    if any(ch.isspace() for ch in raw):
+        logger.warning("AUTO_QC_URL không hợp lệ: chứa khoảng trắng.")
+        return False
+    try:
+        parsed = urlparse(raw)
+        port = parsed.port
+    except ValueError:
+        logger.warning("AUTO_QC_URL không hợp lệ: không phân tích được URL.")
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        logger.warning("AUTO_QC_URL không hợp lệ: cần dạng http(s)://<host>.")
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        logger.warning("AUTO_QC_URL không hợp lệ: không được chứa thông tin đăng nhập trong URL.")
+        return False
+    if parsed.query or parsed.fragment or "?" in raw or "#" in raw:
+        logger.warning("AUTO_QC_URL không hợp lệ: không được chứa query string hoặc fragment.")
+        return False
+    if port is not None and not (1 <= port <= 65535):
+        logger.warning("AUTO_QC_URL không hợp lệ: port ngoài phạm vi 1..65535.")
+        return False
+    return True
+
+
 def available():
-    return bool(settings.AUTO_QC_URL)
+    return _validate_auto_qc_url(getattr(settings, "AUTO_QC_URL", ""))
 
 
 def _url(path):
-    return f"{settings.AUTO_QC_URL.rstrip('/')}{path}"
+    return f"{settings.AUTO_QC_URL.strip().rstrip('/')}{path}"
 
 
 def trigger(job, now=None):
     """Gửi job cho tool. True nếu tool nhận; False nếu tool không chạy / từ chối (nơi gọi cho job đi tiếp QC1)."""
     if not available() or not job.cvat_job_id:
+        return False
+    secret = getattr(settings, "AUTO_QC_SECRET", "")
+    if not secret and not settings.DEBUG:
+        logger.warning(
+            "Auto QC: từ chối gửi webhook không chữ ký (thiếu AUTO_QC_SECRET khi DEBUG=False) cho job %s.",
+            job.cvat_job_id,
+        )
         return False
     payload = {
         # Giống payload webhook "update:job" của CVAT để tool nhận (tool tự kiểm lại job đang annotation · completed).
@@ -52,14 +101,21 @@ def trigger(job, now=None):
     }
     body = json.dumps(payload).encode("utf-8")
     headers = {"Content-Type": "application/json"}
-    if settings.AUTO_QC_SECRET:
-        digest = hmac.new(settings.AUTO_QC_SECRET.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    if secret:
+        digest = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
         headers["X-Signature-256"] = f"sha256={digest}"
     try:
-        response = requests.post(_url("/webhook"), data=body, headers=headers, timeout=10, allow_redirects=False)
-        accepted = response.ok and response.json().get("accepted")
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.post(_url("/webhook"), data=body, headers=headers, timeout=10, allow_redirects=False)
+        redirect_status = _is_redirect_status(response)
+        if redirect_status is not None:
+            logger.warning("Auto QC: từ chối chuyển hướng HTTP %s cho job %s.", redirect_status, job.cvat_job_id)
+            accepted = False
+        else:
+            accepted = bool(response.ok and response.json().get("accepted"))
     except (requests.RequestException, ValueError) as exc:
-        logger.warning("Auto QC: không gửi được job %s: %s", job.cvat_job_id, exc)
+        logger.warning("Auto QC: không gửi được job %s: %s", job.cvat_job_id, redact_secrets(str(exc)))
         accepted = False
     if not accepted:
         return False
@@ -71,17 +127,25 @@ def trigger(job, now=None):
 
 
 def _tool_status(cvat_job_ids):
+    if not _validate_auto_qc_url(getattr(settings, "AUTO_QC_URL", "")):
+        return None
     try:
-        response = requests.get(
-            _url("/qc-api/status"),
-            params={"jobs": ",".join(map(str, cvat_job_ids))},
-            timeout=10,
-            allow_redirects=False,
-        )
+        with requests.Session() as session:
+            session.trust_env = False
+            response = session.get(
+                _url("/qc-api/status"),
+                params={"jobs": ",".join(map(str, cvat_job_ids))},
+                timeout=10,
+                allow_redirects=False,
+            )
+        redirect_status = _is_redirect_status(response)
+        if redirect_status is not None:
+            logger.warning("Auto QC: /qc-api/status bị chuyển hướng HTTP %s.", redirect_status)
+            return None
         response.raise_for_status()
         return response.json().get("jobs") or {}
     except (requests.RequestException, ValueError) as exc:
-        logger.warning("Auto QC: không đọc được trạng thái: %s", exc)
+        logger.warning("Auto QC: không đọc được trạng thái: %s", redact_secrets(str(exc)))
         return None
 
 
@@ -127,7 +191,7 @@ def poll(project, client, actor=None):
         try:  # issue [AUTO-QC] tool vừa ghi → hiện cho Anno ngay, không chờ lượt đồng bộ đầy đủ
             sync_issues(project, client)
         except CvatError as exc:
-            logger.warning("Auto QC: không đồng bộ được issue: %s", exc)
+            logger.warning("Auto QC: không đồng bộ được issue: %s", sanitize_cvat_gateway_error(exc))
     return finished
 
 
@@ -143,7 +207,7 @@ def _finish(job, outcome, client, actor, now):
                 client.update_job(job.cvat_job_id, state="rejected")
                 job.cvat_state = "rejected"
             except CvatError as exc:
-                logger.warning("Auto QC: không trả được job %s: %s", job.cvat_job_id, exc)
+                logger.warning("Auto QC: không trả được job %s: %s", job.cvat_job_id, sanitize_cvat_gateway_error(exc))
         else:
             job.cvat_state = "rejected"
         job.save()

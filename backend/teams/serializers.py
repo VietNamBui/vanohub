@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
 from accounts.models import User, expand_roles
-from accounts.serializers import UserBriefSerializer
+from accounts.serializers import ProjectScopedPrimaryKeyRelatedField, UserBriefSerializer
 
 from .models import Team, TeamMember
 
@@ -54,7 +54,10 @@ class MemberInputSerializer(serializers.Serializer):
 
 class TransferSerializer(serializers.Serializer):
     user = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
-    to_team = serializers.PrimaryKeyRelatedField(queryset=Team.objects.all())
+    to_team = ProjectScopedPrimaryKeyRelatedField(
+        Team.objects.all(),
+        does_not_exist="Team đích không thuộc dự án này.",
+    )
 
     def validate_to_team(self, team):
         if team.project_id != self.context["project"].id:

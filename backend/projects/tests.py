@@ -984,10 +984,13 @@ class AutoQcTests(_LinkedOrgFixture, TestCase):
     """Auto QC 2D: chỉ hỗ trợ Anno — job bật Auto QC chưa giao QC1 khi nộp, có lỗi / cảnh báo thì trả lại Anno
     (không tính rework), sạch thì giao QC1."""
 
-    sent: tuple[str, Any]  # (url, headers) captured by the patched requests.post
+    sent: tuple[str, Any]  # (url, headers) captured by the patched Session.post
+    sessions: list[Any]
 
     def setUp(self):
         super().setUp()
+        from unittest import mock
+
         from django.test import override_settings
 
         self._settings = override_settings(AUTO_QC_URL="http://autoqc", AUTO_QC_SECRET="s", AUTO_QC_TIMEOUT_MINUTES=10)
@@ -995,21 +998,39 @@ class AutoQcTests(_LinkedOrgFixture, TestCase):
         self.addCleanup(self._settings.disable)
         self.job = self.f.job(status=JobStatus.ANNOTATING, cvat_job_id=701, annotator=self.f.ann1, auto_qc_enabled=True)
         self.tool = {"accepted": True, "status": {}}
-        from unittest import mock
+        self.sessions = []
+        test_case = self
 
-        def post(url, data=None, headers=None, timeout=None, allow_redirects=None):
-            assert allow_redirects is False
-            self.sent = (url, headers)
-            return mock.Mock(ok=True, json=lambda: {"accepted": self.tool["accepted"]})
+        class FakeSession:
+            def __init__(self):
+                self.trust_env = True
 
-        def get(url, params=None, timeout=None, allow_redirects=None):
-            assert allow_redirects is False
-            response = mock.Mock()
-            response.raise_for_status = lambda: None
-            response.json = lambda: {"jobs": self.tool["status"]}
-            return response
+            def __enter__(self):
+                return self
 
-        patcher = mock.patch.multiple("cvat_integration.auto_qc.requests", post=post, get=get)
+            def __exit__(self, exc_type, exc, tb):
+                return False
+
+            def post(self, url, data=None, headers=None, timeout=None, allow_redirects=None, **_kwargs):
+                assert self.trust_env is False
+                assert allow_redirects is False
+                test_case.sent = (url, headers)
+                return mock.Mock(status_code=200, ok=True, json=lambda: {"accepted": test_case.tool["accepted"]})
+
+            def get(self, url, params=None, timeout=None, allow_redirects=None, **_kwargs):
+                assert self.trust_env is False
+                assert allow_redirects is False
+                response = mock.Mock(status_code=200)
+                response.raise_for_status = lambda: None
+                response.json = lambda: {"jobs": test_case.tool["status"]}
+                return response
+
+        def make_session():
+            sess = FakeSession()
+            test_case.sessions.append(sess)
+            return sess
+
+        patcher = mock.patch("cvat_integration.auto_qc.requests.Session", side_effect=make_session)
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1039,6 +1060,8 @@ class AutoQcTests(_LinkedOrgFixture, TestCase):
         self.assertNotIn((701, {"stage": "validation", "state": "new"}), self.cvat.pushed)
         self.assertTrue(self.sent[0].endswith("/webhook"))
         self.assertTrue(self.sent[1]["X-Signature-256"].startswith("sha256="))
+        self.assertTrue(self.sessions)
+        self.assertTrue(all(s.trust_env is False for s in self.sessions))
 
     def test_errors_go_back_to_anno_without_rework(self):
         self._sync("completed")
@@ -1206,3 +1229,236 @@ class MyCvatSyncTests(TestCase):
         job.refresh_from_db()
         self.assertEqual(job.status, JobStatus.PENDING_QC1)
         self.assertEqual(job.object_count, 12)
+
+
+class ProjectSecurityHardeningTests(TestCase):
+    """Kiểm tra thu hồi token, quản lý credential, Cache-Control, throttle user-search, CVAT error và chống oracle."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.f = ProjectFixture("Sec")
+        self.pm = self.f.client(self.f.pm)
+
+    def _jwt_pair(self, user, password="pw"):
+        client = APIClient()
+        res = client.post(
+            reverse("token_obtain_pair"), {"username": user.username, "password": password}, format="json"
+        )
+        self.assertEqual(res.status_code, 200, res.data)
+        return res.data["access"], res.data["refresh"]
+
+    def _assert_revoked(self, access, refresh):
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
+        self.assertEqual(c.get(reverse("me")).status_code, 401)
+        c.credentials()
+        self.assertEqual(c.post(reverse("token_refresh"), {"refresh": refresh}, format="json").status_code, 401)
+
+    def test_cache_control_no_store_on_credential_create_and_reset(self):
+        created = self.pm.post(
+            self.f.url("members/"),
+            {"full_name": "Lê Thị Bảo Mật", "roles": ["annotator"]},
+            format="json",
+        )
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertEqual(created.headers.get("Cache-Control"), "no-store")
+
+        uid = created.data["user"]["id"]
+        cred = self.pm.get(self.f.url(f"members/{uid}/credential/"))
+        self.assertEqual(cred.status_code, 200)
+        self.assertEqual(cred.headers.get("Cache-Control"), "no-store")
+
+        reset = self.pm.post(self.f.url(f"members/{uid}/reset-password/"))
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(reset.headers.get("Cache-Control"), "no-store")
+
+    def test_credential_target_manageability_blocks_privileged_and_multiorg_users(self):
+        from accounts.testing import make_user
+
+        other_project = Project.objects.create(name="OtherOrg")
+        su_target = User.objects.create_superuser("su_target", "su@x.local", "pw")
+        RoleAssignment.objects.create(user=su_target, role=Role.ANNOTATOR, project=self.f.project)
+
+        staff_target = User.objects.create_user("staff_target", password="pw", is_staff=True)
+        RoleAssignment.objects.create(user=staff_target, role=Role.ANNOTATOR, project=self.f.project)
+
+        multi_target = make_user("multi_target", Role.ANNOTATOR, project=self.f.project)
+        RoleAssignment.objects.create(user=multi_target, role=Role.ANNOTATOR, project=other_project)
+
+        for target in (su_target, staff_target, self.f.pm, multi_target):
+            self.assertEqual(self.pm.get(self.f.url(f"members/{target.id}/credential/")).status_code, 400)
+            self.assertEqual(self.pm.post(self.f.url(f"members/{target.id}/reset-password/")).status_code, 400)
+
+        # Superuser actor có thể thao tác credential thành viên đa org / staff (không phải chính mình).
+        su_actor = User.objects.create_superuser("su_actor", "sua@x.local", "pw")
+        RoleAssignment.objects.create(user=su_actor, role=Role.PROJECT_MANAGER, project=self.f.project)
+        su_client = self.f.client(su_actor)
+        self.assertEqual(su_client.get(self.f.url(f"members/{multi_target.id}/credential/")).status_code, 200)
+        self.assertEqual(su_client.post(self.f.url(f"members/{multi_target.id}/reset-password/")).status_code, 200)
+
+    def test_reset_password_and_member_or_role_removal_revoke_target_tokens(self):
+        access, refresh = self._jwt_pair(self.f.ann1)
+        res_reset = self.pm.post(self.f.url(f"members/{self.f.ann1.id}/reset-password/"))
+        self.assertEqual(res_reset.status_code, 200)
+        self._assert_revoked(access, refresh)
+
+        # Role removal via DELETE /members/{id}/roles/{role}/
+        RoleAssignment.objects.create(user=self.f.ann1, role=Role.QC1, project=self.f.project)
+        access2, refresh2 = self._jwt_pair(self.f.ann1, password=res_reset.data["password"])
+        self.assertEqual(self.pm.delete(self.f.url(f"members/{self.f.ann1.id}/roles/qc1/")).status_code, 200)
+        self._assert_revoked(access2, refresh2)
+
+        # Adding role via PATCH without removing keeps tokens; removing via PATCH revokes tokens.
+        access3, refresh3 = self._jwt_pair(self.f.ann1, password=res_reset.data["password"])
+        patch_add = self.pm.patch(
+            self.f.url(f"members/{self.f.ann1.id}/"), {"roles": ["annotator", "qc1"]}, format="json"
+        )
+        self.assertEqual(patch_add.status_code, 200)
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f"Bearer {access3}")
+        self.assertEqual(c.get(reverse("me")).status_code, 200)
+
+        patch_rem = self.pm.patch(self.f.url(f"members/{self.f.ann1.id}/"), {"roles": ["annotator"]}, format="json")
+        self.assertEqual(patch_rem.status_code, 200)
+        self._assert_revoked(access3, refresh3)
+
+        # Member removal via DELETE /members/{id}/
+        access4, refresh4 = self._jwt_pair(self.f.ann1, password=res_reset.data["password"])
+        self.assertEqual(self.pm.delete(self.f.url(f"members/{self.f.ann1.id}/")).status_code, 200)
+        self._assert_revoked(access4, refresh4)
+
+    def test_user_search_throttling_returns_429(self):
+        from django.conf import settings
+        from django.test import override_settings
+
+        with override_settings(
+            REST_FRAMEWORK={
+                **settings.REST_FRAMEWORK,
+                "DEFAULT_THROTTLE_RATES": {
+                    **settings.REST_FRAMEWORK.get("DEFAULT_THROTTLE_RATES", {}),
+                    "user_search": "2/minute",
+                },
+            }
+        ):
+            for _ in range(2):
+                self.assertEqual(self.pm.get(self.f.url("user-search/?q=ann")).status_code, 200)
+            self.assertEqual(self.pm.get(self.f.url("user-search/?q=ann")).status_code, 429)
+
+    def test_cvat_gateway_errors_are_sanitized_across_project_views(self):
+        from unittest.mock import MagicMock, patch
+
+        from cvat_integration.client import CvatError
+
+        self.f.project.cvat_org_id = 77
+        self.f.project.save(update_fields=["cvat_org_id"])
+        self.f.dataset.cvat_project_id = 99
+        self.f.dataset.save(update_fields=["cvat_project_id"])
+        leak = CvatError("Cannot reach http://10.99.0.5:8080/api/v1 token=topsecret999")
+        fake_client = MagicMock()
+        fake_client.__enter__.return_value = fake_client
+        fake_client.update_organization.side_effect = leak
+
+        with patch("cvat_integration.client.CvatClient", return_value=fake_client):
+            r1 = self.pm.patch(self.f.url("settings/"), {"name": "NewOrg"}, format="json")
+        self.assertEqual(r1.status_code, 502)
+        self.assertNotIn("10.99.0.5", r1.data["detail"])
+        self.assertNotIn("topsecret999", r1.data["detail"])
+
+        with patch("projects.views.dataset_labels", side_effect=leak):
+            r2 = self.pm.get(self.f.url(f"datasets/{self.f.dataset.id}/labels/"))
+        self.assertEqual(r2.status_code, 200)
+        self.assertNotIn("10.99.0.5", r2.data["detail"])
+        self.assertNotIn("topsecret999", r2.data["detail"])
+
+        with patch("projects.views.sync_organization", side_effect=leak):
+            r3 = self.pm.post(self.f.url("cvat-sync/"), {}, format="json")
+        self.assertEqual(r3.status_code, 502)
+        self.assertNotIn("10.99.0.5", r3.data["detail"])
+        self.assertNotIn("topsecret999", r3.data["detail"])
+
+    def test_cross_project_id_oracle_equivalence(self):
+        from accounts.testing import make_user
+        from teams.models import Team
+
+        other = ProjectFixture("OtherOracle")
+        foreign_team = Team.objects.create(project=other.project, name="ForeignTeam")
+        candidate = make_user("oracle_candidate")
+        missing_id = 999999
+
+        # AddExistingMemberSerializer.team
+        r_missing_add = self.pm.post(
+            self.f.url("members/"), {"user": candidate.id, "roles": ["annotator"], "team": missing_id}, format="json"
+        )
+        r_foreign_add = self.pm.post(
+            self.f.url("members/"),
+            {"user": candidate.id, "roles": ["annotator"], "team": foreign_team.id},
+            format="json",
+        )
+        self.assertEqual(r_missing_add.status_code, 400)
+        self.assertEqual(r_foreign_add.status_code, 400)
+        self.assertEqual(r_missing_add.data, r_foreign_add.data)
+
+        # CreateMemberSerializer.team
+        r_missing_create = self.pm.post(
+            self.f.url("members/"),
+            {"full_name": "Oracle User", "roles": ["annotator"], "team": missing_id},
+            format="json",
+        )
+        r_foreign_create = self.pm.post(
+            self.f.url("members/"),
+            {"full_name": "Oracle User", "roles": ["annotator"], "team": foreign_team.id},
+            format="json",
+        )
+        self.assertEqual(r_missing_create.status_code, 400)
+        self.assertEqual(r_foreign_create.status_code, 400)
+        self.assertEqual(r_missing_create.data, r_foreign_create.data)
+
+        # BatchSerializer.team
+        r_missing_batch = self.pm.patch(self.f.url(f"batches/{self.f.batch.id}/"), {"team": missing_id}, format="json")
+        r_foreign_batch = self.pm.patch(
+            self.f.url(f"batches/{self.f.batch.id}/"), {"team": foreign_team.id}, format="json"
+        )
+        self.assertEqual(r_missing_batch.status_code, 400)
+        self.assertEqual(r_foreign_batch.status_code, 400)
+        self.assertEqual(r_missing_batch.data, r_foreign_batch.data)
+
+        # DeliverySerializer.batch
+        r_missing_deliv = self.pm.post(self.f.url("deliveries/"), {"batch": missing_id}, format="json")
+        r_foreign_deliv = self.pm.post(self.f.url("deliveries/"), {"batch": other.batch.id}, format="json")
+        self.assertEqual(r_missing_deliv.status_code, 400)
+        self.assertEqual(r_foreign_deliv.status_code, 400)
+        self.assertEqual(r_missing_deliv.data, r_foreign_deliv.data)
+
+        # AnnouncementSerializer.target_team
+        r_missing_ann = self.pm.post(
+            self.f.url("announcements/"), {"content": "hi", "target_team": missing_id}, format="json"
+        )
+        r_foreign_ann = self.pm.post(
+            self.f.url("announcements/"), {"content": "hi", "target_team": foreign_team.id}, format="json"
+        )
+        self.assertEqual(r_missing_ann.status_code, 400)
+        self.assertEqual(r_foreign_ann.status_code, 400)
+        self.assertEqual(r_missing_ann.data, r_foreign_ann.data)
+
+    def test_patch_pm_with_qc2_does_not_create_synthetic_qc2_role_and_out_of_range_role_add_404(self):
+        patch_res = self.pm.patch(
+            self.f.url(f"members/{self.f.pm.id}/"),
+            {"roles": ["qc2", "annotator"]},
+            format="json",
+        )
+        self.assertEqual(patch_res.status_code, 200, patch_res.data)
+        self.assertFalse(RoleAssignment.objects.filter(project=self.f.project, user=self.f.pm, role=Role.QC2).exists())
+        self.assertTrue(
+            RoleAssignment.objects.filter(project=self.f.project, user=self.f.pm, role=Role.ANNOTATOR).exists()
+        )
+
+        # Out-of-range int64 user_id on POST .../roles/ must return 404 (not 500 DataError).
+        overflow_res = self.pm.post(
+            self.f.url("members/999999999999999999999/roles/"),
+            {"role": Role.QC1},
+            format="json",
+        )
+        self.assertEqual(overflow_res.status_code, 404)

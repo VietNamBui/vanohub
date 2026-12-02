@@ -8,7 +8,7 @@ from rest_framework.response import Response
 from projects.models import ActivityLog
 
 from .assignee import jobs_held_by, push_assignees
-from .client import CvatClient, CvatError
+from .client import CvatClient, CvatError, sanitize_cvat_gateway_error
 from .membership import ensure_user_in_orgs
 from .models import CvatAccount
 from .sync import sync_organizations, sync_organizations_quietly
@@ -18,10 +18,13 @@ from .sync import sync_organizations, sync_organizations_quietly
 def status(request):
     """GET /api/cvat/status/ — kiểm tra Vanohub có gọi được CVAT không (không trả thông tin bí mật)."""
     try:
-        about = CvatClient(timeout=5).about()
+        with CvatClient(timeout=5) as client:
+            about = client.about()
         return Response({"connected": True, "url": settings.CVAT_PUBLIC_URL, "version": about.get("version")})
     except CvatError as exc:
-        return Response({"connected": False, "url": settings.CVAT_PUBLIC_URL, "detail": str(exc)})
+        return Response(
+            {"connected": False, "url": settings.CVAT_PUBLIC_URL, "detail": sanitize_cvat_gateway_error(exc)}
+        )
 
 
 def _link_state(user, sync=None):
@@ -43,9 +46,30 @@ def _sync_held_jobs(user):
     """Đẩy assignee cho các job user đang giữ. Lỗi CVAT không chặn việc liên kết, chỉ báo lại."""
     try:
         result = push_assignees(jobs_held_by(user))
-        return {"pushed": result["pushed"], "error": "; ".join(result["warnings"]) or None}
+        warnings = [sanitize_cvat_gateway_error(CvatError(str(w))) for w in result["warnings"]]
+        return {"pushed": result["pushed"], "error": "; ".join(warnings) or None}
     except CvatError as exc:
-        return {"pushed": 0, "error": str(exc)}
+        return {"pushed": 0, "error": sanitize_cvat_gateway_error(exc)}
+
+
+def _filter_sync_orgs_for_user(user, result):
+    """Chỉ trả thông tin organization người dùng có quyền truy cập (tránh lộ metadata cross-tenant)."""
+    if "error" in result:
+        return {"error": sanitize_cvat_gateway_error(CvatError(str(result["error"])))}
+    if user.is_superuser:
+        return result
+    from projects.models import Project
+
+    accessible_names = set(Project.objects.filter(role_assignments__user=user).values_list("name", flat=True))
+    return {
+        "created": [name for name in result.get("created", []) if name in accessible_names],
+        "updated": [name for name in result.get("updated", []) if name in accessible_names],
+        "pm_added": [item for item in result.get("pm_added", []) if item.get("organization") in accessible_names],
+        "members_added": [
+            item for item in result.get("members_added", []) if item.get("organization") in accessible_names
+        ],
+        "waiting": [],
+    }
 
 
 def _log(user, action, **extra):
@@ -78,9 +102,10 @@ def link(request):
     if not token:
         raise ValidationError({"token": "Dán Access Token tạo trong CVAT."})
     try:
-        me = CvatClient(token=token, timeout=10).get_self()
+        with CvatClient(token=token, timeout=10) as client:
+            me = client.get_self()
     except CvatError as exc:
-        message = str(exc)
+        message = sanitize_cvat_gateway_error(exc)
         if "xác thực" in message:
             message = "Token không hợp lệ hoặc đã hết hạn / bị thu hồi. Tạo token mới trong CVAT rồi thử lại."
         return Response({"detail": message}, status=http_status.HTTP_400_BAD_REQUEST)
@@ -101,9 +126,12 @@ def link(request):
         _log(user, "cvat.link", cvat_username=cvat_username, cvat_user_id=cvat_id)
     data = _link_state(user, _sync_held_jobs(user))
     # Organization trên CVAT mà tài khoản này là thành viên → hiện trên VanoHub ngay.
-    data["organizations"] = sync_organizations_quietly(user)
+    data["organizations"] = _filter_sync_orgs_for_user(user, sync_organizations_quietly(user))
     # Ngược lại: organization VanoHub người này đã được thêm vào → thêm họ vào CVAT organization tương ứng.
-    data["cvat_membership"] = ensure_user_in_orgs(user)
+    membership = ensure_user_in_orgs(user)
+    if membership.get("warnings"):
+        membership["warnings"] = [sanitize_cvat_gateway_error(CvatError(str(w))) for w in membership["warnings"]]
+    data["cvat_membership"] = membership
     return Response(data, status=http_status.HTTP_200_OK)
 
 
@@ -114,9 +142,10 @@ def sync_organizations_view(request):
     Ai cũng gọi được: chỉ phản chiếu đúng việc phân quyền trên CVAT, không tự cấp thêm quyền nào khác.
     """
     try:
-        return Response(sync_organizations(request.user))
+        result = sync_organizations(request.user)
     except CvatError as exc:
-        return Response({"detail": str(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
+        return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
+    return Response(_filter_sync_orgs_for_user(request.user, result))
 
 
 @api_view(["POST"])
@@ -147,20 +176,20 @@ def create_organization(request):
         raise ValidationError({"name": "Nhập tên organization."})
     slug = (slugify(name) or "org")[:14]
     try:
-        client = CvatClient()
-        existing = {o.get("slug") for o in client.list_organizations()}
-        base, n = slug, 2
-        while slug in existing:
-            slug, n = f"{base[:12]}{n}", n + 1
-        org = client.create_organization(slug, name[:64], str(request.data.get("description") or ""))
-        warning = None
-        cvat_user = client.get_user(account.cvat_user_id)
-        if cvat_user.get("email"):
-            client.invite_to_org(slug, cvat_user["email"], role="maintainer")
-        else:
-            warning = "Tài khoản CVAT của bạn chưa có email nên chưa tự thêm vào organization — thêm tay trên CVAT."
+        with CvatClient() as client:
+            existing = {o.get("slug") for o in client.list_organizations()}
+            base, n = slug, 2
+            while slug in existing:
+                slug, n = f"{base[:12]}{n}", n + 1
+            org = client.create_organization(slug, name[:64], str(request.data.get("description") or ""))
+            warning = None
+            cvat_user = client.get_user(account.cvat_user_id)
+            if cvat_user.get("email"):
+                client.invite_to_org(slug, cvat_user["email"], role="maintainer")
+            else:
+                warning = "Tài khoản CVAT của bạn chưa có email nên chưa tự thêm vào organization — thêm tay trên CVAT."
     except CvatError as exc:
-        return Response({"detail": str(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
+        return Response({"detail": sanitize_cvat_gateway_error(exc)}, status=http_status.HTTP_502_BAD_GATEWAY)
     with transaction.atomic():
         project = Project.objects.create(
             name=name,
