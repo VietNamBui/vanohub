@@ -9,6 +9,7 @@ import { useObjectUnit } from '../anno/useObjectUnit'
 import { StageBadge, StateBadge } from '../data/components'
 import { Steps } from '../data/dialogs/JobDrawer'
 import { resolveJobIssue } from '../jobs/api'
+import { JobFpyControl } from '../jobs/components/JobFpyControl'
 import type { JobIssue } from '../jobs/types'
 import { useProject } from '../projects/projectContext'
 import { getQc1Job, startQc1Job, type Qc1JobDetail } from './api'
@@ -48,7 +49,10 @@ export default function Qc1JobDrawer({
     )
   }
 
-  const canResolveIssues = Boolean(job && !job.is_locked && job.status !== 'delivered')
+  // Chỉ cho phép QC1 nghiệm thu issue khi job thực sự đang ở bước QC1 (sau khi Anno nộp / nộp lại).
+  const canResolveIssues = Boolean(
+    job && !job.is_locked && (job.status === 'pending_qc1' || job.status === 'qc1_reviewing'),
+  )
   const toggleResolveIssue = async (issue: JobIssue, nextResolved: boolean) => {
     if (!job) return
     await resolveJobIssue(orgId, job.id, issue.id, nextResolved)
@@ -120,6 +124,9 @@ export default function Qc1JobDrawer({
                 onToggleResolve={canResolveIssues ? toggleResolveIssue : undefined}
               />
             </DetailRow>
+            <DetailRow label="FPY vòng 0">
+              <JobFpyControl key={`fpy-${job.id}`} code={job.code} fpy={job.fpy} />
+            </DetailRow>
           </dl>
           {job.is_locked && (
             <div className="mt-4">
@@ -142,10 +149,8 @@ export default function Qc1JobDrawer({
 }
 
 /**
- * Job quay lại QC1 để kiểm lại. Hai trường hợp:
- * - Anno đã sửa xong và nộp lại sau khi QC (người trả về) trả về → QC1 kiểm lại;
- * - QC2 trả thẳng về QC1.
- * Bấm → hộp thoại các issue đã ghi trên CVAT để QC1 đối chiếu Anno đã sửa chưa.
+ * Job quay lại QC1 để kiểm lại sau khi Annotator đã sửa lỗi (do QC1 hoặc QC2 trả về ở vòng trước) và nộp lại.
+ * Bấm → hộp thoại các issue đã ghi trên CVAT để QC1 đối chiếu và bấm "Nghiệm thu đạt".
  */
 function RecheckBox({
   job,
@@ -160,12 +165,9 @@ function RecheckBox({
   const ret = job.last_return!
   const issues = ret.issues ?? []
   const pending = issues.filter((i) => !i.resolved).length
-  const byQc2 = ret.to === 'qc1'
   const who = ret.by ? `${ret.by.full_name} (${ret.stage})` : ret.stage
-  const title = byQc2 ? 'Cần kiểm lại · QC2 trả về' : `Cần kiểm lại · Anno đã sửa lần ${job.rework_round}`
-  const detail = byQc2
-    ? `${who} trả job về để QC1 kiểm lại.`
-    : `${job.annotator?.full_name ?? 'Anno'} đã sửa và nộp lại sau khi ${who} trả về.`
+  const title = `Cần kiểm lại · Anno đã sửa lần ${job.rework_round}`
+  const detail = `${job.annotator?.full_name ?? 'Anno'} đã sửa và nộp lại sau khi ${who} trả về.`
   return (
     <>
       <button
@@ -179,8 +181,8 @@ function RecheckBox({
           {ret.note && <span className="mt-1 block whitespace-pre-line text-sm text-[#141414]">{ret.note}</span>}
           {issues.length > 0 && (
             <span className="mt-1 block text-sm text-[#525252]">
-              {issues.length} issue đã ghi{pending ? ` · ${pending} chưa đánh dấu đã sửa` : ' · đã sửa hết'} — bấm để
-              xem
+              {issues.length} issue đã ghi{pending ? ` · ${pending} chờ nghiệm thu` : ' · QC đã nghiệm thu hết'} — bấm
+              để xem
             </span>
           )}
         </span>

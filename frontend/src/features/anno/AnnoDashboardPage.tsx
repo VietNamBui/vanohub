@@ -141,7 +141,9 @@ function ErrorCount({ errors, onOpen }: { errors: AnnoDashboard['errors']; onOpe
                   <span className="text-[#6B6B6B]"> · frame {e.frame}</span>
                   {e.message && <span className="text-[#3D3D3D]"> · {e.message}</span>}
                 </span>
-                <span className="text-xs text-[#6B6B6B]">{e.resolved ? 'Đã sửa' : dayMonth(e.created_at)}</span>
+                <span className="text-xs text-[#6B6B6B]">
+                  {e.resolved ? 'QC đã nghiệm thu' : dayMonth(e.created_at)}
+                </span>
               </button>
             </li>
           ))}

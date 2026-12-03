@@ -17,9 +17,10 @@ import {
 } from '../../shared/ui/primitives'
 import { Legend } from '../../shared/ui/widgets'
 import { cx } from '../../utils/cx'
-import { JobIssuesControl } from '../anno/components'
-import { parseIssueEnvelopeDisplay } from '../anno/issueEnvelope'
+import { IssueMetaBadges, JobIssuesControl } from '../anno/components'
+import { resolveIssueDisplay } from '../anno/issueEnvelope'
 import { useObjectUnit } from '../anno/useObjectUnit'
+import { listErrorRules } from '../config/api'
 import { SyncCvatJobsButton } from '../data/components'
 import { resolveJobIssue } from '../jobs/api'
 import type { JobIssue } from '../jobs/types'
@@ -138,7 +139,8 @@ export default function Qc2AuditPage() {
               ))}
             </ul>
             <p className="mt-4 text-xs text-[#6B6B6B]">
-              Kết luận trên CVAT: completed = Đạt, rejected = Trả về (job về Anno sửa). Audit tự đóng khi chấm xong.
+              Luồng chuẩn <b>Anno → QC1 → QC2</b>: phát hiện lỗi ở bất kỳ frame mẫu nào sẽ từ chối (Reject) cả job và
+              trả thẳng về cho Annotator sửa lại.
             </p>
           </Card>
           {chosen ? (
@@ -209,7 +211,7 @@ function SamplePanel({
               if (open) startSample(orgId, sample.id).catch(() => {})
             }}
             onToggleResolve={
-              sample.job.status !== 'delivered'
+              open
                 ? async (issue: JobIssue, nextResolved: boolean) => {
                     const updated = await resolveJobIssue(orgId, sample.job.id, issue.id, nextResolved)
                     onSample({
@@ -330,7 +332,7 @@ function SamplePanel({
   )
 }
 
-/** Một frame mẫu: mở trên CVAT, đánh dấu đã xem (hoặc bỏ đánh dấu). Lỗi QC2 ghi bằng issue trên CVAT. */
+/** Một frame mẫu: đánh dấu không lỗi (`ok`) hoặc báo lỗi (`error` → từ chối cả job trả thẳng về Annotator). */
 function FrameDialog({
   sample,
   frame,
@@ -345,17 +347,38 @@ function FrameDialog({
   onSaved: (s: Qc2Sample) => void
 }) {
   const { projectId: orgId } = useProject()
+  const rulesReq = useRequest(`qc2-error-rules:${orgId}`, () => listErrorRules(orgId))
+  const qc2Rules = (rulesReq.data ?? []).filter((r) => r.is_active && r.applies_to !== 'qc1')
   const mark = sample.frame_marks?.[String(frame)]
-  const frameIssues = (sample.job.issues ?? []).filter((i) => i.frame === frame)
+  const frameIssues = (sample.job.issues ?? []).filter((i) =>
+    typeof i.frame_start === 'number' && typeof i.frame_end === 'number'
+      ? frame >= i.frame_start && frame <= i.frame_end
+      : i.frame === frame,
+  )
+  const [reportingError, setReportingError] = useState(false)
+  const [categoryId, setCategoryId] = useState<number | ''>('')
+  const [note, setNote] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const url = frameUrl(sample, frame)
+  const effectiveCategory = categoryId === '' ? (qc2Rules[0]?.id ?? null) : categoryId
 
-  async function save(next: 'ok' | 'none') {
+  async function save(next: 'ok' | 'none' | 'error') {
+    if (next === 'error' && !effectiveCategory) {
+      setError('Chọn danh mục lỗi trước khi trả job về Annotator.')
+      return
+    }
     setPending(true)
     setError(null)
     try {
-      onSaved(await markFrame(orgId, sample.id, { frame, state: next, category: null, note: '' }))
+      onSaved(
+        await markFrame(orgId, sample.id, {
+          frame,
+          state: next,
+          category: next === 'error' ? effectiveCategory : null,
+          note: next === 'error' ? note.trim() : '',
+        }),
+      )
     } catch (e) {
       setError(getErrorMessage(e))
       setPending(false)
@@ -371,17 +394,30 @@ function FrameDialog({
       footer={
         readOnly ? (
           <CancelButton>Đóng</CancelButton>
+        ) : reportingError ? (
+          <>
+            <Button variant="ghost" className="mr-auto" onClick={() => setReportingError(false)} disabled={pending}>
+              Quay lại
+            </Button>
+            <CancelButton />
+            <Button variant="danger" onClick={() => void save('error')} disabled={pending || !effectiveCategory}>
+              Báo lỗi & trả cả job về Anno
+            </Button>
+          </>
         ) : (
           <>
             {mark && (
-              <Button variant="ghost" className="mr-auto" onClick={() => save('none')} disabled={pending}>
+              <Button variant="ghost" className="mr-auto" onClick={() => void save('none')} disabled={pending}>
                 Bỏ đánh dấu
               </Button>
             )}
             <CancelButton />
+            <Button variant="danger" onClick={() => setReportingError(true)} disabled={pending}>
+              Có lỗi (trả về Anno)
+            </Button>
             {!mark && (
-              <Button variant="primary" onClick={() => save('ok')} disabled={pending}>
-                Đánh dấu đã xem
+              <Button variant="primary" onClick={() => void save('ok')} disabled={pending}>
+                Không lỗi (đã xem)
               </Button>
             )}
           </>
@@ -397,17 +433,46 @@ function FrameDialog({
               if (!readOnly) startSample(orgId, sample.id).catch(() => {})
             }}
             className="flex items-center justify-between rounded-2xl border border-[#E3E2E3] px-4 py-3 text-sm font-medium text-[#141414]! hover:bg-[#F7F7F7]">
-            Mở frame #{frame} trên CVAT <LinkExternal01 className="size-4" />
+            Mở frame #{frame} trên CVAT (chỉ đọc nhãn) <LinkExternal01 className="size-4" />
           </a>
         )}
         <p className="text-sm text-[#6B6B6B]">
           {mark
             ? mark.state === 'error'
               ? `Có lỗi: ${mark.category_name}${mark.note ? ` — ${mark.note}` : ''}`
-              : 'Đã xem.'
+              : 'Đã xem (không lỗi).'
             : 'Chưa xem.'}
-          {!readOnly && ' Thấy lỗi thì ghi issue ngay trên CVAT (chế độ Review).'}
+          {!readOnly &&
+            ' QC2 không sửa nhãn hộ Annotator; nếu phát hiện lỗi ở frame này, toàn bộ job sẽ bị từ chối và trả thẳng về cho Annotator.'}
         </p>
+        {!readOnly && reportingError && (
+          <div className="space-y-2.5 rounded-2xl border border-[#FBCFE8] bg-[#FDF2FA] p-3.5 text-sm">
+            <label className="block font-semibold text-[#C11574]">
+              Danh mục lỗi QC2
+              <select
+                value={effectiveCategory ?? ''}
+                onChange={(e) => setCategoryId(e.target.value ? Number(e.target.value) : '')}
+                className="mt-1 block h-10 w-full rounded-xl border border-[#E3E2E3] bg-white px-3 text-sm text-[#141414]">
+                {qc2Rules.length === 0 && <option value="">Chưa có danh mục lỗi QC2 hoạt động</option>}
+                {qc2Rules.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} ({r.severity})
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="block font-medium text-[#344054]">
+              Mô tả lỗi cho Annotator sửa
+              <textarea
+                rows={2}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Ghi rõ đối tượng / chi tiết cần Annotator sửa lại..."
+                className="mt-1 block w-full rounded-xl border border-[#E3E2E3] bg-white px-3 py-2 text-sm text-[#141414]"
+              />
+            </label>
+          </div>
+        )}
         {frameIssues.length > 0 && (
           <div className="space-y-2 border-t border-[#ECEBEC] pt-3">
             <p className="text-xs font-semibold uppercase tracking-wide text-[#6B6B6B]">
@@ -415,29 +480,25 @@ function FrameDialog({
             </p>
             <ul className="max-h-52 space-y-2 overflow-y-auto">
               {frameIssues.map((issue) => {
-                const parsed = parseIssueEnvelopeDisplay(issue.message)
+                const meta = resolveIssueDisplay(issue)
                 return (
                   <li key={issue.id} className="rounded-xl border border-[#ECEBEC] px-3 py-2 text-sm">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <b>Issue #{issue.id}</b>
-                      {parsed.code && (
-                        <span className="rounded-md bg-[#F3F4F6] px-1.5 py-0.5 font-mono text-xs font-semibold text-[#344054]">
-                          {parsed.code}
-                        </span>
-                      )}
+                      <IssueMetaBadges meta={meta} />
                       <span
                         className={cx(
                           'ml-auto rounded-full px-2 py-0.5 text-xs font-semibold',
                           issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
                         )}>
-                        {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
+                        {issue.resolved ? 'QC đã nghiệm thu' : 'Chờ nghiệm thu'}
                       </span>
                     </div>
                     <p className="mt-1 whitespace-pre-line text-[#141414]">
-                      {parsed.text || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
+                      {meta.text || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
                     </p>
                     <p className="mt-1 text-xs text-[#6B6B6B]">
-                      {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
+                      {meta.frameSpan} · {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
                     </p>
                   </li>
                 )

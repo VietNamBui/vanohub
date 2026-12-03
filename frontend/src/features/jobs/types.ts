@@ -120,6 +120,7 @@ export interface JobFpyDetail {
   passed_tracks: number
   edge_tracks: number
   fail_tracks: number
+  clarification_issues?: number
   unmapped_issues: number
   unlinked_owner_issues: number
   tracks: TrackFpyRow[]
@@ -138,6 +139,9 @@ export interface JobIssue {
   track_id?: number | null
   shape_id?: number | null
   resolved: boolean
+  cvat_resolved?: boolean
+  tampered?: boolean
+  source_missing?: boolean
   created_at: string
   by: string | null
   resolved_by?: string | null

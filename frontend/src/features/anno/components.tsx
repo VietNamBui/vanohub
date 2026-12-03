@@ -8,6 +8,7 @@ import { toast } from '../../shared/ui/toast'
 import { cx } from '../../utils/cx'
 import { StageBadge, StateBadge } from '../data/components'
 import { Steps } from '../data/dialogs/JobDrawer'
+import { JobFpyControl } from '../jobs/components/JobFpyControl'
 import { useProject } from '../projects/projectContext'
 import {
   ANNO_REFRESH_MS,
@@ -18,7 +19,7 @@ import {
   type LastReturn,
   type MyJobDetail,
 } from './api'
-import { parseIssueEnvelopeDisplay } from './issueEnvelope'
+import { resolveIssueDisplay, type IssueSeverityLevel, type ResolvedIssueDisplay } from './issueEnvelope'
 import { useObjectUnit } from './useObjectUnit'
 
 /** Hạn của job: quá hạn → hồng. */
@@ -129,6 +130,9 @@ export function AnnoJobDrawer({
                 cvatUrl={job.cvat_url}
                 onOpenCvat={openCvat}
               />
+            </DetailRow>
+            <DetailRow label="FPY vòng 0">
+              <JobFpyControl key={`fpy-${job.id}`} code={job.code} fpy={job.fpy} />
             </DetailRow>
           </dl>
           {job.is_locked && (
@@ -282,7 +286,8 @@ function ReturnBox({ ret, cvatUrl, onOpenCvat }: { ret: LastReturn; cvatUrl: str
           {ret.note && <span className="mt-1 block whitespace-pre-line text-sm text-[#141414]">{ret.note}</span>}
           {issues.length > 0 ? (
             <span className="mt-1 block text-sm text-[#525252]">
-              {issues.length} issue trên CVAT{pending ? ` · ${pending} chưa sửa` : ' · đã sửa hết'} — bấm để xem
+              {issues.length} issue trên CVAT
+              {pending ? ` · ${pending} chờ sửa & nghiệm thu` : ' · QC đã nghiệm thu hết'} — bấm để xem
             </span>
           ) : (
             !ret.note && (
@@ -307,7 +312,7 @@ function ReturnBox({ ret, cvatUrl, onOpenCvat }: { ret: LastReturn; cvatUrl: str
   )
 }
 
-/** Tóm tắt issue QC trên job ("N issue · x chưa sửa" — bấm mở danh sách issue), hoặc "Không có issue". */
+/** Tóm tắt issue QC trên job ("N issue · x chờ nghiệm thu" — bấm mở danh sách issue), hoặc "Không có issue". */
 export function JobIssuesControl({
   code,
   issues,
@@ -335,7 +340,7 @@ export function JobIssuesControl({
         className="inline-flex items-center gap-2 rounded-full border border-[#FBCFE8] bg-[#FDF2FA] px-3 py-1 text-sm font-semibold text-[#C11574] transition-colors hover:bg-[#FCE7F6]">
         <AlertCircle className="size-4 shrink-0" />
         {list.length} issue
-        {pending > 0 && <span className="font-normal">· {pending} chưa sửa</span>}
+        {pending > 0 && <span className="font-normal">· {pending} chờ nghiệm thu</span>}
       </button>
       {open && (
         <IssueListModal
@@ -346,6 +351,44 @@ export function JobIssuesControl({
           onToggleResolve={onToggleResolve}
           onClose={() => setOpen(false)}
         />
+      )}
+    </>
+  )
+}
+
+const SEVERITY_BADGE: Record<IssueSeverityLevel, { label: string; cls: string }> = {
+  critical: { label: 'Nghiêm trọng', cls: 'bg-[#FDEAF4] text-[#C11574]' },
+  major: { label: 'Nặng', cls: 'bg-[#FEF0E7] text-[#B54708]' },
+  minor: { label: 'Nhẹ', cls: 'bg-[#F3F4F6] text-[#525252]' },
+}
+
+/** Nhãn phân loại & đối tượng 3D cho một issue CVAT (E1–E6, mã lỗi, mức độ, Edge, Track/Shape). */
+export function IssueMetaBadges({ meta }: { meta: ResolvedIssueDisplay }) {
+  const sev = meta.severity ? SEVERITY_BADGE[meta.severity] : null
+  return (
+    <>
+      {meta.primaryCategory && meta.primaryCategory !== meta.code && (
+        <span className="rounded-md bg-[#EEF4FF] px-1.5 py-0.5 font-mono text-xs font-semibold text-[#1849A9]">
+          {meta.primaryCategory}
+        </span>
+      )}
+      {meta.code && (
+        <span className="rounded-md bg-[#F3F4F6] px-2 py-0.5 font-mono text-xs font-semibold text-[#344054]">
+          {meta.code}
+        </span>
+      )}
+      {sev && (
+        <span className={cx('rounded-md px-1.5 py-0.5 text-xs font-semibold', sev.cls)} title={meta.severity ?? ''}>
+          {sev.label}
+        </span>
+      )}
+      {meta.isEdge && (
+        <span className="rounded-md bg-[#FFFAEB] px-1.5 py-0.5 text-xs font-semibold text-[#B54708]">Edge</span>
+      )}
+      {meta.targetLabel && (
+        <span className="rounded-md bg-[#F4F3FF] px-1.5 py-0.5 font-mono text-xs font-semibold text-[#5925DC]">
+          {meta.targetLabel}
+        </span>
       )}
     </>
   )
@@ -387,9 +430,14 @@ export function IssueListModal({
   return (
     <Modal
       title={title}
-      subtitle={`${issues.length} issue · ${pending} chưa sửa · ${issues.length - pending} đã sửa`}
+      subtitle={`${issues.length} issue · ${pending} chờ nghiệm thu · ${issues.length - pending} đã nghiệm thu`}
       width="max-w-150"
       onClose={onClose}>
+      <p className="mb-3 rounded-xl border border-[#EAECF0] bg-[#F9FAFB] px-3 py-2 text-xs leading-relaxed text-[#475467]">
+        Chỉ <b>Annotator</b> được chỉnh sửa nhãn trên CVAT (luồng <b>Anno → QC1 → QC2</b>). QC1/QC2 kiểm tra ở chế độ
+        chỉ đọc: nếu còn lỗi phải trả cả job về cho Annotator sửa, sau khi Annotator nộp lại mới bấm{' '}
+        <b>Nghiệm thu đạt</b>.
+      </p>
       {actionError && (
         <p className="mb-3 rounded-xl border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
           {actionError}
@@ -397,32 +445,43 @@ export function IssueListModal({
       )}
       <ul className="space-y-2.5">
         {issues.map((issue) => {
-          const parsed = parseIssueEnvelopeDisplay(issue.message)
+          const meta = resolveIssueDisplay(issue)
           return (
             <li key={issue.id} className="rounded-2xl border border-[#ECEBEC] px-4 py-3 text-sm">
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <b className="text-[15px]">Issue #{issue.id}</b>
-                {parsed.code && (
-                  <span className="rounded-md bg-[#F3F4F6] px-2 py-0.5 font-mono text-xs font-semibold text-[#344054]">
-                    {parsed.code}
+                <IssueMetaBadges meta={meta} />
+                {issue.source_missing && (
+                  <span className="rounded-md bg-[#FEF3F2] px-1.5 py-0.5 text-xs font-semibold text-[#B42318]">
+                    Đã bị xóa trên CVAT
                   </span>
                 )}
-                <span className="text-[#6B6B6B]">· {parsed.frameSpan ?? `frame ${issue.frame}`}</span>
+                {issue.tampered && !issue.source_missing && (
+                  <span className="rounded-md bg-[#FFFAEB] px-1.5 py-0.5 text-xs font-semibold text-[#B54708]">
+                    Bị chỉnh sửa trên CVAT
+                  </span>
+                )}
+                {issue.cvat_resolved && !issue.resolved && (
+                  <span className="rounded-md bg-[#EEF4FF] px-1.5 py-0.5 text-xs font-semibold text-[#1849A9]">
+                    Đã đánh dấu trên CVAT
+                  </span>
+                )}
+                <span className="text-[#6B6B6B]">· {meta.frameSpan}</span>
                 <span
                   className={cx(
                     'ml-auto rounded-full px-2.5 py-0.5 text-xs font-semibold',
                     issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
                   )}>
-                  {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
+                  {issue.resolved ? 'QC đã nghiệm thu' : 'Chờ nghiệm thu'}
                 </span>
               </div>
               <p className="mt-1.5 whitespace-pre-line text-[#141414]">
-                {parsed.text || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
+                {meta.text || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#6B6B6B]">
                 <span>
                   {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
-                  {issue.resolved && issue.resolved_by ? ` · Xác nhận: ${issue.resolved_by}` : ''}
+                  {issue.resolved && issue.resolved_by ? ` · Nghiệm thu: ${issue.resolved_by}` : ''}
                 </span>
                 <span className="ml-auto flex items-center gap-3">
                   {onToggleResolve && (
@@ -436,7 +495,11 @@ export function IssueListModal({
                           ? 'border-[#D0D5DD] text-[#344054] hover:bg-[#F9FAFB]'
                           : 'border-[#ABEFC6] bg-[#ECFDF3] text-[#067647] hover:bg-[#DCFAE6]',
                       )}>
-                      {busyId === issue.id ? 'Đang lưu...' : issue.resolved ? 'Mở lại' : 'Đánh dấu đã sửa'}
+                      {busyId === issue.id
+                        ? 'Đang lưu...'
+                        : issue.resolved
+                          ? 'Chưa đạt (cần Anno sửa)'
+                          : 'Nghiệm thu đạt'}
                     </button>
                   )}
                   {cvatUrl && (

@@ -7,8 +7,7 @@ import { dayMonth, dayMonthTime, fromDateInput, toDateInput } from '../../../sha
 import { Badge, Button, Drawer, ErrorBox, Input, Loading, Person } from '../../../shared/ui/primitives'
 import { cx } from '../../../utils/cx'
 import type { UserBrief } from '../../../shared/api/types'
-import type { JobIssue, JobStep } from '../../jobs/types'
-import { resolveJobIssue } from '../../jobs/api'
+import type { JobStep } from '../../jobs/types'
 import { useProject } from '../../projects/projectContext'
 import { assignQc2, bulkAssign, getJob, setJobDeadline } from '../api'
 import { StageBadge, StateBadge } from '../components'
@@ -16,6 +15,7 @@ import { jobStage } from '../pipeline'
 import AssignJobsDialog, { type AssignPick } from './AssignJobsDialog'
 import { AssignQc2Dialog } from './QueueDialogs'
 import { JobIssuesControl } from '../../anno/components'
+import { JobFpyControl } from '../../jobs/components/JobFpyControl'
 
 /**
  * Chi tiết job (ngăn trượt bên phải): trạng thái CVAT, người phụ trách, hạn, lịch sử Anno → QC1 → QC2 → Delivery.
@@ -246,21 +246,10 @@ export default function JobDrawer({
               )}
             </Row>
             <Row label="Issue QC">
-              <JobIssuesControl
-                key={job.id}
-                code={job.code}
-                issues={job.issues}
-                cvatUrl={job.cvat_url}
-                onToggleResolve={
-                  can('manage_jobs') && job.status !== 'delivered'
-                    ? async (issue: JobIssue, nextResolved: boolean) => {
-                        await resolveJobIssue(orgId, job.id, issue.id, nextResolved)
-                        retry()
-                        onChanged()
-                      }
-                    : undefined
-                }
-              />
+              <JobIssuesControl key={job.id} code={job.code} issues={job.issues} cvatUrl={job.cvat_url} />
+            </Row>
+            <Row label="FPY vòng 0">
+              <JobFpyControl key={`fpy-${job.id}`} code={job.code} fpy={job.fpy} />
             </Row>
           </dl>
           <div className="border-t border-[#ECEBEC] px-6 py-5">
