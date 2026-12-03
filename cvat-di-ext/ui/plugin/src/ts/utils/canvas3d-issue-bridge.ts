@@ -554,6 +554,8 @@ function createRuntimeDiBridge(canvasInstance: any): Canvas3dIssueBridge {
  * - Returns a `seam` bridge when `cvat-canvas3d` includes `01-issues-3d.patch` methods.
  * - Returns a `runtime-di` bridge when running standalone via `CLIENT_PLUGINS` on stock `cvat-base`.
  */
+let warnedIncompatibleRuntimeView = false;
+
 export function createCanvas3dIssueBridge(canvasInstance: any): Canvas3dIssueBridge {
     if (!canvasInstance) {
         return createNoopBridge();
@@ -563,6 +565,16 @@ export function createCanvas3dIssueBridge(canvasInstance: any): Canvas3dIssueBri
         typeof canvasInstance.focusPosition === 'function'
     ) {
         return createSeamBridge(canvasInstance);
+    }
+    const runtimeView = getRuntimeView(canvasInstance);
+    if (!runtimeView || typeof runtimeView !== 'object' || !runtimeView.views) {
+        if (!warnedIncompatibleRuntimeView && typeof console !== 'undefined') {
+            warnedIncompatibleRuntimeView = true;
+            console.warn(
+                '[cvat-di-ext] Canvas3d runtime view structure changed; falling back to frame-level issue logging.',
+            );
+        }
+        return createNoopBridge();
     }
     return createRuntimeDiBridge(canvasInstance);
 }

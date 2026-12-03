@@ -38,6 +38,8 @@ import {
     formatQuickSubmissionError,
     getQuickSeverityFloor,
     resolveBoundObjectForQuickLogger,
+    shouldBlockReadonlyEditKey,
+    shouldLockAnnotationsForStage,
     shouldShowQuickIssueSliderTrigger,
     subscribeOpenQuickLogger,
     summarizeQuickIssues,
@@ -102,6 +104,38 @@ export default function QuickIssueLoggerHost({
     const navBlockedRef = useRef<boolean>(false);
     const targetPropsRef = useRef<PlayerSliderTargetProps | undefined>(targetProps);
     targetPropsRef.current = targetProps;
+
+    const isStageReadonly = shouldLockAnnotationsForStage((jobInstance as { stage?: string } | null | undefined)?.stage);
+
+    useEffect(() => {
+        if (typeof document === 'undefined' || typeof window === 'undefined') {
+            return undefined;
+        }
+        if (isStageReadonly) {
+            document.body.dataset.qcReadonlyAnnotations = 'true';
+        } else {
+            delete document.body.dataset.qcReadonlyAnnotations;
+        }
+        window.dispatchEvent(new CustomEvent('cvat-ext:readonly-review-changed', {
+            detail: { readonly: isStageReadonly },
+        }));
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (isStageReadonly && shouldBlockReadonlyEditKey(event as any)) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        };
+        if (isStageReadonly) {
+            window.addEventListener('keydown', onKeyDown, true);
+        }
+        return () => {
+            window.removeEventListener('keydown', onKeyDown, true);
+            delete document.body.dataset.qcReadonlyAnnotations;
+            window.dispatchEvent(new CustomEvent('cvat-ext:readonly-review-changed', {
+                detail: { readonly: false },
+            }));
+        };
+    }, [isStageReadonly, jobInstance?.id]);
 
     useEffect(() => {
         mountedRef.current = true;

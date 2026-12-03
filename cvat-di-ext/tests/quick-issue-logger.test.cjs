@@ -312,3 +312,27 @@ test('canonical E1-E6 floors, minor allowance on EXI-FP/OCC-WRG, verdict=edge, a
     assert.equal(getIssueTrackServerID(miss3d.position), null);
     assert.equal(getIssueShapeServerID(miss3d.position), null);
 });
+
+test('mandatory QC/PM read-only lock when job.stage !== annotation & edit shortcut blocker', () => {
+    const {
+        shouldLockAnnotationsForStage,
+        shouldBlockReadonlyEditKey,
+    } = require('./.build/utils/quick-issue-logger-core.cjs');
+
+    assert.equal(shouldLockAnnotationsForStage('annotation'), false);
+    assert.equal(shouldLockAnnotationsForStage('ANNOTATION'), false);
+    assert.equal(shouldLockAnnotationsForStage(''), false);
+    assert.equal(shouldLockAnnotationsForStage(null), false);
+    assert.equal(shouldLockAnnotationsForStage('validation'), true);
+    assert.equal(shouldLockAnnotationsForStage('acceptance'), true);
+
+    assert.equal(shouldBlockReadonlyEditKey({ key: 's', ctrlKey: true, target: { tagName: 'DIV' } }), true);
+    assert.equal(shouldBlockReadonlyEditKey({ key: 'Delete', target: { tagName: 'CANVAS' } }), true);
+    assert.equal(shouldBlockReadonlyEditKey({ key: 'Backspace', target: { tagName: 'BODY' } }), true);
+    assert.equal(shouldBlockReadonlyEditKey({ key: 'ArrowRight', target: { tagName: 'BODY' } }), false);
+    assert.equal(shouldBlockReadonlyEditKey({ key: 'Backspace', target: { tagName: 'INPUT' } }), false);
+    assert.equal(
+        shouldBlockReadonlyEditKey({ key: 'Delete', target: { tagName: 'DIV', closest: () => ({}) } }),
+        false,
+    );
+});

@@ -7,7 +7,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import Badge from 'antd/lib/badge';
 import Button from 'antd/lib/button';
 import Drawer from 'antd/lib/drawer';
-import Switch from 'antd/lib/switch';
+import Tag from 'antd/lib/tag';
 import Tooltip from 'antd/lib/tooltip';
 import { EyeOutlined } from '@ant-design/icons';
 
@@ -19,6 +19,7 @@ import { shallowEqual } from 'utils/redux';
 import IssueMarkers3D from './issue-markers-3d';
 import DefectContextMenu3D from './defect-context-menu-3d';
 import IssuesListQCComponent from './issues-list-qc';
+import { shouldLockAnnotationsForStage } from './utils/quick-issue-logger-core';
 import {
     hasNative3dReviewSeams,
     SIDEBAR_TAB_SELECT_EVENT,
@@ -41,6 +42,7 @@ export default function Review3dDiHost(): JSX.Element | null {
     const {
         is3D,
         jobId,
+        jobStage,
         hasNativeSeams,
         openIssuesCount,
         issuesHidden,
@@ -50,6 +52,7 @@ export default function Review3dDiHost(): JSX.Element | null {
         return {
             is3D: job?.dimension === DimensionType.DIMENSION_3D,
             jobId: (job?.id as number | undefined) ?? null,
+            jobStage: ((job as { stage?: string } | null | undefined)?.stage) ?? null,
             hasNativeSeams: hasNative3dReviewSeams(state.plugins as any),
             openIssuesCount: issues.filter((iss) => !iss.resolved).length,
             issuesHidden: state.review.issuesHidden,
@@ -57,7 +60,7 @@ export default function Review3dDiHost(): JSX.Element | null {
     }, shallowEqual);
 
     const [drawerOpen, setDrawerOpen] = useState(false);
-    const [readonlyReview, setReadonlyReview] = useState(false);
+    const readonlyReview = shouldLockAnnotationsForStage(jobStage);
 
     useEffect(() => {
         if (!is3D || hasNativeSeams) {
@@ -102,7 +105,6 @@ export default function Review3dDiHost(): JSX.Element | null {
 
     useEffect(() => {
         setDrawerOpen(false);
-        setReadonlyReview(false);
     }, [jobId]);
 
     if (!is3D || hasNativeSeams) {
@@ -144,14 +146,11 @@ export default function Review3dDiHost(): JSX.Element | null {
                 title={(
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                         <span>Review 3D · Issues</span>
-                        <span style={{ fontSize: 12, fontWeight: 400, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                            <span>Chỉ đọc</span>
-                            <Switch
-                                size='small'
-                                checked={readonlyReview}
-                                onChange={setReadonlyReview}
-                            />
-                        </span>
+                        {readonlyReview && (
+                            <Tag color='blue' style={{ marginInlineEnd: 0 }}>
+                                Chỉ đọc nhãn (QC)
+                            </Tag>
+                        )}
                     </div>
                 )}
                 placement='right'

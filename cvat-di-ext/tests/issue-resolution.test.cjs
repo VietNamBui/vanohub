@@ -3,17 +3,17 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 
+const resolutionMod = require(
+    path.join(__dirname, '.build/utils/issue-resolution.cjs'),
+);
 const {
     getIssueStatus,
     isResolutionComment,
     isIssueReopened,
-    isIssueQcFixed,
     getIssueDisputeInfo,
     getPrelabelFpDismissalFromComments,
     formatThreadComment,
-} = require(
-    path.join(__dirname, '.build/utils/issue-resolution.cjs'),
-);
+} = resolutionMod;
 
 const issue = (resolved, ...messages) => ({ resolved, comments: messages.map((message) => ({ message })) });
 
@@ -121,16 +121,11 @@ test('getIssueDisputeInfo parses [ADDRESSED] Dispute comments correctly', () => 
     );
 });
 
-test('isIssueQcFixed detects [QC-FIXED] comments', () => {
-    assert.equal(isResolutionComment('[QC-FIXED] Flipped 180 deg'), true);
-    assert.equal(
-        isIssueQcFixed(issue(true, '[GEO-HDG][minor] Flipped', '[QC-FIXED] Flipped 180 deg [PARAMS:action=flip_180]')),
-        true,
-    );
-    assert.equal(
-        isIssueQcFixed(issue(false, '[GEO-HDG][minor] Flipped', '[QC-FIXED] Flipped 180 deg', '[REOPENED]')),
-        false,
-    );
+test('[QC-FIXED] self-edit marker is retired and stripped cleanly without rendering QC tự sửa', () => {
+    assert.equal(typeof resolutionMod.isIssueQcFixed, 'undefined');
+    assert.equal(typeof resolutionMod.QC_FIXED_MARKER, 'undefined');
+    assert.equal(isResolutionComment('[QC-FIXED] Flipped 180 deg'), false);
+    assert.equal(formatThreadComment('[QC-FIXED] Legacy note'), 'Legacy note');
 });
 
 test('prelabel false-positive dismissal [PRELABEL-FP] resolves status and parses audit details', () => {
@@ -180,7 +175,6 @@ test('thread comments never render raw lifecycle markers or storage tags', () =>
         'Mở lại: Multi-frame roof confirms van',
     );
     assert.equal(formatThreadComment('[ADDRESSED][DISPUTE] box is correct'), 'Khiếu nại: box is correct');
-    assert.equal(formatThreadComment('[QC-FIXED]'), 'QC tự sửa');
     assert.equal(formatThreadComment('plain reply [PARAMS:sub_code=GEO-GND]'), 'plain reply');
     for (const raw of ['[ADDRESSED] x', '[REOPENED] y', '[NOT-AN-ISSUE] z [BASIS:consensus]']) {
         assert.doesNotMatch(formatThreadComment(raw), /\[[A-Z-]+/);

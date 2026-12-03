@@ -20,6 +20,23 @@ body[data-qc-readonly-annotations='true'] {
     .cvat-annotation-header-save-button,
     .cvat-annotation-header-undo-button,
     .cvat-annotation-header-redo-button,
+    .cvat-draw-rectangle-control,
+    .cvat-draw-polygon-control,
+    .cvat-draw-polyline-control,
+    .cvat-draw-points-control,
+    .cvat-draw-ellipse-control,
+    .cvat-draw-cuboid-control,
+    .cvat-draw-skeleton-control,
+    .cvat-draw-mask-control,
+    .cvat-edit-mask-control,
+    .cvat-slice-mask-control,
+    .cvat-merge-control,
+    .cvat-group-control,
+    .cvat-join-control,
+    .cvat-split-track-control,
+    .cvat-AI-tools-control,
+    .cvat-opencv-control,
+    .cvat-interactors-control,
     .cvat-canvas-context-menu:not(.cvat-qc-simple-context-menu) {
         display: none !important;
     }

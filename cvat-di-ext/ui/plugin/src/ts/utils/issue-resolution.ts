@@ -14,7 +14,6 @@ export const UNCLEAR_MARKER = '[UNCLEAR]';
 export const NOT_AN_ISSUE_MARKER = '[NOT-AN-ISSUE]';
 export const PRELABEL_FP_MARKER = '[PRELABEL-FP]';
 export const REOPENED_MARKER = '[REOPENED]';
-export const QC_FIXED_MARKER = '[QC-FIXED]';
 export const CONSENSUS_BASIS_TAG = '[BASIS:consensus]';
 export const CUSTOMER_BASIS_TAG = '[BASIS:customer]';
 
@@ -46,23 +45,8 @@ export function isResolutionComment(message: string | undefined): boolean {
         trimmed.startsWith(UNCLEAR_MARKER) ||
         trimmed.startsWith(NOT_AN_ISSUE_MARKER) ||
         trimmed.startsWith(PRELABEL_FP_MARKER) ||
-        trimmed.startsWith(REOPENED_MARKER) ||
-        trimmed.startsWith(QC_FIXED_MARKER)
+        trimmed.startsWith(REOPENED_MARKER)
     );
-}
-
-export function isIssueQcFixed(issue: Pick<Issue, 'resolved' | 'comments'>): boolean {
-    if (!issue.resolved) return false;
-    const lastMarker = [...(issue.comments || [])].reverse().find((comment) => {
-        const trimmed = comment.message?.trimStart() ?? '';
-        return (
-            trimmed.startsWith(QC_FIXED_MARKER) ||
-            trimmed.startsWith(NOT_AN_ISSUE_MARKER) ||
-            trimmed.startsWith(PRELABEL_FP_MARKER) ||
-            trimmed.startsWith(REOPENED_MARKER)
-        );
-    });
-    return Boolean(lastMarker?.message?.trimStart().startsWith(QC_FIXED_MARKER));
 }
 
 export function getIssueStatus(issue: Pick<Issue, 'resolved' | 'comments'>): IssueStatus {
@@ -113,7 +97,6 @@ export function getPrelabelFpDismissalFromComments(
         return (
             trimmed.startsWith(PRELABEL_FP_MARKER) ||
             trimmed.startsWith(NOT_AN_ISSUE_MARKER) ||
-            trimmed.startsWith(QC_FIXED_MARKER) ||
             trimmed.startsWith('[RESOLVED]') ||
             trimmed.startsWith(REOPENED_MARKER)
         );
@@ -174,7 +157,6 @@ export function getIssueResolutionBasis(
             trimmed.startsWith('[RESOLVED]') ||
             trimmed.startsWith(PRELABEL_FP_MARKER) ||
             trimmed.startsWith(NOT_AN_ISSUE_MARKER) ||
-            trimmed.startsWith(QC_FIXED_MARKER) ||
             trimmed.startsWith(REOPENED_MARKER)
         );
     });
@@ -197,7 +179,6 @@ const THREAD_MARKER_LABELS: Array<[string, string]> = [
     ['[REOPENED]', 'Mở lại'],
     ['[UNCLEAR]', 'Chuyển cấp'],
     ['[NOT-AN-ISSUE]', 'Bác bỏ lỗi'],
-    ['[QC-FIXED]', 'QC tự sửa'],
     ['[RESOLVED]', 'Chấp nhận'],
     ['[PRELABEL-FP]', 'Bác bỏ lỗi tiền nhãn'],
     ['[DISPUTE]', 'Khiếu nại'],

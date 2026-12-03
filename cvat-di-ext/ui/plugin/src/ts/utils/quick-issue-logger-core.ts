@@ -416,6 +416,38 @@ export function shouldShowQuickIssueSliderTrigger(dimension?: string | null): bo
     return String(dimension || '').trim().toLowerCase() !== 'audio';
 }
 
+/**
+ * Invariant: PM, QC1, and QC2 must never edit annotations on behalf of Annotator.
+ * Whenever a CVAT job is outside the `annotation` stage (`validation` or `acceptance`),
+ * annotations are locked strictly read-only across both 2D and 3D workspaces.
+ */
+export function shouldLockAnnotationsForStage(stage: string | null | undefined): boolean {
+    const norm = String(stage || '').trim().toLowerCase();
+    return Boolean(norm && norm !== 'annotation');
+}
+
+export function shouldBlockReadonlyEditKey(event: {
+    key?: string;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    target?: { tagName?: string; isContentEditable?: boolean; closest?: (sel: string) => unknown } | null;
+}): boolean {
+    const target = event?.target;
+    const tag = String(target?.tagName || '').toUpperCase();
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return false;
+    }
+    if (typeof target?.closest === 'function' && target.closest('.ant-modal, .ant-select-dropdown')) {
+        return false;
+    }
+    const key = String(event?.key || '');
+    const lower = key.toLowerCase();
+    if ((event?.ctrlKey || event?.metaKey) && (lower === 's' || lower === 'z' || lower === 'y' || lower === 'v')) {
+        return true;
+    }
+    return key === 'Delete' || key === 'Backspace';
+}
+
 // Pub-sub modal bus so plain menu factory (no React hooks) can open QuickIssueLoggerHost.
 type OpenListener = () => void;
 const listeners = new Set<OpenListener>();
