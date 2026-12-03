@@ -9,7 +9,6 @@
   ],
   "ignore": [".agents/workflows"],
   "extraPaths": ["backend"],
-  "stubPath": "typings",
   "venvPath": ".",
   "venv": ".venv",
   "pythonVersion": "3.14",

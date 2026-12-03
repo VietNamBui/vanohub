@@ -32,12 +32,13 @@ import {
     nearbyMissingIssues,
     openIssuesForObject,
 } from './utils/defect-menu';
+import { formatQuickSubmissionError, type QuickIssueVerdict } from './utils/quick-issue-logger-core';
 import { create3DIssueAsync } from './review-qc-actions';
 import { dispatchSelectSidebarTab } from './utils/plugin-di';
 
 const { Text } = Typography;
 
-type PointMenuMode = 'missing' | 'unclear' | 'unknown';
+type PointMenuMode = 'missing' | 'unknown' | 'unclear';
 
 interface PointMenuState {
     position: number[];
@@ -104,15 +105,34 @@ export default function DefectContextMenu3D(): JSX.Element | null {
     const menuRef = useRef<HTMLDivElement | null>(null);
     const [pointMenu, setPointMenu] = useState<PointMenuState | null>(null);
     const [pointMode, setPointMode] = useState<PointMenuMode>('missing');
-    const [selectedItemId, setSelectedItemId] = useState<string>('bad_fit');
+    const [selectedItemId, setSelectedItemId] = useState<string>('dim_size');
+    const [verdict, setVerdict] = useState<QuickIssueVerdict>('fail');
     const [missingClass, setMissingClass] = useState('');
     const [targetClass, setTargetClass] = useState('');
     const [note, setNote] = useState('');
     const [clampedPos, setClampedPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+    const [readonlyReview, setReadonlyReview] = useState<boolean>(
+        () => typeof document !== 'undefined' && document.body?.dataset?.qcReadonlyAnnotations === 'true',
+    );
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const syncReadonly = (event: Event): void => {
+            const detail = (event as CustomEvent<{ readonly?: boolean }>)?.detail;
+            if (typeof detail?.readonly === 'boolean') {
+                setReadonlyReview(detail.readonly);
+            } else if (typeof document !== 'undefined') {
+                setReadonlyReview(document.body?.dataset?.qcReadonlyAnnotations === 'true');
+            }
+        };
+        window.addEventListener('cvat-ext:readonly-review-changed', syncReadonly);
+        return () => window.removeEventListener('cvat-ext:readonly-review-changed', syncReadonly);
+    }, []);
 
     const { shapeMenuAllowed, pointMenuAllowed } = deriveDefectContextMenuAccess({
         is3D,
         workspace,
+        readonlyReview,
     });
 
     const jobLabels = useMemo<string[]>(() => {
@@ -140,19 +160,19 @@ export default function DefectContextMenu3D(): JSX.Element | null {
             }));
         items.push(
             {
-                id: 'CLS-UNCL',
-                code: 'CLS-UNCL',
-                primaryCategory: 'E2',
-                label: 'Chưa rõ (Lớp / Thuộc tính)',
-                defaultNote: 'Chưa rõ phân lớp hoặc thuộc tính — cần xác minh dọc track',
-                severity: 'major',
-            },
-            {
                 id: 'CLS-UNK',
                 code: 'CLS-UNK',
                 primaryCategory: 'E2',
-                label: 'Đối tượng chưa biết',
-                defaultNote: 'Đối tượng chưa biết — cần xác minh phân lớp',
+                label: 'Hỏi làm rõ — Đối tượng mơ hồ (CLS-UNK)',
+                defaultNote: 'Đối tượng mơ hồ / chưa biết — cần xác nhận nhãn',
+                severity: 'major',
+            },
+            {
+                id: 'CLS-UNCL',
+                code: 'CLS-UNCL',
+                primaryCategory: 'E2',
+                label: 'Hỏi làm rõ — Lớp / thuộc tính (CLS-UNCL)',
+                defaultNote: 'Chưa rõ nhãn lớp hoặc thuộc tính — cần xác nhận',
                 severity: 'major',
             },
         );
@@ -167,6 +187,7 @@ export default function DefectContextMenu3D(): JSX.Element | null {
     const shapeMenuVisible = shapeMenuAllowed && visible && ready && type === ContextMenuType.CANVAS_SHAPE && !!shapeState;
     const pointMenuVisible = pointMenuAllowed && !shapeMenuVisible && !(visible && type === ContextMenuType.CANVAS_SHAPE) && !!pointMenu;
     const anyVisible = shapeMenuVisible || pointMenuVisible;
+    const isClarificationSelected = selectedItem?.code === 'CLS-UNK' || selectedItem?.code === 'CLS-UNCL';
 
     useEffect(() => {
         document.body.dataset.qcDefectMenuActive = shapeMenuVisible ? 'true' : 'false';
@@ -183,7 +204,8 @@ export default function DefectContextMenu3D(): JSX.Element | null {
     useEffect(() => {
         if (shapeMenuVisible) {
             setPointMenu(null);
-            setSelectedItemId('bad_fit');
+            setSelectedItemId('dim_size');
+            setVerdict('fail');
             setTargetClass('');
             setNote('');
             setClampedPos({ left: reduxLeft, top: reduxTop });
@@ -244,7 +266,7 @@ export default function DefectContextMenu3D(): JSX.Element | null {
     }, [anyVisible, clientID, pointMenu, pointMode, selectedItemId, clampToViewport]);
 
     const effectiveDefectCode = shapeMenuVisible ?
-        (selectedItem?.code || 'GEO-SIZE') :
+        (selectedItem?.code || 'DIM-SIZE') :
         (pointMode === 'missing' ? 'EXI-MISS' : pointMode === 'unknown' ? 'CLS-UNK' : 'CLS-UNCL');
     const definitionSeverity = resolveServerDefectCode(
         effectiveDefectCode,
@@ -276,11 +298,11 @@ export default function DefectContextMenu3D(): JSX.Element | null {
             resolved = resolveServerDefectCode('CLS-UNCL', 'E2', null);
             params.sub_code = 'CLS-UNCL';
             params.unclear_aspect = 'both';
-            baseMsg = `Chưa rõ phân lớp / thuộc tính tại (${px.toFixed(1)}, ${py.toFixed(1)}, ${pz.toFixed(1)})m`;
+            baseMsg = `Chưa rõ lớp / thuộc tính tại (${px.toFixed(1)}, ${py.toFixed(1)}, ${pz.toFixed(1)})m`;
         } else if (pointMode === 'unknown') {
             resolved = resolveServerDefectCode('CLS-UNK', 'E2', null);
             params.sub_code = 'CLS-UNK';
-            baseMsg = `Đối tượng chưa biết tại (${px.toFixed(1)}, ${py.toFixed(1)}, ${pz.toFixed(1)})m`;
+            baseMsg = `Đối tượng mơ hồ / chưa biết tại (${px.toFixed(1)}, ${py.toFixed(1)}, ${pz.toFixed(1)})m`;
         } else {
             resolved = resolveServerDefectCode('EXI-MISS', 'E1', null);
             params.sub_code = 'EXI-MISS';
@@ -293,16 +315,16 @@ export default function DefectContextMenu3D(): JSX.Element | null {
 
         try {
             await (dispatch(create3DIssueAsync(pos, resolved.code, fullMsg, null, null, resolved.severity, params) as any) as Promise<any>);
-            message.success('Đã ghi lỗi 3D', 1.2);
-        } catch (err: any) {
-            message.error(`Không thể ghi lỗi: ${err?.message ?? err}`);
+            message.success('Đã ghi nhận issue 3D', 1.2);
+        } catch (err: unknown) {
+            message.error(formatQuickSubmissionError(err));
         }
     }, [pointMenu, pointMode, missingClass, note, closeMenu, dispatch]);
 
     const submitCuboidIssue = useCallback(async (): Promise<void> => {
         if (!shapeState) return;
         if (trackServerID === null && shapeServerID === null) {
-            message.warning('Lưu nhãn trước khi ghi lỗi');
+            message.warning('Lưu nhãn trước khi ghi lỗi đối tượng 3D');
             return;
         }
         const item = selectedItem;
@@ -318,10 +340,11 @@ export default function DefectContextMenu3D(): JSX.Element | null {
         );
         const params: Record<string, string> = { sub_code: preferred };
         if (isUnclear) params.unclear_aspect = 'both';
-        if (targetClass && preferred === 'CLS-LABEL') params.expected_class = targetClass;
+        if (!isUnclear && !isUnknown && verdict === 'edge') params.verdict = 'edge';
+        if (targetClass && preferred === 'CLS-WRG') params.expected_class = targetClass;
 
-        const baseMsg = targetClass && preferred === 'CLS-LABEL' ?
-            `Sai phân lớp (đúng là ${targetClass})` :
+        const baseMsg = targetClass && preferred === 'CLS-WRG' ?
+            `Sai nhãn đối tượng (đúng là ${targetClass})` :
             (item.defaultNote || item.label);
         const fullMsg = note.trim() ? `${baseMsg}: ${note.trim()}` : baseMsg;
         const pos16 = toPosition16(shapeState.points as number[] | undefined);
@@ -332,11 +355,11 @@ export default function DefectContextMenu3D(): JSX.Element | null {
             await (dispatch(
                 create3DIssueAsync(pos16, resolved.code, fullMsg, trackServerID, shapeServerID, resolved.severity, params) as any,
             ) as Promise<any>);
-            message.success(`Đã ghi lỗi: ${item.label}`, 1.2);
-        } catch (err: any) {
-            message.error(`Không thể ghi lỗi: ${err?.message ?? err}`);
+            message.success(`Đã ghi nhận: ${item.label}`, 1.2);
+        } catch (err: unknown) {
+            message.error(formatQuickSubmissionError(err));
         }
-    }, [shapeState, trackServerID, shapeServerID, selectedItem, targetClass, note, closeMenu, dispatch]);
+    }, [shapeState, trackServerID, shapeServerID, selectedItem, verdict, targetClass, note, closeMenu, dispatch]);
 
     if (!anyVisible) return null;
 
@@ -410,26 +433,45 @@ export default function DefectContextMenu3D(): JSX.Element | null {
                             className={`cvat-qc-tab-chip ${pointMode === 'missing' ? 'active' : ''}`}
                             onClick={() => setPointMode('missing')}
                         >
-                            Thiếu đối tượng
-                        </button>
-                        <button
-                            type='button'
-                            className={`cvat-qc-tab-chip ${pointMode === 'unclear' ? 'active' : ''}`}
-                            onClick={() => setPointMode('unclear')}
-                        >
-                            Chưa rõ
+                            Thiếu đối tượng (EXI-MISS)
                         </button>
                         <button
                             type='button'
                             className={`cvat-qc-tab-chip ${pointMode === 'unknown' ? 'active' : ''}`}
                             onClick={() => setPointMode('unknown')}
                         >
-                            Chưa biết
+                            Hỏi làm rõ (CLS-UNK)
+                        </button>
+                        <button
+                            type='button'
+                            className={`cvat-qc-tab-chip ${pointMode === 'unclear' ? 'active' : ''}`}
+                            onClick={() => setPointMode('unclear')}
+                        >
+                            Chưa rõ (CLS-UNCL)
                         </button>
                     </div>
                 )}
 
-                {((shapeMenuVisible && selectedItem?.code === 'CLS-LABEL') || (pointMenuVisible && pointMode === 'missing')) && (
+                {shapeMenuVisible && !isClarificationSelected && (
+                    <div className='cvat-qc-tab-chips'>
+                        <button
+                            type='button'
+                            className={`cvat-qc-tab-chip ${verdict === 'fail' ? 'active' : ''}`}
+                            onClick={() => setVerdict('fail')}
+                        >
+                            Lỗi sai (Fail)
+                        </button>
+                        <button
+                            type='button'
+                            className={`cvat-qc-tab-chip ${verdict === 'edge' ? 'active' : ''}`}
+                            onClick={() => setVerdict('edge')}
+                        >
+                            Lệch biên (Edge)
+                        </button>
+                    </div>
+                )}
+
+                {((shapeMenuVisible && selectedItem?.code === 'CLS-WRG') || (pointMenuVisible && pointMode === 'missing')) && (
                     <div className='cvat-qc-simple-chips'>
                         {jobLabels.map((lbl) => {
                             const active = (shapeMenuVisible ? targetClass : missingClass) === lbl;
@@ -468,7 +510,7 @@ export default function DefectContextMenu3D(): JSX.Element | null {
                     type='primary'
                     onClick={() => { void (shapeMenuVisible ? submitCuboidIssue() : submitPointIssue()); }}
                 >
-                    Ghi lỗi
+                    Ghi nhận
                 </Button>
             </div>
         </div>,

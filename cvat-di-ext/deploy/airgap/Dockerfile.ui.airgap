@@ -19,7 +19,12 @@ COPY --from=di_ext ui/ /tmp/features/di_ext/ui/
 COPY --from=di_ext patches/ /tmp/patches/
 COPY --from=di_ext scripts/apply_seams.mjs /tmp/apply_seams.mjs
 
-RUN node /tmp/apply_seams.mjs apply --cvat-dir=/tmp --patches-dir=/tmp/patches && \
+# Default APPLY_SEAMS=0 keeps upstream CVAT source 100% unmodified inside the build container;
+# the plugin runs via stock CLIENT_PLUGINS + runtime DI bridge (Review3dDiHost + createRuntimeDiBridge).
+ARG APPLY_SEAMS=0
+RUN if [ "${APPLY_SEAMS}" = "1" ]; then \
+        node /tmp/apply_seams.mjs apply --cvat-dir=/tmp --patches-dir=/tmp/patches; \
+    fi && \
     DISABLE_HUSKY=1 yarn install --immutable
 
 ARG CLIENT_PLUGINS=/tmp/features/di_ext/ui/plugin

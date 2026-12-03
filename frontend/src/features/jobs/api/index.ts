@@ -1,6 +1,6 @@
 import { apiClient } from '../../../shared/api/client'
 import { cleanParams, type Paginated } from '../../../shared/api/types'
-import type { Job, JobDetail, JobFilters, QueueStage } from '../types'
+import type { Job, JobDetail, JobFilters, JobIssue, QueueStage } from '../types'
 
 const p = (projectId: number, path: string) => `/projects/${projectId}/${path}`
 
@@ -55,3 +55,6 @@ export const getJobQueue = async (projectId: number, batch?: number) =>
       params: cleanParams({ batch }),
     })
   ).data
+
+export const resolveJobIssue = async (projectId: number, jobId: number, cvatIssueId: number, resolved: boolean) =>
+  (await apiClient.post<JobIssue>(p(projectId, `jobs/${jobId}/issues/${cvatIssueId}/resolve/`), { resolved })).data

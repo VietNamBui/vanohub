@@ -7,7 +7,8 @@ import { dayMonth, dayMonthTime, fromDateInput, toDateInput } from '../../../sha
 import { Badge, Button, Drawer, ErrorBox, Input, Loading, Person } from '../../../shared/ui/primitives'
 import { cx } from '../../../utils/cx'
 import type { UserBrief } from '../../../shared/api/types'
-import type { JobStep } from '../../jobs/types'
+import type { JobIssue, JobStep } from '../../jobs/types'
+import { resolveJobIssue } from '../../jobs/api'
 import { useProject } from '../../projects/projectContext'
 import { assignQc2, bulkAssign, getJob, setJobDeadline } from '../api'
 import { StageBadge, StateBadge } from '../components'
@@ -245,7 +246,21 @@ export default function JobDrawer({
               )}
             </Row>
             <Row label="Issue QC">
-              <JobIssuesControl key={job.id} code={job.code} issues={job.issues} cvatUrl={job.cvat_url} />
+              <JobIssuesControl
+                key={job.id}
+                code={job.code}
+                issues={job.issues}
+                cvatUrl={job.cvat_url}
+                onToggleResolve={
+                  can('manage_jobs') && job.status !== 'delivered'
+                    ? async (issue: JobIssue, nextResolved: boolean) => {
+                        await resolveJobIssue(orgId, job.id, issue.id, nextResolved)
+                        retry()
+                        onChanged()
+                      }
+                    : undefined
+                }
+              />
             </Row>
           </dl>
           <div className="border-t border-[#ECEBEC] px-6 py-5">

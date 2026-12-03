@@ -58,6 +58,12 @@ const CATEGORY_TITLES: Record<string, string> = {
     EXI: 'Tồn tại',
     CLS: 'Phân lớp',
     GEO: 'Hình học',
+    POS: 'Hình học',
+    DIM: 'Hình học',
+    ROT: 'Hình học',
+    BND: 'Hình học',
+    ATR: 'Thuộc tính & Che khuất',
+    OCC: 'Thuộc tính & Che khuất',
     TRK: 'Theo vết',
     LOG: 'Logic',
 };
@@ -117,159 +123,20 @@ export const SEVERITY_COLOR: Record<string, string> = {
 
 export const DOMAIN_DEFECT_CATEGORIES: DomainDefectCategory[] = [
     {
-        id: 'GEOMETRY',
-        primaryCode: 'E3',
-        name: 'Hình học',
-        icon: '📐',
-        color: CVAT_PALETTE.issue,
-        inspectionViews: 'Trên · Cạnh · Trước',
-        description: '7 tham số: tâm XYZ, kích thước Dài-Rộng-Cao, hướng đầu xe, chạm đất Z',
-        defects: [
-            {
-                code: 'GEO-HDG',
-                label: 'Ngược hướng đầu xe 180°',
-                name: 'Ngược hướng đầu xe 180°',
-                description: 'Mũi tên ngược 180° so với hướng đầu xe',
-                inspectionView: 'Chiếu bằng',
-                severity: 'major',
-            },
-            {
-                code: 'GEO-POS',
-                label: 'Lệch tâm hộp (XYZ)',
-                name: 'Lệch tâm hộp (XYZ)',
-                description: 'Tâm hộp lệch khỏi tâm cụm điểm vật thể',
-                inspectionView: 'Chiếu bằng / Cạnh',
-                severity: 'major',
-            },
-            {
-                code: 'GEO-SIZE',
-                label: 'Sai kích thước (Dài-Rộng-Cao)',
-                name: 'Sai kích thước (Dài-Rộng-Cao)',
-                description: 'Kích thước hộp quá to hoặc quá nhỏ so với vật thể',
-                inspectionView: 'Chiếu bằng / Cạnh / Trước',
-                severity: 'major',
-            },
-            {
-                code: 'GEO-GND',
-                label: 'Chạm mặt đất (Z)',
-                name: 'Chạm mặt đất (Z)',
-                description: 'Đáy hộp không chạm đất: vật thể lơ lửng hoặc xuyên mặt đường',
-                inspectionView: 'Chiếu cạnh / Trước',
-                severity: 'major',
-            },
-            {
-                code: 'GEO-YAW',
-                label: 'Lệch góc hướng (Yaw)',
-                name: 'Lệch góc hướng (Yaw)',
-                description: 'Hướng quay lệch góc nhỏ so với cụm điểm vật thể',
-                inspectionView: 'Chiếu bằng',
-                severity: 'minor',
-            },
-            {
-                code: 'GEO-TILT',
-                label: 'Nghiêng Pitch / Roll',
-                name: 'Nghiêng Pitch / Roll',
-                description: 'Hộp nghiêng quá góc mặt đường cho phép (Pitch / Roll)',
-                inspectionView: 'Chiếu cạnh / Trước',
-                severity: 'minor',
-            },
-            {
-                code: 'GEO-FIT',
-                label: 'Độ ôm sát cụm điểm',
-                name: 'Độ ôm sát cụm điểm',
-                description: 'Đường bao không ôm sát cụm điểm vật thể',
-                inspectionView: 'Mọi góc nhìn',
-                severity: 'minor',
-            },
-        ],
-    },
-    {
-        id: 'TRACKING',
-        primaryCode: 'E6',
-        name: 'Theo vết',
-        icon: '🔗',
-        color: CVAT_PALETTE.primary,
-        inspectionViews: 'Toàn chuỗi frame',
-        description: 'Lỗi theo vết qua thời gian: tráo ID, đứt đoạn track, nhảy vị trí, co giãn kích thước',
-        defects: [
-            {
-                code: 'TRK-IDSW',
-                label: 'Tráo đổi ID (ID Switch)',
-                name: 'Tráo đổi ID',
-                description: 'Hai track cắt nhau hoặc đổi ID cho nhau khi đi sát',
-                inspectionView: 'Chuỗi frame',
-                severity: 'major',
-                trackOnly: true,
-            },
-            {
-                code: 'TRK-FRAG',
-                label: 'Đứt đoạn track',
-                name: 'Đứt đoạn track',
-                description: 'Cùng một xe bị gán 2 ID nối tiếp sau đoạn bị che khuất',
-                inspectionView: 'Chuỗi frame',
-                severity: 'major',
-                trackOnly: true,
-            },
-            {
-                code: 'TRK-JUMP',
-                label: 'Nhảy vị trí / vận tốc',
-                name: 'Nhảy vị trí / vận tốc',
-                description: 'Vị trí nhảy vọt, vận tốc tức thời không hợp lý giữa 2 frame',
-                inspectionView: 'Chuỗi frame',
-                severity: 'major',
-                trackOnly: true,
-            },
-            {
-                code: 'TRK-SIZE',
-                label: 'Trôi kích thước dọc track',
-                name: 'Trôi kích thước dọc track',
-                description: 'Dài, Rộng, Cao thay đổi dần qua các frame dù là vật rắn',
-                inspectionView: 'Chuỗi frame',
-                severity: 'minor',
-                trackOnly: true,
-            },
-            {
-                code: 'TRK-CLS',
-                label: 'Đổi phân lớp giữa track',
-                name: 'Đổi phân lớp giữa track',
-                description: 'Phân lớp bị thay đổi giữa các frame của cùng 1 track',
-                inspectionView: 'Chuỗi frame',
-                severity: 'major',
-                trackOnly: true,
-            },
-        ],
-    },
-    {
         id: 'EXISTENCE',
         primaryCode: 'E1',
-        name: 'Tồn tại',
+        name: 'Thiếu đối tượng',
         icon: '📦',
         color: CVAT_PALETTE.conflict,
         inspectionViews: 'Mọi góc nhìn · Chiếu bằng',
-        description: 'Bỏ sót vật thể, hộp ma / vẽ thừa, hoặc hai hộp trùng lặp',
+        description: 'Có đối tượng trong dữ liệu LiDAR/ảnh nhưng chưa được gán nhãn',
         defects: [
             {
-                code: 'EXI-EXTRA',
-                label: 'Hộp ma / Vẽ thừa',
-                name: 'Hộp ma / Vẽ thừa',
-                description: 'Vẽ hộp 3D trên nhiễu hoặc không có vật thể thực',
-                inspectionView: 'Mọi góc nhìn',
-                severity: 'major',
-            },
-            {
-                code: 'EXI-DUP',
-                label: 'Hộp trùng lặp / Gộp nhầm',
-                name: 'Hộp trùng lặp / Gộp nhầm',
-                description: 'Hai hộp đè lên cùng 1 vật hoặc 2 vật bị gộp vào 1 hộp',
-                inspectionView: 'Mọi góc nhìn',
-                severity: 'major',
-            },
-            {
                 code: 'EXI-MISS',
-                label: 'Thiếu hộp 3D (Bỏ sót)',
-                name: 'Bỏ sót vật thể',
-                description: 'Cụm điểm trên đám mây điểm bị bỏ sót chưa gán hộp',
-                inspectionView: 'Chiếu bằng',
+                label: 'Thiếu đối tượng (Bỏ sót)',
+                name: 'Thiếu đối tượng',
+                description: 'Có đối tượng trong dữ liệu LiDAR/ảnh nhưng chưa được gán nhãn',
+                inspectionView: 'Chiếu bằng / Ảnh',
                 severity: 'major',
             },
         ],
@@ -277,54 +144,145 @@ export const DOMAIN_DEFECT_CATEGORIES: DomainDefectCategory[] = [
     {
         id: 'CLASS',
         primaryCode: 'E2',
-        name: 'Phân lớp & Thuộc tính',
+        name: 'Sai nhãn & Đối tượng mơ hồ',
         icon: '🏷️',
         color: CVAT_PALETTE.info,
         inspectionViews: 'Camera + LiDAR',
-        description: 'Phân lớp đối tượng & thuộc tính',
+        description: 'Gán sai loại đối tượng (CLS-WRG) hoặc đối tượng mơ hồ cần hỏi làm rõ (CLS-UNK)',
         defects: [
             {
-                code: 'CLS-LABEL',
-                label: 'Sai phân lớp',
-                name: 'Sai phân lớp',
-                description: 'Nhầm lẫn giữa các lớp đối tượng',
+                code: 'CLS-WRG',
+                label: 'Sai nhãn đối tượng',
+                name: 'Sai nhãn đối tượng',
+                description: 'Gán sai loại (class) đối tượng',
                 inspectionView: 'Camera + LiDAR',
                 severity: 'major',
             },
+        ],
+    },
+    {
+        id: 'GEOMETRY',
+        primaryCode: 'E3',
+        name: 'Sai hình học & hướng hộp 3D',
+        icon: '📐',
+        color: CVAT_PALETTE.issue,
+        inspectionViews: 'Trên · Cạnh · Trước',
+        description: 'Hướng đầu (GEO-HDG), vị trí (POS-SHIFT), kích thước (DIM-SIZE), góc xoay (ROT-YAW), lệch biên (BND-DRIFT)',
+        defects: [
             {
-                code: 'CLS-ATTR',
-                label: 'Sai thuộc tính',
-                name: 'Sai thuộc tính',
-                description: 'Sai trạng thái chuyển động hoặc thuộc tính đặc thù',
-                inspectionView: 'Ảnh Camera',
+                code: 'GEO-HDG',
+                label: 'Sai hướng đầu (Heading)',
+                name: 'Sai hướng đầu',
+                description: 'Hướng mũi tên đầu hộp bị ngược hoặc sai hướng di chuyển',
+                inspectionView: 'Chiếu bằng',
+                severity: 'major',
+            },
+            {
+                code: 'POS-SHIFT',
+                label: 'Lệch vị trí hộp',
+                name: 'Lệch vị trí',
+                description: 'Tâm hộp lệch khỏi cụm điểm hoặc vị trí thực của đối tượng',
+                inspectionView: 'Chiếu bằng / Cạnh',
+                severity: 'major',
+            },
+            {
+                code: 'DIM-SIZE',
+                label: 'Sai kích thước hộp',
+                name: 'Sai kích thước hộp',
+                description: 'Kích thước Dài-Rộng-Cao quá to hoặc quá nhỏ so với đối tượng',
+                inspectionView: 'Chiếu bằng / Cạnh / Trước',
+                severity: 'major',
+            },
+            {
+                code: 'ROT-YAW',
+                label: 'Sai góc xoay',
+                name: 'Sai góc xoay',
+                description: 'Góc xoay hộp lệch so với trục của đối tượng',
+                inspectionView: 'Chiếu bằng / Cạnh',
+                severity: 'major',
+            },
+            {
+                code: 'BND-DRIFT',
+                label: 'Lệch biên / Không ôm sát',
+                name: 'Lệch biên',
+                description: 'Biên hộp lệch hoặc không ôm khít cụm điểm đối tượng',
+                inspectionView: 'Mọi góc nhìn',
+                severity: 'major',
+            },
+        ],
+    },
+    {
+        id: 'FALSE_POSITIVE',
+        primaryCode: 'E4',
+        name: 'Gán thừa đối tượng',
+        icon: '🚫',
+        color: CVAT_PALETTE.neutral,
+        inspectionViews: 'Mọi góc nhìn',
+        description: 'Vẽ dư hộp 3D/2D hoặc gán nhầm nhiễu điểm LiDAR / nền thành đối tượng',
+        defects: [
+            {
+                code: 'EXI-FP',
+                label: 'Gán thừa đối tượng / Hộp dư',
+                name: 'Gán thừa đối tượng',
+                description: 'Vẽ dư hộp 3D/2D hoặc gán nhầm nhiễu điểm LiDAR / nền thành đối tượng',
+                inspectionView: 'Mọi góc nhìn',
                 severity: 'minor',
             },
         ],
     },
     {
-        id: 'LOGIC',
+        id: 'ATTRIBUTE',
         primaryCode: 'E5',
-        name: 'Quy tắc & Logic',
-        icon: '⚠️',
+        name: 'Sai thuộc tính & che khuất',
+        icon: '⚙️',
         color: CVAT_PALETTE.danger,
-        inspectionViews: 'Ngữ cảnh 3D',
-        description: 'Ràng buộc vật lý, va chạm, hoặc vi phạm ngữ cảnh giao thông',
+        inspectionViews: 'Camera + LiDAR',
+        description: 'Chọn sai thuộc tính (ATR-WRG) hoặc đánh sai cờ che khuất (OCC-WRG)',
         defects: [
             {
-                code: 'LOG-REL',
-                label: 'Va chạm / Xuyên thấu hộp',
-                name: 'Xuyên thấu / Va chạm',
-                description: 'Vật thể xuyên thấu nhau hoặc vi phạm không gian vật lý',
-                inspectionView: 'Cảnh 3D',
+                code: 'ATR-WRG',
+                label: 'Sai thuộc tính',
+                name: 'Sai thuộc tính',
+                description: 'Chọn sai giá trị thuộc tính của đối tượng',
+                inspectionView: 'Camera + LiDAR',
                 severity: 'major',
             },
             {
-                code: 'LOG-RULE',
-                label: 'Vi phạm quy tắc ngữ cảnh',
-                name: 'Vi phạm quy tắc',
-                description: 'Sai quy tắc giao thông hoặc quan hệ vật lý',
-                inspectionView: 'Cảnh 3D',
+                code: 'OCC-WRG',
+                label: 'Sai cờ che khuất',
+                name: 'Sai cờ che khuất',
+                description: 'Đánh sai mức độ hoặc cờ che khuất (occlusion)',
+                inspectionView: 'Ảnh Camera / LiDAR',
+                severity: 'minor',
+            },
+        ],
+    },
+    {
+        id: 'TRACKING',
+        primaryCode: 'E6',
+        name: 'Lỗi nối track qua các frame',
+        icon: '🔗',
+        color: CVAT_PALETTE.primary,
+        inspectionViews: 'Toàn chuỗi frame',
+        description: 'Tráo ID giữa các đối tượng (TRK-IDSW) hoặc đứt một đối tượng thành nhiều track rời (TRK-BRK)',
+        defects: [
+            {
+                code: 'TRK-IDSW',
+                label: 'Tráo đổi ID (ID Switch)',
+                name: 'Tráo đổi ID',
+                description: 'Hai đối tượng bị tráo ID giữa các frame',
+                inspectionView: 'Chuỗi frame',
                 severity: 'major',
+                trackOnly: true,
+            },
+            {
+                code: 'TRK-BRK',
+                label: 'Đứt đoạn track',
+                name: 'Đứt đoạn track',
+                description: 'Một đối tượng bị đứt thành nhiều track rời qua các frame',
+                inspectionView: 'Chuỗi frame',
+                severity: 'major',
+                trackOnly: true,
             },
         ],
     },
@@ -333,70 +291,81 @@ export const DOMAIN_DEFECT_CATEGORIES: DomainDefectCategory[] = [
 export const SIMPLIFIED_ERROR_CATEGORIES: SimplifiedErrorCategory[] = [
     {
         code: 'E1',
-        name: 'Thiếu / Thừa đối tượng',
-        description: 'Bỏ sót, trùng lặp hoặc hộp ma',
-        domainTitle: 'Tồn tại',
+        name: 'Thiếu đối tượng',
+        description: 'Có đối tượng trong dữ liệu LiDAR/ảnh nhưng chưa được gán nhãn (EXI-MISS)',
+        domainTitle: 'Thiếu đối tượng',
         icon: '📦',
         color: CVAT_PALETTE.conflict,
         inspectionView: 'Mọi góc nhìn · Chiếu bằng',
     },
     {
         code: 'E2',
-        name: 'Sai phân lớp',
-        description: 'Sai lớp hoặc phân lớp con của đối tượng',
-        domainTitle: 'Phân lớp',
+        name: 'Sai nhãn & đối tượng mơ hồ',
+        description: 'Gán sai loại đối tượng (CLS-WRG) hoặc đối tượng mơ hồ cần hỏi làm rõ (CLS-UNK)',
+        domainTitle: 'Sai nhãn',
         icon: '🏷️',
         color: CVAT_PALETTE.info,
         inspectionView: 'Camera + LiDAR',
     },
     {
         code: 'E3',
-        name: 'Sai hình học 3D',
-        description: 'Vị trí XYZ, kích thước Dài-Rộng-Cao, hướng Yaw, chạm đất, độ nghiêng',
-        domainTitle: 'Hình học',
+        name: 'Sai hình học & hướng hộp 3D',
+        description: 'GEO-HDG, POS-SHIFT, DIM-SIZE, ROT-YAW, BND-DRIFT',
+        domainTitle: 'Hình học 3D',
         icon: '📐',
         color: CVAT_PALETTE.issue,
         inspectionView: 'Trên · Cạnh · Trước',
     },
     {
         code: 'E4',
-        name: 'Sai thuộc tính',
-        description: 'Thiếu hoặc sai giá trị thuộc tính đối tượng',
-        domainTitle: 'Thuộc tính',
-        icon: '⚙️',
-        color: CVAT_PALETTE.info,
-        inspectionView: 'Ảnh Camera',
+        name: 'Gán thừa đối tượng',
+        description: 'Vẽ dư hộp 3D/2D hoặc gán nhầm nhiễu điểm LiDAR / nền thành đối tượng (EXI-FP)',
+        domainTitle: 'Gán thừa',
+        icon: '🚫',
+        color: CVAT_PALETTE.neutral,
+        inspectionView: 'Mọi góc nhìn',
     },
     {
         code: 'E5',
-        name: 'Vi phạm logic / quy tắc',
-        description: 'Mâu thuẫn giữa phân lớp, kích thước, thuộc tính hoặc ngữ cảnh',
-        domainTitle: 'Logic',
-        icon: '⚠️',
+        name: 'Sai thuộc tính & che khuất',
+        description: 'Chọn sai thuộc tính (ATR-WRG) hoặc đánh sai cờ che khuất (OCC-WRG)',
+        domainTitle: 'Thuộc tính & Che khuất',
+        icon: '⚙️',
         color: CVAT_PALETTE.danger,
-        inspectionView: 'Ngữ cảnh 3D',
+        inspectionView: 'Camera + LiDAR',
     },
     {
         code: 'E6',
-        name: 'Lỗi theo vết (Tracking)',
-        description: 'Sai ID, tráo ID, nhảy vị trí hoặc kích thước không nhất quán dọc track',
-        domainTitle: 'Theo vết',
+        name: 'Lỗi nối track qua các frame',
+        description: 'Tráo ID (TRK-IDSW) hoặc đứt track thành nhiều đoạn rời (TRK-BRK)',
+        domainTitle: 'Theo vết (Track)',
         icon: '🔗',
         color: CVAT_PALETTE.primary,
         inspectionView: 'Toàn chuỗi frame',
     },
 ];
 
+// Backward-compatible aliases mapping legacy plugin codes onto VanoHub's canonical E1..E6 codes.
 export const VANOHUB_CODE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-    'EXI-FP': 'EXI-EXTRA',
-    'CLS-WRG': 'CLS-LABEL',
-    'POS-SHIFT': 'GEO-POS',
-    'DIM-SIZE': 'GEO-SIZE',
-    'ROT-YAW': 'GEO-YAW',
-    'BND-DRIFT': 'GEO-FIT',
-    'ATR-WRG': 'CLS-ATTR',
-    'OCC-WRG': 'CLS-ATTR',
-    'TRK-BRK': 'TRK-FRAG',
+    'EXI-EXTRA': 'EXI-FP',
+    'EXI-EXTR': 'EXI-FP',
+    'EXI-DUP': 'EXI-FP',
+    'EXI-DUPL': 'EXI-FP',
+    'CLS-LABEL': 'CLS-WRG',
+    'CLS-WRNG': 'CLS-WRG',
+    'CLS-SUB': 'CLS-WRG',
+    'GEO-HEAD': 'GEO-HDG',
+    'GEO-POS': 'POS-SHIFT',
+    'GEO-GND': 'POS-SHIFT',
+    'GEO-SIZE': 'DIM-SIZE',
+    'GEO-YAW': 'ROT-YAW',
+    'GEO-TILT': 'ROT-YAW',
+    'GEO-FIT': 'BND-DRIFT',
+    'CLS-ATTR': 'ATR-WRG',
+    'ATT-MISS': 'ATR-WRG',
+    'ATT-VAL': 'ATR-WRG',
+    'TRK-FRAG': 'TRK-BRK',
+    'TRK-SWCH': 'TRK-IDSW',
 });
 
 export function mapToPrimaryCategory(code: string): string {
@@ -404,40 +373,40 @@ export function mapToPrimaryCategory(code: string): string {
     if (/^E[1-6]$/.test(upper)) return upper;
     const mapping: Record<string, string> = {
         'EXI-MISS': 'E1',
-        'EXI-EXTRA': 'E1',
-        'EXI-EXTR': 'E1',
-        'EXI-FP': 'E1',
-        'EXI-DUP': 'E1',
-        'EXI-DUPL': 'E1',
-        'CLS-LABEL': 'E2',
         'CLS-WRG': 'E2',
+        'CLS-LABEL': 'E2',
         'CLS-UNK': 'E2',
         'CLS-UNCL': 'E2',
         'CLS-WRNG': 'E2',
         'CLS-SUB': 'E2',
-        'CLS-ATTR': 'E4',
-        'ATR-WRG': 'E4',
-        'OCC-WRG': 'E4',
-        'GEO-POS': 'E3',
-        'POS-SHIFT': 'E3',
         'GEO-HDG': 'E3',
         'GEO-HEAD': 'E3',
-        'GEO-SIZE': 'E3',
-        'DIM-SIZE': 'E3',
+        'POS-SHIFT': 'E3',
+        'GEO-POS': 'E3',
         'GEO-GND': 'E3',
-        'GEO-YAW': 'E3',
+        'DIM-SIZE': 'E3',
+        'GEO-SIZE': 'E3',
         'ROT-YAW': 'E3',
+        'GEO-YAW': 'E3',
         'GEO-TILT': 'E3',
-        'GEO-FIT': 'E3',
         'BND-DRIFT': 'E3',
-        'ATT-MISS': 'E4',
-        'ATT-VAL': 'E4',
+        'GEO-FIT': 'E3',
+        'EXI-FP': 'E4',
+        'EXI-EXTRA': 'E4',
+        'EXI-EXTR': 'E4',
+        'EXI-DUP': 'E4',
+        'EXI-DUPL': 'E4',
+        'ATR-WRG': 'E5',
+        'OCC-WRG': 'E5',
+        'CLS-ATTR': 'E5',
+        'ATT-MISS': 'E5',
+        'ATT-VAL': 'E5',
         'LOG-REL': 'E5',
         'LOG-RULE': 'E5',
         'TRK-IDSW': 'E6',
         'TRK-SWCH': 'E6',
-        'TRK-FRAG': 'E6',
         'TRK-BRK': 'E6',
+        'TRK-FRAG': 'E6',
         'TRK-SIZE': 'E6',
         'TRK-SCALE': 'E6',
         'TRK-YAW': 'E6',
@@ -446,8 +415,17 @@ export function mapToPrimaryCategory(code: string): string {
         'TRK-ATTR': 'E6',
     };
     if (mapping[upper]) return mapping[upper];
-    if (upper.startsWith('EXI-') || upper.startsWith('BDD_MISSED') || upper.startsWith('BDD_DUPLICATE')) return 'E1';
-    if (upper.startsWith('CLS-ATTR') || upper.startsWith('ATR-') || upper.startsWith('OCC-') || upper.startsWith('DMS_OCC')) return 'E4';
+    if (upper.startsWith('EXI-MISS') || upper.startsWith('BDD_MISSED')) return 'E1';
+    if (
+        upper.startsWith('CLS-ATTR') ||
+        upper.startsWith('ATR-') ||
+        upper.startsWith('OCC-') ||
+        upper.startsWith('ATT-') ||
+        upper.startsWith('DMS_OCC') ||
+        upper.startsWith('LOG-')
+    ) {
+        return 'E5';
+    }
     if (upper.startsWith('CLS-') || upper.startsWith('BDD_INVALID_TAXONOMY')) return 'E2';
     if (
         upper.startsWith('GEO-') ||
@@ -460,6 +438,7 @@ export function mapToPrimaryCategory(code: string): string {
     ) {
         return 'E3';
     }
+    if (upper.startsWith('EXI-') || upper.startsWith('BDD_DUPLICATE')) return 'E4';
     if (upper.startsWith('TRK-') || /^DMS_00[126]/.test(upper)) return 'E6';
     return 'E5';
 }
@@ -514,14 +493,14 @@ export function getDefectBadgeInfo(rawCodeOrCategory: string): DefectBadgeInfo {
     for (const cat of DOMAIN_DEFECT_CATEGORIES) {
         for (const def of cat.defects) {
             if (def.code.toUpperCase() === norm || def.code.toUpperCase() === canonicalNorm) {
-                const mappedPrimary = def.code.toUpperCase() === 'CLS-ATTR' ? 'E4' : cat.primaryCode;
+                const mappedPrimary = cat.primaryCode;
                 const targetScope = def.code.toUpperCase() === 'EXI-MISS' ?
                     'point_cloud' :
                     (def.trackOnly || cat.id === 'TRACKING' ? 'track' : 'object');
                 return {
                     code: norm,
                     categoryCode: mappedPrimary,
-                    categoryTitle: mappedPrimary === 'E4' ? 'Thuộc tính' : cat.name.split(' (')[0],
+                    categoryTitle: cat.name.split(' (')[0],
                     defectTitle: def.label,
                     icon: cat.icon,
                     color: cat.color,
@@ -554,7 +533,7 @@ export function getDefectBadgeInfo(rawCodeOrCategory: string): DefectBadgeInfo {
             code: norm || primary,
             categoryCode: primary,
             categoryTitle: catObj.domainTitle || catObj.name,
-            defectTitle: catObj.name,
+            defectTitle: PLAIN_TITLES_BY_CODE[norm] || catObj.name,
             icon: catObj.icon || '⚠️',
             color: catObj.color || CVAT_PALETTE.issue,
             owner: 'annotator',
@@ -579,6 +558,7 @@ export interface ParsedIssueMessage {
     code: string;
     categoryCode: string;
     severity: string;
+    verdict: 'fail' | 'edge';
     ref: string | null;
     defectTitle: string;
     categoryTitle: string;
@@ -602,10 +582,12 @@ export function parseIssueComment(message: string): ParsedIssueMessage {
     if (!match) {
         const badge = getDefectBadgeInfo('E5');
         const params = parseParamsTag(msg);
+        const verdict = (params.verdict || '').trim().toLowerCase() === 'edge' ? 'edge' : 'fail';
         return {
             code: 'E5',
             categoryCode: 'E5',
-            severity: 'major',
+            severity: 'minor',
+            verdict,
             ref: null,
             defectTitle: 'Lỗi gán nhãn',
             categoryTitle: badge.categoryTitle,
@@ -617,7 +599,6 @@ export function parseIssueComment(message: string): ParsedIssueMessage {
     }
 
     const code = match[1].toUpperCase();
-    const severity = (match[2] || 'major').toLowerCase();
     const ref = match[3] || null;
     let rest = match[4] || '';
 
@@ -635,6 +616,11 @@ export function parseIssueComment(message: string): ParsedIssueMessage {
 
     const effectiveCode = (params.sub_code || code).trim().toUpperCase();
     const badge = getDefectBadgeInfo(effectiveCode);
+    const defaultSev = badge.severity === 'minor' || badge.severity === 'critical' ? badge.severity : 'major';
+    const severity = (match[2] || defaultSev).toLowerCase();
+    const verdict = effectiveCode !== 'EXI-MISS' && (params.verdict || '').trim().toLowerCase() === 'edge' ?
+        'edge' :
+        'fail';
 
     const sep = '(?:\\s*[:—]|\\s+-\\s+|$)\\s*';
     const prefixPatterns = [
@@ -656,6 +642,7 @@ export function parseIssueComment(message: string): ParsedIssueMessage {
         code: effectiveCode,
         categoryCode: badge.categoryCode,
         severity,
+        verdict,
         ref,
         defectTitle: badge.defectTitle,
         categoryTitle: badge.categoryTitle,
@@ -704,8 +691,7 @@ export function subDefectsForCategory(primaryCode: string, isTrack: boolean): Su
         for (const def of cat.defects) {
             if (def.code === 'EXI-MISS') continue;
             if (def.trackOnly && !isTrack) continue;
-            const mapped = def.code === 'CLS-ATTR' ? 'E4' : cat.primaryCode;
-            if (mapped === upper) {
+            if (cat.primaryCode === upper) {
                 out.push(def);
             }
         }
@@ -770,53 +756,94 @@ export interface PlainCuboidDefectAction {
 
 export const PLAIN_CUBOID_DEFECT_ACTIONS: PlainCuboidDefectAction[] = [
     {
-        id: 'extra_box',
-        label: 'Hộp ma / Vẽ thừa',
-        preferredCode: 'EXI-EXTRA',
-        fallbackCode: 'E1',
-        defaultSeverity: 'major',
-        defaultNote: 'Hộp ma hoặc vẽ thừa — kiểm tra & xóa trên toàn track',
-    },
-    {
         id: 'wrong_class',
-        label: 'Sai phân lớp',
-        preferredCode: 'CLS-LABEL',
+        label: 'Sai nhãn đối tượng',
+        preferredCode: 'CLS-WRG',
         fallbackCode: 'E2',
         defaultSeverity: 'major',
-        defaultNote: 'Sai phân lớp đối tượng — kiểm tra & sửa trên toàn track',
-    },
-    {
-        id: 'bad_fit',
-        label: 'Sai kích thước / Độ ôm hộp',
-        preferredCode: 'GEO-SIZE',
-        fallbackCode: 'E3',
-        defaultSeverity: 'major',
-        defaultNote: 'Sai độ ôm hộp, kích thước hoặc cao độ mặt đất — kiểm tra toàn bộ keyframe',
+        defaultNote: 'Gán sai loại đối tượng — kiểm tra & sửa trên toàn track',
     },
     {
         id: 'wrong_heading',
-        label: 'Ngược / Lệch hướng đầu xe',
+        label: 'Sai hướng đầu (GEO-HDG)',
         preferredCode: 'GEO-HDG',
         fallbackCode: 'E3',
         defaultSeverity: 'major',
-        defaultNote: 'Sai hướng đầu xe / góc quay — kiểm tra toàn bộ keyframe',
+        defaultNote: 'Sai hướng đầu hộp — kiểm tra toàn bộ keyframe',
+    },
+    {
+        id: 'pos_shift',
+        label: 'Lệch vị trí (POS-SHIFT)',
+        preferredCode: 'POS-SHIFT',
+        fallbackCode: 'E3',
+        defaultSeverity: 'major',
+        defaultNote: 'Tâm hộp lệch khỏi cụm điểm đối tượng — kiểm tra keyframe',
+    },
+    {
+        id: 'dim_size',
+        label: 'Sai kích thước hộp (DIM-SIZE)',
+        preferredCode: 'DIM-SIZE',
+        fallbackCode: 'E3',
+        defaultSeverity: 'major',
+        defaultNote: 'Sai kích thước Dài-Rộng-Cao của hộp — kiểm tra keyframe',
+    },
+    {
+        id: 'rot_yaw',
+        label: 'Sai góc xoay (ROT-YAW)',
+        preferredCode: 'ROT-YAW',
+        fallbackCode: 'E3',
+        defaultSeverity: 'major',
+        defaultNote: 'Sai góc xoay của hộp — kiểm tra keyframe',
+    },
+    {
+        id: 'bnd_drift',
+        label: 'Lệch biên (BND-DRIFT)',
+        preferredCode: 'BND-DRIFT',
+        fallbackCode: 'E3',
+        defaultSeverity: 'major',
+        defaultNote: 'Biên hộp lệch hoặc không ôm sát cụm điểm — kiểm tra keyframe',
+    },
+    {
+        id: 'extra_box',
+        label: 'Gán thừa đối tượng (EXI-FP)',
+        preferredCode: 'EXI-FP',
+        fallbackCode: 'E4',
+        defaultSeverity: 'minor',
+        defaultNote: 'Vẽ dư hộp 3D/2D hoặc gán nhầm nhiễu LiDAR / nền — xóa đối tượng thừa',
     },
     {
         id: 'attr_error',
-        label: 'Sai thuộc tính',
-        preferredCode: 'CLS-ATTR',
-        fallbackCode: 'E4',
+        label: 'Sai thuộc tính (ATR-WRG)',
+        preferredCode: 'ATR-WRG',
+        fallbackCode: 'E5',
         defaultSeverity: 'major',
-        defaultNote: 'Sai thuộc tính đối tượng — kiểm tra & sửa trên toàn track',
+        defaultNote: 'Chọn sai thuộc tính đối tượng — kiểm tra & sửa',
     },
     {
-        id: 'wrong_track',
-        label: 'Sai Track / Tráo ID',
+        id: 'occ_error',
+        label: 'Sai cờ che khuất (OCC-WRG)',
+        preferredCode: 'OCC-WRG',
+        fallbackCode: 'E5',
+        defaultSeverity: 'minor',
+        defaultNote: 'Đánh sai cờ hoặc mức độ che khuất — kiểm tra & sửa',
+    },
+    {
+        id: 'trk_idsw',
+        label: 'Tráo đổi ID track (TRK-IDSW)',
         preferredCode: 'TRK-IDSW',
         fallbackCode: 'E6',
         defaultSeverity: 'major',
         trackOnly: true,
-        defaultNote: 'Tráo ID, đứt đoạn track hoặc thiếu keyframe — sửa trên toàn track',
+        defaultNote: 'Hai đối tượng bị tráo ID giữa các frame — sửa trên toàn track',
+    },
+    {
+        id: 'trk_brk',
+        label: 'Đứt đoạn track (TRK-BRK)',
+        preferredCode: 'TRK-BRK',
+        fallbackCode: 'E6',
+        defaultSeverity: 'major',
+        trackOnly: true,
+        defaultNote: 'Một đối tượng bị đứt thành nhiều track rời — nối lại track',
     },
 ];
 
@@ -857,28 +884,37 @@ export function resolveServerDefectCode(
 
 export const PLAIN_TITLES_BY_CODE: Record<string, string> = {
     'EXI-MISS': 'Thiếu đối tượng',
-    'EXI-EXTRA': 'Hộp ma / Vẽ thừa',
-    'EXI-EXTR': 'Hộp ma / Vẽ thừa',
+    'EXI-FP': 'Gán thừa đối tượng',
+    'EXI-EXTRA': 'Gán thừa đối tượng',
+    'EXI-EXTR': 'Gán thừa đối tượng',
     'EXI-DUP': 'Hộp trùng lặp / Gộp nhầm',
     'EXI-DUPL': 'Hộp trùng lặp / Gộp nhầm',
-    'CLS-LABEL': 'Sai phân lớp',
+    'CLS-WRG': 'Sai nhãn đối tượng',
+    'CLS-LABEL': 'Sai nhãn đối tượng',
     'CLS-UNK': 'Đối tượng chưa biết',
     'CLS-UNCL': 'Chưa rõ lớp / thuộc tính',
-    'CLS-WRNG': 'Sai phân lớp',
-    'CLS-SUB': 'Sai phân lớp',
+    'CLS-WRNG': 'Sai nhãn đối tượng',
+    'CLS-SUB': 'Sai nhãn đối tượng',
+    'GEO-HDG': 'Sai hướng đầu',
+    'GEO-HEAD': 'Sai hướng đầu',
+    'POS-SHIFT': 'Lệch vị trí hộp',
+    'GEO-POS': 'Lệch vị trí hộp',
+    'GEO-GND': 'Chạm mặt đất (Z)',
+    'DIM-SIZE': 'Sai kích thước hộp',
+    'GEO-SIZE': 'Sai kích thước hộp',
+    'ROT-YAW': 'Sai góc xoay',
+    'GEO-YAW': 'Sai góc xoay',
+    'GEO-TILT': 'Nghiêng Pitch / Roll',
+    'BND-DRIFT': 'Lệch biên hộp',
+    'GEO-FIT': 'Lệch biên hộp',
+    'ATR-WRG': 'Sai thuộc tính',
+    'OCC-WRG': 'Sai cờ che khuất',
     'CLS-ATTR': 'Sai thuộc tính',
     'ATT-MISS': 'Thiếu thuộc tính',
     'ATT-VAL': 'Sai thuộc tính',
-    'GEO-SIZE': 'Sai kích thước (Dài-Rộng-Cao)',
-    'GEO-FIT': 'Độ ôm sát cụm điểm',
-    'GEO-POS': 'Lệch tâm hộp (XYZ)',
-    'GEO-GND': 'Chạm mặt đất (Z)',
-    'GEO-HDG': 'Ngược hướng đầu xe 180°',
-    'GEO-HEAD': 'Ngược hướng đầu xe 180°',
-    'GEO-YAW': 'Lệch góc hướng (Yaw)',
-    'GEO-TILT': 'Nghiêng Pitch / Roll',
     'TRK-IDSW': 'Tráo đổi ID (ID Switch)',
     'TRK-SWCH': 'Tráo đổi ID (ID Switch)',
+    'TRK-BRK': 'Đứt đoạn track',
     'TRK-FRAG': 'Đứt đoạn track',
     'TRK-JUMP': 'Nhảy vị trí / vận tốc',
     'TRK-SIZE': 'Trôi kích thước dọc track',
@@ -888,12 +924,12 @@ export const PLAIN_TITLES_BY_CODE: Record<string, string> = {
     'TRK-ATTR': 'Sai thuộc tính dọc track',
     'LOG-REL': 'Va chạm / Xuyên thấu hộp',
     'LOG-RULE': 'Vi phạm quy tắc ngữ cảnh',
-    E1: 'Thiếu / Thừa hộp 3D',
-    E2: 'Sai phân lớp',
-    E3: 'Sai hình học / hướng hộp',
-    E4: 'Sai thuộc tính',
-    E5: 'Vi phạm quy tắc / xuyên thấu',
-    E6: 'Lỗi theo vết / ID',
+    E1: 'Thiếu đối tượng',
+    E2: 'Sai nhãn & đối tượng mơ hồ',
+    E3: 'Sai hình học & hướng hộp 3D',
+    E4: 'Gán thừa đối tượng',
+    E5: 'Sai thuộc tính & che khuất',
+    E6: 'Lỗi nối track qua các frame',
 };
 
 export function plainTitleForIssue(

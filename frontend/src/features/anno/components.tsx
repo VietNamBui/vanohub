@@ -18,6 +18,7 @@ import {
   type LastReturn,
   type MyJobDetail,
 } from './api'
+import { parseIssueEnvelopeDisplay } from './issueEnvelope'
 import { useObjectUnit } from './useObjectUnit'
 
 /** Hạn của job: quá hạn → hồng. */
@@ -313,12 +314,14 @@ export function JobIssuesControl({
   cvatUrl,
   emptyLabel = 'Không có issue',
   onOpenCvat,
+  onToggleResolve,
 }: {
   code: string
   issues?: JobIssue[]
   cvatUrl: string | null
   emptyLabel?: string
   onOpenCvat?: () => void
+  onToggleResolve?: (issue: JobIssue, nextResolved: boolean) => Promise<void>
 }) {
   const [open, setOpen] = useState(false)
   const list = issues ?? []
@@ -340,6 +343,7 @@ export function JobIssuesControl({
           issues={list}
           cvatUrl={cvatUrl}
           onOpenCvat={onOpenCvat}
+          onToggleResolve={onToggleResolve}
           onClose={() => setOpen(false)}
         />
       )}
@@ -353,56 +357,104 @@ export function IssueListModal({
   issues,
   cvatUrl,
   onOpenCvat,
+  onToggleResolve,
   onClose,
 }: {
   title: string
   issues: JobIssue[]
   cvatUrl: string | null
   onOpenCvat?: () => void
+  onToggleResolve?: (issue: JobIssue, nextResolved: boolean) => Promise<void>
   onClose: () => void
 }) {
+  const [busyId, setBusyId] = useState<number | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const pending = issues.filter((i) => !i.resolved).length
+
+  async function toggle(issue: JobIssue) {
+    if (!onToggleResolve || busyId !== null) return
+    setBusyId(issue.id)
+    setActionError(null)
+    try {
+      await onToggleResolve(issue, !issue.resolved)
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Không thể cập nhật trạng thái issue.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <Modal
       title={title}
       subtitle={`${issues.length} issue · ${pending} chưa sửa · ${issues.length - pending} đã sửa`}
       width="max-w-150"
       onClose={onClose}>
+      {actionError && (
+        <p className="mb-3 rounded-xl border border-[#FECDCA] bg-[#FEF3F2] px-3 py-2 text-xs text-[#B42318]">
+          {actionError}
+        </p>
+      )}
       <ul className="space-y-2.5">
-        {issues.map((issue) => (
-          <li key={issue.id} className="rounded-2xl border border-[#ECEBEC] px-4 py-3 text-sm">
-            <div className="flex items-center gap-2">
-              <b className="text-[15px]">Issue #{issue.id}</b>
-              <span className="text-[#6B6B6B]">· frame {issue.frame}</span>
-              <span
-                className={cx(
-                  'ml-auto rounded-full px-2.5 py-0.5 text-xs font-semibold',
-                  issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
-                )}>
-                {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
-              </span>
-            </div>
-            <p className="mt-1.5 whitespace-pre-line text-[#141414]">
-              {issue.message || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
-            </p>
-            <div className="mt-2 flex items-center gap-2 text-xs text-[#6B6B6B]">
-              <span>
-                {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
-              </span>
-              {cvatUrl && (
-                <a
-                  href={`${cvatUrl}?frame=${issue.frame}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  onClick={onOpenCvat}
-                  className="ml-auto inline-flex items-center gap-1 font-semibold text-[#1570EF]! hover:underline">
-                  Mở frame {issue.frame} trên CVAT
-                  <LinkExternal01 className="size-3.5" />
-                </a>
-              )}
-            </div>
-          </li>
-        ))}
+        {issues.map((issue) => {
+          const parsed = parseIssueEnvelopeDisplay(issue.message)
+          return (
+            <li key={issue.id} className="rounded-2xl border border-[#ECEBEC] px-4 py-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <b className="text-[15px]">Issue #{issue.id}</b>
+                {parsed.code && (
+                  <span className="rounded-md bg-[#F3F4F6] px-2 py-0.5 font-mono text-xs font-semibold text-[#344054]">
+                    {parsed.code}
+                  </span>
+                )}
+                <span className="text-[#6B6B6B]">· {parsed.frameSpan ?? `frame ${issue.frame}`}</span>
+                <span
+                  className={cx(
+                    'ml-auto rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                    issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
+                  )}>
+                  {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
+                </span>
+              </div>
+              <p className="mt-1.5 whitespace-pre-line text-[#141414]">
+                {parsed.text || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[#6B6B6B]">
+                <span>
+                  {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
+                  {issue.resolved && issue.resolved_by ? ` · Xác nhận: ${issue.resolved_by}` : ''}
+                </span>
+                <span className="ml-auto flex items-center gap-3">
+                  {onToggleResolve && (
+                    <button
+                      type="button"
+                      disabled={busyId === issue.id}
+                      onClick={() => void toggle(issue)}
+                      className={cx(
+                        'rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-colors disabled:opacity-50',
+                        issue.resolved
+                          ? 'border-[#D0D5DD] text-[#344054] hover:bg-[#F9FAFB]'
+                          : 'border-[#ABEFC6] bg-[#ECFDF3] text-[#067647] hover:bg-[#DCFAE6]',
+                      )}>
+                      {busyId === issue.id ? 'Đang lưu...' : issue.resolved ? 'Mở lại' : 'Đánh dấu đã sửa'}
+                    </button>
+                  )}
+                  {cvatUrl && (
+                    <a
+                      href={`${cvatUrl}?frame=${issue.frame}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={onOpenCvat}
+                      className="inline-flex items-center gap-1 font-semibold text-[#1570EF]! hover:underline">
+                      Mở frame {issue.frame} trên CVAT
+                      <LinkExternal01 className="size-3.5" />
+                    </a>
+                  )}
+                </span>
+              </div>
+            </li>
+          )
+        })}
       </ul>
     </Modal>
   )

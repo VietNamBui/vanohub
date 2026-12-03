@@ -361,7 +361,9 @@ def sync_job_states(project, actor=None, client=None):
             cvat_time(j) if "updated_date" in j else current[j["id"]][-1],
         )
     ]
-    tasks = {t.pk: t for t in Batch.objects.filter(pk__in=set(known.values())).select_related("project", "dataset")}
+    tasks = {
+        t.pk: t for t in Batch.objects.filter(pk__in=list(set(known.values()))).select_related("project", "dataset")
+    }
     linked = _linked_users()
     summary: dict[str, Any] = {"jobs_created": 0, "jobs_updated": 0}
     changed = []

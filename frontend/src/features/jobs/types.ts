@@ -130,9 +130,18 @@ export interface JobIssue {
   id: number
   frame: number
   message: string
+  defect_code?: string
+  primary_category?: string
+  severity?: 'minor' | 'major' | 'critical' | string
+  frame_start?: number | null
+  frame_end?: number | null
+  track_id?: number | null
+  shape_id?: number | null
   resolved: boolean
   created_at: string
   by: string | null
+  resolved_by?: string | null
+  resolved_at?: string | null
 }
 
 export interface JobDetail extends Job {

@@ -23,6 +23,9 @@ const { deriveDefectContextMenuAccess } = require(
 );
 
 const {
+    QUICK_DEFECT_OPTIONS,
+    QUICK_CLARIFICATION_OPTIONS,
+    getQuickSeverityFloor,
     resolveBoundObjectForQuickLogger,
     shouldShowQuickIssueSliderTrigger,
     buildQuickIssuePayload,
@@ -65,21 +68,24 @@ test('3D slot readers enforce mutual exclusivity between slot 10 (track) and slo
     assert.deepEqual(encode3dPositionSimple({ dimension: '2d', trackId: 42 }), [0, 0]);
 });
 
-test('VanoHub taxonomy aliases and BDD_/DMS_ prefixes map onto cvat-di-ext SSoT E1..E6', () => {
-    assert.equal(mapToPrimaryCategory('EXI-FP'), 'E1');
+test('VanoHub taxonomy aliases and BDD_/DMS_ prefixes map onto VanoHub SSoT E1..E6', () => {
+    assert.equal(mapToPrimaryCategory('EXI-MISS'), 'E1');
+    assert.equal(mapToPrimaryCategory('EXI-FP'), 'E4');
+    assert.equal(mapToPrimaryCategory('EXI-EXTRA'), 'E4');
     assert.equal(mapToPrimaryCategory('CLS-WRG'), 'E2');
     assert.equal(mapToPrimaryCategory('POS-SHIFT'), 'E3');
     assert.equal(mapToPrimaryCategory('DIM-SIZE'), 'E3');
     assert.equal(mapToPrimaryCategory('ROT-YAW'), 'E3');
     assert.equal(mapToPrimaryCategory('BND-DRIFT'), 'E3');
-    assert.equal(mapToPrimaryCategory('ATR-WRG'), 'E4');
-    assert.equal(mapToPrimaryCategory('OCC-WRG'), 'E4');
+    assert.equal(mapToPrimaryCategory('ATR-WRG'), 'E5');
+    assert.equal(mapToPrimaryCategory('OCC-WRG'), 'E5');
+    assert.equal(mapToPrimaryCategory('LOG-REL'), 'E5');
     assert.equal(mapToPrimaryCategory('TRK-BRK'), 'E6');
     assert.equal(mapToPrimaryCategory('BDD_MISSED_CAR'), 'E1');
-    assert.equal(mapToPrimaryCategory('BDD_DUPLICATE_BOX'), 'E1');
+    assert.equal(mapToPrimaryCategory('BDD_DUPLICATE_BOX'), 'E4');
     assert.equal(mapToPrimaryCategory('BDD_INVALID_TAXONOMY'), 'E2');
     assert.equal(mapToPrimaryCategory('BDD_BOX_DRIFT'), 'E3');
-    assert.equal(mapToPrimaryCategory('DMS_OCC_WRONG'), 'E4');
+    assert.equal(mapToPrimaryCategory('DMS_OCC_WRONG'), 'E5');
     assert.equal(mapToPrimaryCategory('DMS_001_SWITCH'), 'E6');
     assert.equal(mapToPrimaryCategory('DMS_005_YAW'), 'E3');
 
@@ -91,7 +97,7 @@ test('VanoHub taxonomy aliases and BDD_/DMS_ prefixes map onto cvat-di-ext SSoT 
     assert.deepEqual(parsed.frameSpan, [10, 20]);
 
     const badge = getDefectBadgeInfo('ATR-WRG');
-    assert.equal(badge.categoryCode, 'E4');
+    assert.equal(badge.categoryCode, 'E5');
 });
 
 test('frame/object label helpers and 3D context-menu workspace access rules', () => {
@@ -107,10 +113,14 @@ test('frame/object label helpers and 3D context-menu workspace access rules', ()
         deriveDefectContextMenuAccess({ is3D: true, workspace: 'Review' }),
         { shapeMenuAllowed: true, pointMenuAllowed: true },
     );
-    // Standard 3D: point-cloud logging enabled, cuboid right-click stays native CVAT
+    // Standard 3D: point-cloud logging enabled, cuboid right-click stays native CVAT unless readonlyReview is active
     assert.deepEqual(
         deriveDefectContextMenuAccess({ is3D: true, workspace: 'Standard 3D' }),
         { shapeMenuAllowed: false, pointMenuAllowed: true },
+    );
+    assert.deepEqual(
+        deriveDefectContextMenuAccess({ is3D: true, workspace: 'Standard 3D', readonlyReview: true }),
+        { shapeMenuAllowed: true, pointMenuAllowed: true },
     );
     // 2D job: 3D context menu disabled
     assert.deepEqual(
@@ -141,7 +151,7 @@ test('resolveBoundObjectForQuickLogger and buildQuickIssuePayload work for both 
         frameStart: 3,
         frameEnd: 5,
     });
-    assert.equal(payload2d.message, '[CLS-LABEL][major] Wrong class [FRAMES:3-5]');
+    assert.equal(payload2d.message, '[CLS-WRG][major] Wrong class [FRAMES:3-5]');
     assert.deepEqual(payload2d.position, [10, 20, 40, 20, 40, 60, 10, 60]);
 
     const bound3d = resolveBoundObjectForQuickLogger(
@@ -226,10 +236,79 @@ test('groupIssuesByFrame, summarizeQuickIssues, modal bus, and error formatting'
     triggerOpenQuickLogger();
     assert.equal(opens, 1);
 
-    assert.match(formatQuickSubmissionError({ code: 403, message: 'Forbidden' }), /403/);
+    const err403 = formatQuickSubmissionError({ code: 403, message: 'Forbidden' });
+    assert.match(err403, /403/);
+    assert.match(err403, /assignee/i);
 
     assert.equal(shouldShowQuickIssueSliderTrigger('2d'), true);
     assert.equal(shouldShowQuickIssueSliderTrigger(undefined), true);
-    assert.equal(shouldShowQuickIssueSliderTrigger('3d'), false);
-    assert.equal(shouldShowQuickIssueSliderTrigger('3D'), false);
+    assert.equal(shouldShowQuickIssueSliderTrigger('3d'), true);
+    assert.equal(shouldShowQuickIssueSliderTrigger('3D'), true);
+    assert.equal(shouldShowQuickIssueSliderTrigger('audio'), false);
+});
+
+test('canonical E1-E6 floors, minor allowance on EXI-FP/OCC-WRG, verdict=edge, and EXI-MISS unbinding', () => {
+    assert.deepEqual(
+        QUICK_DEFECT_OPTIONS.map((o) => [o.code, o.category, o.floor]),
+        [
+            ['EXI-MISS', 'E1', 'major'],
+            ['CLS-WRG', 'E2', 'major'],
+            ['GEO-HDG', 'E3', 'major'],
+            ['POS-SHIFT', 'E3', 'major'],
+            ['DIM-SIZE', 'E3', 'major'],
+            ['ROT-YAW', 'E3', 'major'],
+            ['BND-DRIFT', 'E3', 'major'],
+            ['EXI-FP', 'E4', 'minor'],
+            ['ATR-WRG', 'E5', 'major'],
+            ['OCC-WRG', 'E5', 'minor'],
+            ['TRK-IDSW', 'E6', 'major'],
+            ['TRK-BRK', 'E6', 'major'],
+        ],
+    );
+    assert.deepEqual(QUICK_CLARIFICATION_OPTIONS.map((o) => o.code), ['CLS-UNK', 'CLS-UNCL']);
+    assert.equal(getQuickSeverityFloor('EXI-FP'), 'minor');
+    assert.equal(getQuickSeverityFloor('OCC-WRG'), 'minor');
+    assert.equal(getQuickSeverityFloor('ATR-WRG'), 'major');
+
+    const bound3d = resolveBoundObjectForQuickLogger(
+        1,
+        [{ clientID: 1, objectType: 'track', serverID: 44, points: [1, 2, 3, 0, 0, 0, 4, 2, 1.5] }],
+        '3d',
+    );
+
+    // Minor allowed on EXI-FP + verdict=edge emitted via [PARAMS:verdict=edge]
+    const edgeFp = buildQuickIssuePayload({
+        dimension: '3d',
+        frameNumber: 12,
+        boundObject: bound3d,
+        mode: 'defect',
+        code: 'EXI-FP',
+        severity: 'minor',
+        verdict: 'edge',
+        description: 'Noise cluster on boundary',
+        frameStart: 10,
+        frameEnd: 15,
+    });
+    assert.equal(edgeFp.severity, 'minor');
+    assert.equal(edgeFp.verdict, 'edge');
+    assert.equal(edgeFp.message, '[EXI-FP][minor] Noise cluster on boundary [PARAMS:verdict=edge] [FRAMES:10-15]');
+    assert.equal(getIssueTrackServerID(edgeFp.position), 44);
+    assert.equal(parseIssueComment(edgeFp.message).verdict, 'edge');
+
+    // EXI-MISS always unbinds object IDs and ignores verdict=edge so FPY missing_tracks stays accurate
+    const miss3d = buildQuickIssuePayload({
+        dimension: '3d',
+        frameNumber: 7,
+        boundObject: bound3d,
+        mode: 'defect',
+        code: 'EXI-MISS',
+        severity: 'minor',
+        verdict: 'edge',
+        description: 'Pedestrian missed',
+    });
+    assert.equal(miss3d.severity, 'major');
+    assert.equal(miss3d.verdict, 'fail');
+    assert.equal(miss3d.message, '[EXI-MISS][major] Pedestrian missed');
+    assert.equal(getIssueTrackServerID(miss3d.position), null);
+    assert.equal(getIssueShapeServerID(miss3d.position), null);
 });

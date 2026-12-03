@@ -15,6 +15,7 @@ backups/
 htmlcov/
 .pytest_cache/
 .mypy_cache/
+.django-stub-gen/
 
 # Node (frontend có .gitignore riêng, đây là dự phòng)
 node_modules/

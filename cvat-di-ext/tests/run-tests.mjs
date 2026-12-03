@@ -13,8 +13,11 @@ import { fileURLToPath } from 'node:url';
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 const extRoot = path.resolve(testsDir, '..');
 const cvatArg = process.argv.find((a) => a.startsWith('--cvat-dir='));
+const defaultCvatDir = fs.existsSync(path.join(extRoot, '..', 'cvat-base')) ?
+    path.join(extRoot, '..', 'cvat-base') :
+    path.join(extRoot, '..', '..', 'cvat-base');
 const cvatDir = path.resolve(
-    cvatArg ? cvatArg.slice('--cvat-dir='.length) : (process.env.CVAT_DIR || path.join(extRoot, '..', 'cvat-base')),
+    cvatArg ? cvatArg.slice('--cvat-dir='.length) : (process.env.CVAT_DIR || defaultCvatDir),
 );
 const buildDir = path.join(testsDir, '.build');
 const ts = createRequire(path.join(cvatDir, 'package.json'))('typescript');

@@ -273,7 +273,7 @@ class AuditSampleViewSet(
                 "errors__reported_by",
                 Prefetch(
                     "job__cvat_issues",
-                    queryset=CvatIssue.objects.filter(is_auto_qc=False).select_related("owner"),
+                    queryset=CvatIssue.objects.filter(is_auto_qc=False).select_related("owner", "resolved_by"),
                     to_attr="qc_issues",
                 ),
             )

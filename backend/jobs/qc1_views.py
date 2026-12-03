@@ -237,7 +237,7 @@ class Qc1DashboardView(ProjectScopedViewMixin, APIView):
                 project, user, timezone.make_aware(datetime.combine(first_day - timedelta(weeks=6), time.min))
             ).values_list("job_id", "after", "created_at")
         )
-        deadlines = dict(Job.objects.filter(pk__in={j for j, _, _ in logs}).values_list("pk", "deadline"))
+        deadlines = dict(Job.objects.filter(pk__in=list({j for j, _, _ in logs})).values_list("pk", "deadline"))
 
         def day_of(at):
             return timezone.localtime(at).date()

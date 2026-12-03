@@ -12,6 +12,8 @@ from .models import Role, RoleAssignment, User
 def make_user(username, *roles, project=None):
     user = User.objects.create_user(username, password="pw")
     for role in roles:
+        if project is None:
+            raise ValueError("project is required when assigning roles.")
         RoleAssignment.objects.create(user=user, role=role, project=project)
     return user
 

@@ -98,8 +98,10 @@ def credited_logs(project, start, end):
     """Bản ghi số object trong [start, end) của người làm (bỏ baseline), kèm `credited` = phần chênh so với
     bản ghi trước của cùng job = số object được tính KPI."""
     previous = (
-        ObjectCountLog.objects.filter(job=OuterRef("job"))
-        .filter(Q(counted_at__lt=OuterRef("counted_at")) | Q(counted_at=OuterRef("counted_at"), id__lt=OuterRef("id")))
+        ObjectCountLog.objects.filter(
+            Q(job=OuterRef("job")),
+            Q(counted_at__lt=OuterRef("counted_at")) | Q(counted_at=OuterRef("counted_at"), id__lt=OuterRef("id")),
+        )
         .order_by("-counted_at", "-id")
         .values("object_count")[:1]
     )

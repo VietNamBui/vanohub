@@ -1,18 +1,28 @@
 #!/usr/bin/env bash
-# Rebuilds CVAT Docker images (cvat/server:dev, cvat/ui:dev, or both) 100% OFFLINE
-# using `--network=none`, `--pull=false`, and `--build-context di_ext=...` so
-# CVAT_DIR (/media/bang/Work/projects/cvat-base) stays 100% clean on disk.
+# Rebuilds CVAT Docker images (cvat/server:dev, cvat/ui:di-ext, cvat/ui:dev, or all) 100% OFFLINE
+# using `--network=none`, `--pull=false`, and `--build-context di_ext=...` with `APPLY_SEAMS=0`
+# by default so upstream CVAT source stays 100% unmodified both on disk and in the build container.
 #
 # Usage:
-#   ./deploy/airgap/rebuild_offline.sh          # rebuild server + ui & restart stack
-#   ./deploy/airgap/rebuild_offline.sh ui       # rebuild cvat_ui only & restart cvat_ui
-#   ./deploy/airgap/rebuild_offline.sh server   # rebuild cvat_server only & restart backend
+#   ./deploy/airgap/rebuild_offline.sh            # rebuild server + plugin ui & restart with plugin enabled
+#   ./deploy/airgap/rebuild_offline.sh ui         # rebuild cvat/ui:di-ext & restart cvat_ui with plugin enabled
+#   ./deploy/airgap/rebuild_offline.sh ui-stock   # rebuild stock cvat/ui:dev (no plugin) & restart stock cvat_ui
+#   ENABLE_ISSUE_PLUGIN=0 ./deploy/airgap/rebuild_offline.sh ui-stock
+#   ./deploy/airgap/rebuild_offline.sh server     # rebuild cvat_server only & restart backend
 set -euo pipefail
 
 AIRGAP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXT_ROOT="$(cd "${AIRGAP_DIR}/../.." && pwd)"
-CVAT_DIR="${CVAT_DIR:-$(cd "${EXT_ROOT}/../cvat-base" && pwd)}"
+if [[ -z "${CVAT_DIR:-}" ]]; then
+  if [[ -d "${EXT_ROOT}/../cvat-base" ]]; then
+    CVAT_DIR="$(cd "${EXT_ROOT}/../cvat-base" && pwd)"
+  else
+    CVAT_DIR="$(cd "${EXT_ROOT}/../../cvat-base" && pwd)"
+  fi
+fi
 TARGET="${1:-all}"
+APPLY_SEAMS="${APPLY_SEAMS:-0}"
+ENABLE_ISSUE_PLUGIN="${ENABLE_ISSUE_PLUGIN:-1}"
 
 for req_img in \
   "cvat-airgap/server-deps:local" \
@@ -75,11 +85,25 @@ build_server() {
     "${CVAT_DIR}"
 }
 
-build_ui() {
+build_ui_plugin() {
   verify_ui_deps_sync
-  echo "=== Building cvat/ui:dev OFFLINE (--network=none --pull=false) ==="
+  echo "=== Building cvat/ui:di-ext OFFLINE (APPLY_SEAMS=${APPLY_SEAMS}, --network=none --pull=false) ==="
   docker buildx build --load --network=none --pull=false \
     --build-context "di_ext=${EXT_ROOT}" \
+    --build-arg "APPLY_SEAMS=${APPLY_SEAMS}" \
+    --build-arg "CLIENT_PLUGINS=/tmp/features/di_ext/ui/plugin" \
+    -f "${AIRGAP_DIR}/Dockerfile.ui.airgap" \
+    -t cvat/ui:di-ext \
+    "${CVAT_DIR}"
+}
+
+build_ui_stock() {
+  verify_ui_deps_sync
+  echo "=== Building stock cvat/ui:dev OFFLINE (no plugin, APPLY_SEAMS=0) ==="
+  docker buildx build --load --network=none --pull=false \
+    --build-context "di_ext=${EXT_ROOT}" \
+    --build-arg "APPLY_SEAMS=0" \
+    --build-arg "CLIENT_PLUGINS=" \
     -f "${AIRGAP_DIR}/Dockerfile.ui.airgap" \
     -t cvat/ui:dev \
     "${CVAT_DIR}"
@@ -89,26 +113,35 @@ COMPOSE_CMD=(
   docker compose -p cvat
   --project-directory "${CVAT_DIR}"
   -f "${CVAT_DIR}/docker-compose.yml"
-  -f "${CVAT_DIR}/docker-compose.dev.yml"
-  -f "${AIRGAP_DIR}/docker-compose.airgap.yml"
 )
+if [[ "${USE_DEV_COMPOSE:-0}" == "1" ]]; then
+  COMPOSE_CMD+=(-f "${CVAT_DIR}/docker-compose.dev.yml")
+fi
+COMPOSE_CMD+=(-f "${AIRGAP_DIR}/docker-compose.airgap.yml")
+if [[ "${ENABLE_ISSUE_PLUGIN}" == "1" && "${TARGET}" != "ui-stock" ]]; then
+  COMPOSE_CMD+=(-f "${AIRGAP_DIR}/docker-compose.plugin.yml")
+fi
 
 case "${TARGET}" in
   all)
     build_server
-    build_ui
+    build_ui_plugin
     "${COMPOSE_CMD[@]}" up -d --no-build --pull never
     ;;
   ui)
-    build_ui
-    "${COMPOSE_CMD[@]}" up -d --no-build --pull never cvat_ui
+    build_ui_plugin
+    "${COMPOSE_CMD[@]}" up -d --no-build --no-deps --pull never cvat_ui
+    ;;
+  ui-stock)
+    build_ui_stock
+    "${COMPOSE_CMD[@]}" up -d --no-build --no-deps --pull never cvat_ui
     ;;
   server)
     build_server
     "${COMPOSE_CMD[@]}" up -d --no-build --pull never
     ;;
   *)
-    echo "Usage: $0 [all|ui|server]" >&2
+    echo "Usage: $0 [all|ui|ui-stock|server]" >&2
     exit 1
     ;;
 esac

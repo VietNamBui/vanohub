@@ -1,7 +1,9 @@
 from typing import TYPE_CHECKING
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 if TYPE_CHECKING:
@@ -270,7 +272,54 @@ class CvatIssue(models.Model):
         help_text="Anno giữ job khi issue được ghi",
     )
     message = models.TextField(blank=True, help_text="Comment đầu tiên của issue")
+    defect_code = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Mã lỗi tách từ comment đầu (vd. EXI-MISS, CLS-WRG; rỗng nếu viết tay)",
+    )
+    primary_category = models.CharField(
+        max_length=4,
+        blank=True,
+        default="",
+        help_text="Nhóm lỗi chuẩn E1–E6 (hoặc rỗng nếu issue viết tay không theo mẫu)",
+    )
+    severity = models.CharField(
+        max_length=10,
+        default="minor",
+        help_text="Mức độ lỗi (minor | major | critical; mặc định minor cho issue viết tay)",
+    )
+    frame_start = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Frame bắt đầu tách từ thẻ [FRAMES:a-b]",
+    )
+    frame_end = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Frame kết thúc tách từ thẻ [FRAMES:a-b]",
+    )
+    track_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Server ID của Track 3D giải mã từ trường position (loại trừ với shape_id)",
+    )
+    shape_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Server ID của Shape 3D giải mã từ trường position (loại trừ với track_id)",
+    )
     resolved = models.BooleanField(default=False)
+    cvat_resolved = models.BooleanField(default=False, help_text="Trạng thái resolved gốc trên CVAT (chỉ đọc)")
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="cvat_issues_resolved",
+        help_text="Người đánh dấu đã sửa / mở lại trên VanoHub (khi có, VanoHub giữ quyền trạng thái resolved)",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
     is_auto_qc = models.BooleanField(default=False, help_text="Do tool Auto QC (tài khoản bot) ghi — chỉ Anno thấy")
     created_at = models.DateTimeField()
 
@@ -279,10 +328,49 @@ class CvatIssue(models.Model):
         job_id: int
         owner_id: int | None
         annotator_id: int | None
+        resolved_by_id: int | None
 
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["annotator", "created_at"])]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(frame_start__isnull=True, frame_end__isnull=True)
+                    | Q(
+                        frame_start__isnull=False,
+                        frame_end__isnull=False,
+                        frame_start__lte=models.F("frame_end"),
+                    )
+                ),
+                name="cvat_issue_frame_span_valid",
+            ),
+            models.CheckConstraint(
+                condition=~(Q(track_id__isnull=False) & Q(shape_id__isnull=False)),
+                name="cvat_issue_3d_target_exclusive",
+            ),
+            models.CheckConstraint(
+                condition=Q(primary_category__in=["", "E1", "E2", "E3", "E4", "E5", "E6"]),
+                name="cvat_issue_primary_category_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(severity__in=["minor", "major", "critical"]),
+                name="cvat_issue_severity_valid",
+            ),
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        if (self.frame_start is None) != (self.frame_end is None):
+            raise ValidationError("frame_start và frame_end phải cùng có giá trị hoặc cùng để trống.")
+        if self.frame_start is not None and self.frame_end is not None and self.frame_start > self.frame_end:
+            raise ValidationError("frame_start không được lớn hơn frame_end.")
+        if self.track_id is not None and self.shape_id is not None:
+            raise ValidationError("Chỉ được gắn track_id hoặc shape_id, không gắn đồng thời cả hai.")
+        if self.primary_category not in ("", "E1", "E2", "E3", "E4", "E5", "E6"):
+            raise ValidationError("primary_category phải thuộc E1..E6 hoặc chuỗi rỗng.")
+        if self.severity not in ("minor", "major", "critical"):
+            raise ValidationError("severity phải thuộc minor, major hoặc critical.")
 
     def __str__(self):
         return f"Issue #{self.cvat_issue_id} · {self.job}"

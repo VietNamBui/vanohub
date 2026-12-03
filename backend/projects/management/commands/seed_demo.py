@@ -130,7 +130,7 @@ class Command(BaseCommand):
                 name=f"{batch.name}-{index:03d}",
                 status=status,
                 annotator=annotator,
-                qc1_reviewer=qc1[index % 2]
+                qc1_reviewer=qc1[index % len(qc1)]
                 if status not in (JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING)
                 else None,
                 deadline=batch.deadline,

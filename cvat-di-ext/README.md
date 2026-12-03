@@ -1,9 +1,9 @@
 # `cvat-di-ext` — UI-Only 2D/3D Issue Logger Extension for CVAT
 
-UI-only `CLIENT_PLUGINS` issue-logging extension for upstream CVAT (`v2.82.0+`, checked out cleanly at `../cvat-base`). Keeps `cvat-base` 100% clean on disk by applying thin Canvas3D/UI plugin seams only inside the Docker UI build context (or on demand via `scripts/apply_seams.mjs`).
+UI-only `CLIENT_PLUGINS` issue-logging extension for upstream CVAT (`v2.82.0+`, checked out cleanly at `../cvat-base`). By default (`APPLY_SEAMS=0`), builds strictly via `CLIENT_PLUGINS` with **zero modifications to upstream CVAT source** (both on disk and inside the build container), toggled on/off via `deploy/airgap/docker-compose.plugin.yml`.
 
 Strictly scoped to **issue logging**:
-- 2D/3D structured issue creation (`QuickIssueLoggerHost` + `DefectContextMenu3D`) using VanoHub's `E1`–`E6` & `CLS-UNK`/`CLS-UNCL` comment envelope via stock CVAT `POST /api/issues`.
+- 2D/3D structured issue creation (`QuickIssueLoggerHost` + `DefectContextMenu3D`) using VanoHub's `E1`–`E6` & `CLS-UNK`/`CLS-UNCL` comment envelope (`verdict=edge` supported) via stock CVAT `POST /api/issues`.
 - 3D issue markers (`IssueMarkers3D`) and a read-only issue list with jump-to-frame / 3D camera focus (`IssuesListQCComponent`, `ReviewWorkspace3DComponent`, `Review3dDiHost`).
 - Zero custom CVAT backend app, zero CVAT-side workflow/stage transitions, gates, rulings, pre-QC, or dashboards — all lifecycle state and authorization live in VanoHub and stock CVAT OPA.
 
@@ -24,10 +24,11 @@ Strictly scoped to **issue logging**:
 node tests/run-tests.mjs --cvat-dir=../cvat-base
 ```
 
-### 2. Build & Deploy Offline Against Clean `../cvat-base`
+### 2. Build & Toggle Against Clean `../cvat-base`
 ```bash
-./deploy/airgap/rebuild_offline.sh ui      # rebuild cvat_ui with issue-logger plugin & seams
-./deploy/airgap/rebuild_offline.sh all     # rebuild stock cvat_server + cvat_ui & restart stack
+./deploy/airgap/rebuild_offline.sh ui         # build cvat/ui:di-ext (APPLY_SEAMS=0) & enable via docker-compose.plugin.yml
+./deploy/airgap/rebuild_offline.sh ui-stock   # build & switch back to stock cvat/ui:dev (plugin disabled)
+./deploy/airgap/rebuild_offline.sh all        # rebuild stock cvat_server + cvat/ui:di-ext & restart stack
 ```
 
 ### 3. Optional Local Seam Toggle (For Host IDE Type-Checking Only)

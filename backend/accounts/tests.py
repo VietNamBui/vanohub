@@ -1,3 +1,5 @@
+from typing import Any
+
 from django.conf import settings
 from django.core.cache import cache
 from django.db import IntegrityError
@@ -29,8 +31,9 @@ class RoleAssignmentConstraintTests(TestCase):
         self.project = Project.objects.create(name="P1")
 
     def test_project_role_requires_project(self):
+        missing_project: Any = None
         with self.assertRaises(IntegrityError):
-            RoleAssignment.objects.create(user=self.user, role=Role.PROJECT_MANAGER, project=None)
+            RoleAssignment.objects.create(user=self.user, role=Role.PROJECT_MANAGER, project=missing_project)
 
     def test_same_role_same_project_is_rejected(self):
         RoleAssignment.objects.create(user=self.user, role=Role.QC2, project=self.project)

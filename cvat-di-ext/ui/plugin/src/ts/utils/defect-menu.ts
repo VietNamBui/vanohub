@@ -18,10 +18,16 @@ export interface MenuCategory extends Omit<DomainDefectCategory, 'defects'> {
 
 const PREFIX_TO_CATEGORY: Record<string, string> = {
     GEO: 'GEOMETRY',
+    POS: 'GEOMETRY',
+    DIM: 'GEOMETRY',
+    ROT: 'GEOMETRY',
+    BND: 'GEOMETRY',
     TRK: 'TRACKING',
-    EXI: 'EXISTENCE',
+    EXI: 'FALSE_POSITIVE',
     CLS: 'CLASS',
-    LOG: 'LOGIC',
+    ATR: 'ATTRIBUTE',
+    OCC: 'ATTRIBUTE',
+    LOG: 'ATTRIBUTE',
 };
 
 const SEVERITIES = new Set(['critical', 'major', 'minor']);
@@ -137,6 +143,7 @@ export function nearbyMissingIssues(
 export interface DefectContextMenuAccessInput {
     is3D: boolean;
     workspace?: string | null;
+    readonlyReview?: boolean;
 }
 
 export interface DefectContextMenuAccessResult {
@@ -146,7 +153,8 @@ export interface DefectContextMenuAccessResult {
 
 /**
  * Pure UI-only access guard for 3D right-click issue logging:
- * - In `Review` workspace: right-click on any cuboid or point-cloud opens the defect logger menu.
+ * - In `Review` workspace (or standalone DI `readonlyReview` mode): right-click on any cuboid
+ *   or point-cloud opens the defect logger menu.
  * - In `Standard 3D` workspace: right-click on empty point-cloud opens point-cloud issue logging,
  *   while cuboid right-click stays untouched so native CVAT cuboid editing actions remain usable.
  * Stock CVAT OPA enforces `POST /api/issues` authorization; VanoHub enforces role/four-eyes on import.
@@ -154,8 +162,8 @@ export interface DefectContextMenuAccessResult {
 export function deriveDefectContextMenuAccess(
     input: DefectContextMenuAccessInput,
 ): DefectContextMenuAccessResult {
-    const { is3D, workspace } = input;
-    const isReviewWs = workspace === 'Review';
+    const { is3D, workspace, readonlyReview } = input;
+    const isReviewWs = workspace === 'Review' || Boolean(readonlyReview);
     const isStandard3DWs = workspace === 'Standard 3D';
     return {
         shapeMenuAllowed: Boolean(is3D && isReviewWs),

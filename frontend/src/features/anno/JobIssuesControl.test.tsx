@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it, vi } from 'vitest'
 import type { JobIssue } from '../jobs/types'
 import { IssueListModal, JobIssuesControl } from './components'
+import { parseIssueEnvelopeDisplay } from './issueEnvelope'
 
 vi.mock('../../shared/ui/primitives', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../shared/ui/primitives')>()
@@ -80,5 +81,48 @@ describe('IssueListModal', () => {
     expect(withUrl).toContain('href="http://cvat/tasks/47/jobs/49?frame=7"')
     expect(withUrl).toContain('Mở frame 7 trên CVAT')
     expect(withoutUrl).not.toContain('Mở frame 7 trên CVAT')
+  })
+
+  it('parses structured envelope into clean badge + text and toggles resolve controls only when callback provided', () => {
+    const parsed = parseIssueEnvelopeDisplay(
+      '[GEO-SIZE][major] Sai kích thước [PARAMS:sub_code=GEO-SIZE] [FRAMES:10-15]',
+    )
+    expect(parsed).toEqual({
+      code: 'GEO-SIZE',
+      severity: 'major',
+      frameSpan: 'frame 10–15',
+      text: 'Sai kích thước',
+    })
+
+    const issues = [
+      sampleIssue({
+        id: 42,
+        frame: 10,
+        message: '[GEO-SIZE][major] Sai kích thước [PARAMS:sub_code=GEO-SIZE] [FRAMES:10-15]',
+        resolved: false,
+      }),
+      sampleIssue({ id: 43, frame: 11, message: 'Ghi chú thường', resolved: true, resolved_by: 'QC1' }),
+    ]
+
+    const readOnlyHtml = renderToStaticMarkup(
+      <IssueListModal title="Issue QC · J-49" issues={issues} cvatUrl={null} onClose={() => {}} />,
+    )
+    expect(readOnlyHtml).toContain('GEO-SIZE')
+    expect(readOnlyHtml).toContain('Sai kích thước')
+    expect(readOnlyHtml).not.toContain('[PARAMS:')
+    expect(readOnlyHtml).not.toContain('Đánh dấu đã sửa')
+    expect(readOnlyHtml).toContain('Xác nhận: QC1')
+
+    const editableHtml = renderToStaticMarkup(
+      <IssueListModal
+        title="Issue QC · J-49"
+        issues={issues}
+        cvatUrl={null}
+        onToggleResolve={async () => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(editableHtml).toContain('Đánh dấu đã sửa')
+    expect(editableHtml).toContain('Mở lại')
   })
 })

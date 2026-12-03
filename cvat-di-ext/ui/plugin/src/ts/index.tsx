@@ -129,7 +129,7 @@ const builder: ComponentBuilder = ({
         onClick: () => void;
     } => ({
         key: 'cvat-ext-quick-log-issue',
-        label: 'Ghi lỗi / Yêu cầu làm rõ',
+        label: 'Ghi lỗi / Hỏi làm rõ (E1–E6)',
         onClick: () => {
             triggerOpenQuickLogger();
         },
@@ -156,7 +156,7 @@ const builder: ComponentBuilder = ({
     };
     const safeOverrideUIComponent = (
         slotPath: string,
-        component: React.ComponentType<any>,
+        component: React.FC<any>,
     ): void => {
         if (!hasPluginPath(store.getState().plugins as any, 'overridableComponents', slotPath)) {
             return;

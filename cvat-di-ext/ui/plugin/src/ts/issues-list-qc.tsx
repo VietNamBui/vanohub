@@ -77,7 +77,7 @@ function statusTagColor(status: IssueStatus): string {
  * Strictly read-only issue list + jump-to-frame / 3D camera focus + `+ Ghi lỗi` trigger.
  * All lifecycle transitions (resolve, reopen, address, dispute, ruling, stage advance) stay in VanoHub.
  */
-export default function IssuesListQCComponent(_props: IssuesListQCProps): JSX.Element {
+export default function IssuesListQCComponent({ UpstreamIssuesList }: IssuesListQCProps): JSX.Element {
     const dispatch = useDispatch();
     const {
         jobInstance,
@@ -190,6 +190,10 @@ export default function IssuesListQCComponent(_props: IssuesListQCProps): JSX.El
         e.stopPropagation();
         setExpandedThreadIds((prev) => ({ ...prev, [id]: !prev[id] }));
     }, []);
+
+    if (!is3D && UpstreamIssuesList) {
+        return <UpstreamIssuesList />;
+    }
 
     return (
         <div className='cvat-qc-sidebar-container'>
@@ -315,6 +319,11 @@ export default function IssuesListQCComponent(_props: IssuesListQCProps): JSX.El
                                         <Tag color={statusTagColor(status)} style={{ margin: 0, fontSize: 10 }}>
                                             {ISSUE_STATUS_LABELS[status]}
                                         </Tag>
+                                        {parsed.verdict === 'edge' && (
+                                            <Tag color='gold' style={{ margin: 0, fontSize: 10 }}>
+                                                Edge
+                                            </Tag>
+                                        )}
                                     </Space>
                                     <Text type='secondary' style={{ fontSize: 11 }}>
                                         {formatSeverityLabel(parsed.severity)}

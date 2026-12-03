@@ -431,7 +431,7 @@ class ProjectMemberRolesView(ProjectScopedViewMixin, APIView):
     def post(self, request, project_id, user_id):
         project = self.project
         role = request.data.get("role") if isinstance(request.data, dict) else None
-        if role not in GRANTABLE_ROLES:
+        if not isinstance(role, str) or role not in GRANTABLE_ROLES:
             raise ValidationError({"role": f"Không gán được vai trò này. Cho phép: {', '.join(GRANTABLE_ROLES)}."})
         with transaction.atomic():
             user = _lock_member_work_and_user(project, user_id)

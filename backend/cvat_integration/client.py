@@ -445,6 +445,10 @@ class CvatClient:
         """Danh sách issue CVAT thuộc riêng một job."""
         return self._get_all("issues", {"job_id": job_id})
 
+    def list_job_comments(self, job_id):
+        """Danh sách toàn bộ comment thuộc các issue của một CVAT job (gom trong 1 lượt phân trang)."""
+        return self._get_all("comments", {"job_id": job_id})
+
     def list_issue_comments(self, issue_id):
         """Danh sách comment của một issue CVAT."""
         return self._get_all("comments", {"issue_id": issue_id})

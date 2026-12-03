@@ -109,6 +109,8 @@ class IssueEnvelopeUnitTests(SimpleTestCase):
             "BDD_DUPLICATE": "E4",
             "ATR-WRG": "E5",
             "OCC-WRG": "E5",
+            "LOG-REL": "E5",
+            "LOG-RULE": "E5",
             "TRK-ID": "E6",
             "TRK-IDSW": "E6",
             "TRK-BRK": "E6",

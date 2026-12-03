@@ -89,8 +89,14 @@ export default function Review3dDiHost(): JSX.Element | null {
         } else {
             delete document.body.dataset.qcReadonlyAnnotations;
         }
+        window.dispatchEvent(new CustomEvent('cvat-ext:readonly-review-changed', {
+            detail: { readonly: readonlyReview },
+        }));
         return () => {
             delete document.body.dataset.qcReadonlyAnnotations;
+            window.dispatchEvent(new CustomEvent('cvat-ext:readonly-review-changed', {
+                detail: { readonly: false },
+            }));
         };
     }, [is3D, hasNativeSeams, readonlyReview]);
 

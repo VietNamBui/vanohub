@@ -752,3 +752,91 @@ class ThreeLevelFpyTests(TestCase):
         self.assertEqual(reject_job.first_qc1_result, FirstQc1Result.REJECT)
         self.assertIsNotNone(reject_job.first_qc1_fpy_snapshot)
         self.assertEqual(len(reject_job.first_qc1_fpy_snapshot["issues"]), 1)
+
+    def test_pass_snapshot_batches_job_comments_skips_resolved_and_captures_open_edge_issues(self):
+        from unittest import mock
+
+        from accounts.testing import ProjectFixture
+        from analytics.fpy import aggregate_fpy, evaluate_job_fpy
+        from cvat_integration.models import CvatAccount
+        from cvat_integration.workflow import apply_cvat_job
+        from jobs.models import FirstQc1Result, JobStatus
+
+        f = ProjectFixture()
+        CvatAccount.objects.create(user=f.ann1, cvat_user_id=301, cvat_username="ann_pass_edge")
+        CvatAccount.objects.create(user=f.qc1, cvat_user_id=302, cvat_username="qc1_pass_edge")
+
+        job = f.job(
+            cvat_job_id=777,
+            frame_count=10,
+            cvat_start_frame=0,
+            annotator=f.ann1,
+            status=JobStatus.QC1_REVIEWING,
+        )
+        client = mock.Mock()
+        client.get_job_annotations.return_value = {
+            "tracks": [
+                {"id": 10, "shapes": [{"frame": 0, "outside": False}]},
+                {"id": 11, "shapes": [{"frame": 0, "outside": False}]},
+            ],
+            "shapes": [],
+        }
+        client.get_job_meta.return_value = {"start_frame": 0, "stop_frame": 9, "deleted_frames": []}
+        client.list_job_issues.return_value = [
+            {
+                "id": 51,
+                "frame": 2,
+                "position": _pos_3d(track_id=10),
+                "owner": {"id": 302, "username": "qc1_pass_edge"},
+                "resolved": False,
+            },
+            {
+                "id": 52,
+                "frame": 4,
+                "position": _pos_3d(track_id=11),
+                "owner": {"id": 302, "username": "qc1_pass_edge"},
+                "resolved": True,
+            },
+        ]
+        client.list_job_comments.return_value = [
+            {
+                "id": 501,
+                "issue": 51,
+                "created_date": "2026-12-03T00:00:00Z",
+                "message": "[BND-DRIFT][major][PARAMS:verdict=edge] Lệch biên nhẹ [FRAMES:2-3]",
+            },
+            {
+                "id": 502,
+                "issue": 52,
+                "created_date": "2026-12-03T00:01:00Z",
+                "message": "[CLS-WRG][major] Đã đóng trước khi pass",
+            },
+        ]
+
+        apply_cvat_job(
+            job,
+            {"stage": "validation", "state": "completed", "start_frame": 0, "frame_count": 10},
+            actor=f.qc1,
+            client=client,
+        )
+        job.save()
+
+        # Single batched list_job_comments call used; N+1 list_issue_comments never called
+        client.list_job_comments.assert_called_once_with(777)
+        client.list_issue_comments.assert_not_called()
+
+        snap = job.first_qc1_fpy_snapshot
+        self.assertEqual(job.first_qc1_result, FirstQc1Result.PASS)
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap["counts"]["skipped_resolved"], 1)
+        self.assertEqual(len(snap["issues"]), 1)
+        self.assertEqual(snap["issues"][0]["defect_code"], "BND-DRIFT")
+        self.assertEqual(snap["issues"][0]["primary_category"], "E3")
+        self.assertEqual(snap["issues"][0]["severity"], "major")
+        self.assertEqual(snap["issues"][0]["verdict"], "edge")
+
+        ev = evaluate_job_fpy(job)
+        self.assertEqual((ev["fpy"], ev["edge_deviance"], ev["passed_tracks"], ev["edge_tracks"]), (50.0, 50.0, 1, 1))
+        agg = aggregate_fpy(f.project, [job])
+        self.assertEqual(agg["job_fpy"]["value"], 100.0)
+        self.assertEqual(agg["track_fpy"]["edge_deviance"], 50.0)

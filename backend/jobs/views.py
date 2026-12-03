@@ -1,9 +1,10 @@
 from django.db import transaction
 from django.db.models import Count, Prefetch, Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import mixins, viewsets
+from rest_framework import mixins, serializers, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -16,7 +17,7 @@ from projects.queries import member_rows
 from quality.models import Audit, AuditSample
 from quality.qc2 import ensure_qc2_sample, qc2_candidates
 
-from .models import OPEN_STATUSES, STAGE_STATUSES, Job, JobStatus
+from .models import OPEN_STATUSES, STAGE_STATUSES, CvatIssue, Job, JobStatus
 from .serializers import (
     AssignQc2Serializer,
     AssignSerializer,
@@ -382,7 +383,7 @@ class JobViewSet(ProjectScopedViewMixin, mixins.ListModelMixin, mixins.RetrieveM
                 job.save(update_fields=["status", "status_changed_at", "delivered_at", "updated_at"])
                 ActivityLog.record(project=self.project, actor=request.user, action="job.deliver", target=job, job=job)
                 by_batch.setdefault(job.batch_id, []).append(job.pk)
-            for batch in Batch.objects.filter(pk__in=by_batch):
+            for batch in Batch.objects.filter(pk__in=list(by_batch)):
                 Delivery.objects.create(
                     project=self.project, batch=batch, delivered_by=request.user, note=f"{len(by_batch[batch.pk])} job"
                 )
@@ -453,3 +454,76 @@ class JobQueueView(ProjectScopedViewMixin, APIView):
 
         done = jobs.filter(status__in=STAGE_STATUSES["done"]).count()
         return Response({"stages": result, "done": done, "total": jobs.count(), "pipeline": pipeline_counts(jobs)})
+
+
+class _IssueResolveSerializer(serializers.Serializer):
+    resolved = serializers.BooleanField(default=True)
+
+
+class JobIssueResolveView(ProjectScopedViewMixin, APIView):
+    """POST /api/projects/{id}/jobs/{job_id}/issues/{cvat_issue_id}/resolve/ — VanoHub owns issue resolution state.
+
+    Chỉ QC1 phụ trách job, QC2 được giao mẫu audit job đó, hoặc PM mới được đánh dấu đã sửa / mở lại.
+    Chặn luật bốn mắt (không tự đóng lỗi của job mình annotate). Không ghi ngược sang CVAT.
+    """
+
+    required_capabilities = {"*": [Cap.REVIEW_QC1, Cap.PERFORM_AUDIT, Cap.MANAGE_JOBS]}
+
+    def post(self, request, project_id, job_id, cvat_issue_id):
+        payload = _IssueResolveSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        next_resolved = bool(payload.validated_data["resolved"])
+
+        with transaction.atomic():
+            job = get_object_or_404(
+                Job.objects.select_for_update(of=("self",)).select_related("batch", "dataset"),
+                project=self.project,
+                pk=job_id,
+            )
+            issue = get_object_or_404(
+                CvatIssue.objects.select_for_update(of=("self",)).select_related("owner", "resolved_by"),
+                job=job,
+                cvat_issue_id=cvat_issue_id,
+                is_auto_qc=False,
+            )
+
+            is_pm = self.has_cap(Cap.MANAGE_JOBS)
+            if job.status == JobStatus.DELIVERED:
+                raise ValidationError(f"Job {job} đã bàn giao.")
+            if job.is_locked and not is_pm:
+                raise ValidationError(f"Job {job} đang bị khoá.")
+
+            # Luật bốn mắt: không cho phép người annotate job tự đóng / mở lại issue QC của chính mình.
+            if request.user.id in (job.annotator_id, issue.annotator_id):
+                raise PermissionDenied("Luật bốn mắt: không thể tự xác nhận issue trên job bạn trực tiếp gán nhãn.")
+
+            if not is_pm:
+                is_assigned_qc1 = self.has_cap(Cap.REVIEW_QC1) and job.qc1_reviewer_id == request.user.id
+                is_assigned_qc2 = (
+                    self.has_cap(Cap.PERFORM_AUDIT)
+                    and AuditSample.objects.filter(job=job, auditor=request.user).exists()
+                )
+                if not (is_assigned_qc1 or is_assigned_qc2):
+                    raise PermissionDenied("Bạn không được phân công kiểm tra job này.")
+
+            old_resolved = issue.resolved
+            now = timezone.now()
+            issue.resolved = next_resolved
+            issue.resolved_by = request.user
+            issue.resolved_at = now
+            issue.save(update_fields=["resolved", "resolved_by", "resolved_at"])
+
+            ActivityLog.record(
+                project=self.project,
+                actor=request.user,
+                action="issue.resolve" if next_resolved else "issue.reopen",
+                target=job,
+                job=job,
+                before={"resolved": old_resolved, "cvat_issue_id": issue.cvat_issue_id},
+                after={"resolved": next_resolved, "cvat_issue_id": issue.cvat_issue_id},
+                note=f"Issue #{issue.cvat_issue_id} · frame {issue.frame}",
+            )
+
+        from .anno_views import serialize_job_issue
+
+        return Response(serialize_job_issue(issue))

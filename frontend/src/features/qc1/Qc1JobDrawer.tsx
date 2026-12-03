@@ -8,6 +8,8 @@ import { DetailRow, Deadline, IssueListModal, JobIssuesControl } from '../anno/c
 import { useObjectUnit } from '../anno/useObjectUnit'
 import { StageBadge, StateBadge } from '../data/components'
 import { Steps } from '../data/dialogs/JobDrawer'
+import { resolveJobIssue } from '../jobs/api'
+import type { JobIssue } from '../jobs/types'
 import { useProject } from '../projects/projectContext'
 import { getQc1Job, startQc1Job, type Qc1JobDetail } from './api'
 
@@ -44,6 +46,14 @@ export default function Qc1JobDrawer({
       },
       () => {},
     )
+  }
+
+  const canResolveIssues = Boolean(job && !job.is_locked && job.status !== 'delivered')
+  const toggleResolveIssue = async (issue: JobIssue, nextResolved: boolean) => {
+    if (!job) return
+    await resolveJobIssue(orgId, job.id, issue.id, nextResolved)
+    setVersion((v) => v + 1)
+    onChanged()
   }
 
   const footer = job ? (
@@ -107,6 +117,7 @@ export default function Qc1JobDrawer({
                 issues={job.issues}
                 cvatUrl={job.cvat_url}
                 onOpenCvat={openCvat}
+                onToggleResolve={canResolveIssues ? toggleResolveIssue : undefined}
               />
             </DetailRow>
           </dl>
@@ -115,7 +126,13 @@ export default function Qc1JobDrawer({
               <Notice tone="orange">Job đang bị khoá vì quá hạn — liên hệ PM.</Notice>
             </div>
           )}
-          {job.bucket === 'recheck' && job.last_return && <RecheckBox job={job} onOpenCvat={openCvat} />}
+          {job.bucket === 'recheck' && job.last_return && (
+            <RecheckBox
+              job={job}
+              onOpenCvat={openCvat}
+              onToggleResolve={canResolveIssues ? toggleResolveIssue : undefined}
+            />
+          )}
           <h3 className="mb-4 mt-6 text-lg font-bold">Lịch sử</h3>
           <Steps steps={job.steps} />
         </div>
@@ -130,7 +147,15 @@ export default function Qc1JobDrawer({
  * - QC2 trả thẳng về QC1.
  * Bấm → hộp thoại các issue đã ghi trên CVAT để QC1 đối chiếu Anno đã sửa chưa.
  */
-function RecheckBox({ job, onOpenCvat }: { job: Qc1JobDetail; onOpenCvat?: () => void }) {
+function RecheckBox({
+  job,
+  onOpenCvat,
+  onToggleResolve,
+}: {
+  job: Qc1JobDetail
+  onOpenCvat?: () => void
+  onToggleResolve?: (issue: JobIssue, nextResolved: boolean) => Promise<void>
+}) {
   const [open, setOpen] = useState(false)
   const ret = job.last_return!
   const issues = ret.issues ?? []
@@ -167,6 +192,7 @@ function RecheckBox({ job, onOpenCvat }: { job: Qc1JobDetail; onOpenCvat?: () =>
           issues={issues}
           cvatUrl={job.cvat_url}
           onOpenCvat={onOpenCvat}
+          onToggleResolve={onToggleResolve}
           onClose={() => setOpen(false)}
         />
       )}

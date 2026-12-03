@@ -10,19 +10,20 @@ from django.utils.dateparse import parse_datetime
 
 from accounts.models import Role, RoleAssignment
 from jobs.models import CvatIssue, Job
-from quality.issue_envelope import parse_envelope, should_skip_preqc
+from quality.issue_envelope import decode_3d_position, parse_envelope, should_skip_preqc
 
 from .models import CvatAccount
 
 
-def _is_auto_qc(issue, message: str) -> bool:
+def _is_auto_qc(issue, message: str, env: dict | None = None) -> bool:
     """Issue thuộc Auto QC / pre-QC (bot, tiền tố [AUTO-QC], hoặc [REF:auto:/preqc:]) — tách khỏi Issue QC."""
     owner_username = ((issue.get("owner") or {}).get("username") or "").strip()
     if settings.AUTO_QC_BOT and owner_username == settings.AUTO_QC_BOT:
         return True
     if message.lstrip().upper().startswith("[AUTO-QC]"):
         return True
-    return should_skip_preqc(parse_envelope(message))
+    parsed = env if env is not None else parse_envelope(message)
+    return should_skip_preqc(parsed)
 
 
 def sync_issues(project, client):
@@ -47,26 +48,49 @@ def sync_issues(project, client):
         seen.add(issue["id"])
         owner_cvat = (issue.get("owner") or {}).get("id")
         message = first_comment.get(issue["id"], "")
-        bot = _is_auto_qc(issue, message)
+        env = parse_envelope(message)
+        bot = _is_auto_qc(issue, message, env=env)
+        try:
+            _, track_id, shape_id = decode_3d_position(issue.get("position"))
+        except ValueError:
+            track_id, shape_id = None, None
+        span = env.get("frames_span")
+        frame_start = span[0] if span else None
+        frame_end = span[1] if span else None
+        cvat_res = bool(issue.get("resolved"))
         fields = {
             "job": job,
             "frame": issue.get("frame") or 0,
             "owner_cvat_id": owner_cvat,
             "owner_id": users.get(owner_cvat),
             "message": message,
-            "resolved": bool(issue.get("resolved")),
+            "defect_code": str(env.get("eff_code") or ""),
+            "primary_category": str(env.get("primary_category") or ""),
+            "severity": str(env.get("severity") or "minor"),
+            "frame_start": frame_start,
+            "frame_end": frame_end,
+            "track_id": track_id,
+            "shape_id": shape_id,
+            "cvat_resolved": cvat_res,
             "is_auto_qc": bot,
             "created_at": parse_datetime(issue.get("created_date") or "") or timezone.now(),
         }
         row = existing.get(issue["id"])
         if row is None:
             # Lỗi tính cho Anno đang giữ job lúc VanoHub thấy issue này.
-            CvatIssue.objects.create(cvat_issue_id=issue["id"], annotator_id=job.annotator_id, **fields)
+            CvatIssue.objects.create(
+                cvat_issue_id=issue["id"], annotator_id=job.annotator_id, resolved=cvat_res, **fields
+            )
             created += 1
-        elif any(getattr(row, k) != v for k, v in fields.items() if k != "job"):
-            for key, value in fields.items():
-                setattr(row, key, value)
-            row.save()
+        else:
+            # Khi VanoHub chưa ghi đè (resolved_by_id is None), đồng bộ resolved theo CVAT;
+            # khi QC/PM đã quyết định trên VanoHub, giữ nguyên resolved (chỉ cập nhật cvat_resolved).
+            if row.resolved_by_id is None:
+                fields["resolved"] = cvat_res
+            if any(getattr(row, k) != v for k, v in fields.items() if k != "job"):
+                for key, value in fields.items():
+                    setattr(row, key, value)
+                row.save()
     CvatIssue.objects.filter(job__project=project).exclude(cvat_issue_id__in=seen).delete()
     return {"issues": len(seen), "issues_created": created}
 

@@ -12,7 +12,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 EXT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-CVAT_DIR="${CVAT_DIR:-$(cd "${EXT_ROOT}/../cvat-base" && pwd)}"
+if [[ -z "${CVAT_DIR:-}" ]]; then
+  if [[ -d "${EXT_ROOT}/../cvat-base" ]]; then
+    CVAT_DIR="$(cd "${EXT_ROOT}/../cvat-base" && pwd)"
+  else
+    CVAT_DIR="$(cd "${EXT_ROOT}/../../cvat-base" && pwd)"
+  fi
+fi
 PORT="${PORT:-3000}"
 API_URL="${API_URL:-http://localhost:8080}"
 

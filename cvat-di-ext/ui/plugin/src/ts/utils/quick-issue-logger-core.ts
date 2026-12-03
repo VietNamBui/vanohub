@@ -6,6 +6,7 @@ import {
     Issue, Job, ObjectState, ObjectType,
 } from 'cvat-core-wrapper';
 
+import { formatParamsTag } from './issue-params';
 import {
     encode2dPosition,
     encode3dPositionSimple,
@@ -15,12 +16,14 @@ import {
 import { getIssueDisputeInfo, getIssueStatus, IssueStatus } from './issue-resolution';
 import {
     IssueTaxonomy,
+    VANOHUB_CODE_ALIASES,
     isEscalationIssue,
     parseIssueComment,
 } from './issue-taxonomy';
 
 export type QuickIssueMode = 'defect' | 'clarification';
 export type QuickSeverityLevel = 'critical' | 'major' | 'minor';
+export type QuickIssueVerdict = 'fail' | 'edge';
 
 export interface QuickIssueOption {
     code: string;
@@ -32,12 +35,12 @@ export interface QuickIssueOption {
 }
 
 export const QUICK_PRIMARY_CATEGORIES: Readonly<Record<'E1' | 'E2' | 'E3' | 'E4' | 'E5' | 'E6', string>> = Object.freeze({
-    E1: 'Thiếu / Thừa đối tượng (Missing / Extra)',
-    E2: 'Sai lớp (Incorrect Class)',
-    E3: 'Sai hình học (Incorrect Geometry)',
-    E4: 'Sai thuộc tính (Incorrect Attribute)',
-    E5: 'Quy tắc & Logic (Rule / Logic Violation)',
-    E6: 'Lỗi theo dõi Track (Tracking Error)',
+    E1: 'Thiếu đối tượng (Missing Object)',
+    E2: 'Sai nhãn & đối tượng mơ hồ (Wrong Class / Ambiguous)',
+    E3: 'Sai hình học & hướng hộp 3D (3D Geometry & Heading)',
+    E4: 'Gán thừa đối tượng (False Positive / Extra Box)',
+    E5: 'Sai thuộc tính & che khuất (Attribute & Occlusion)',
+    E6: 'Lỗi nối track qua các frame (Tracking Error)',
 });
 
 export const QUICK_SEVERITY_LEVELS: readonly QuickSeverityLevel[] = Object.freeze([
@@ -52,25 +55,24 @@ export const QUICK_SEVERITY_RANK: Readonly<Record<QuickSeverityLevel, number>> =
     critical: 3,
 });
 
-// Aligned strictly with VanoHub E1..E6 taxonomy
+// Aligned strictly with VanoHub E1..E6 taxonomy & minimum severity floors (items 87, 90–95)
 export const QUICK_DEFECT_OPTIONS: readonly QuickIssueOption[] = Object.freeze([
     Object.freeze({ code: 'EXI-MISS', label: 'Thiếu đối tượng (Missing object)', category: 'E1', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'EXI-EXTRA', label: 'Thừa / đối tượng ảo (Extra / false positive)', category: 'E1', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'EXI-DUP', label: 'Trùng lặp / chồng lấn (Duplicate / overlapping)', category: 'E1', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'CLS-LABEL', label: 'Sai lớp đối tượng (Wrong class)', category: 'E2', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'GEO-POS', label: 'Lệch vị trí (Position shift)', category: 'E3', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'GEO-SIZE', label: 'Sai kích thước khung (Box dimension error)', category: 'E3', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'GEO-YAW', label: 'Sai hướng / góc xoay (Yaw / heading error)', category: 'E3', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'GEO-FIT', label: 'Lệch biên / khung không khít (Boundary / fit drift)', category: 'E3', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'CLS-ATTR', label: 'Sai thuộc tính / che khuất (Attribute / occlusion error)', category: 'E4', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'LOG-REL', label: 'Vi phạm va chạm / quan hệ (Collision / overlap violation)', category: 'E5', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'LOG-RULE', label: 'Vi phạm quy tắc gán nhãn (Rule / logic violation)', category: 'E5', floor: 'major', mode: 'defect' }),
-    Object.freeze({ code: 'TRK-IDSW', label: 'Nhảy ID track (Track ID switch)', category: 'E6', floor: 'major', mode: 'defect', trackOnly: true }),
-    Object.freeze({ code: 'TRK-FRAG', label: 'Đứt đoạn track (Fragmented / broken track)', category: 'E6', floor: 'major', mode: 'defect', trackOnly: true }),
+    Object.freeze({ code: 'CLS-WRG', label: 'Sai nhãn đối tượng (Wrong class)', category: 'E2', floor: 'major', mode: 'defect' }),
+    Object.freeze({ code: 'GEO-HDG', label: 'Sai hướng đầu (Heading error)', category: 'E3', floor: 'major', mode: 'defect' }),
+    Object.freeze({ code: 'POS-SHIFT', label: 'Lệch vị trí hộp (Position shift)', category: 'E3', floor: 'major', mode: 'defect' }),
+    Object.freeze({ code: 'DIM-SIZE', label: 'Sai kích thước hộp (Dimension error)', category: 'E3', floor: 'major', mode: 'defect' }),
+    Object.freeze({ code: 'ROT-YAW', label: 'Sai góc xoay (Yaw / rotation error)', category: 'E3', floor: 'major', mode: 'defect' }),
+    Object.freeze({ code: 'BND-DRIFT', label: 'Lệch biên / khung không khít (Boundary drift)', category: 'E3', floor: 'major', mode: 'defect' }),
+    Object.freeze({ code: 'EXI-FP', label: 'Gán thừa đối tượng / hộp dư (False positive)', category: 'E4', floor: 'minor', mode: 'defect' }),
+    Object.freeze({ code: 'ATR-WRG', label: 'Sai thuộc tính (Wrong attribute)', category: 'E5', floor: 'major', mode: 'defect' }),
+    Object.freeze({ code: 'OCC-WRG', label: 'Sai cờ che khuất (Wrong occlusion)', category: 'E5', floor: 'minor', mode: 'defect' }),
+    Object.freeze({ code: 'TRK-IDSW', label: 'Tráo ID track qua các frame (Track ID switch)', category: 'E6', floor: 'major', mode: 'defect', trackOnly: true }),
+    Object.freeze({ code: 'TRK-BRK', label: 'Đứt track thành nhiều đoạn rời (Broken track)', category: 'E6', floor: 'major', mode: 'defect', trackOnly: true }),
 ]);
 
 export const QUICK_CLARIFICATION_OPTIONS: readonly QuickIssueOption[] = Object.freeze([
-    Object.freeze({ code: 'CLS-UNK', label: 'Đối tượng chưa biết (Unknown object)', category: 'E2', floor: 'major', mode: 'clarification' }),
+    Object.freeze({ code: 'CLS-UNK', label: 'Đối tượng mơ hồ / chưa biết (Unknown / ambiguous object)', category: 'E2', floor: 'major', mode: 'clarification' }),
     Object.freeze({ code: 'CLS-UNCL', label: 'Chưa rõ lớp / thuộc tính (Unclear class or attribute)', category: 'E2', floor: 'major', mode: 'clarification' }),
 ]);
 
@@ -81,7 +83,8 @@ export const ALL_QUICK_ISSUE_OPTIONS: readonly QuickIssueOption[] = Object.freez
 
 export function getQuickOption(code: string): QuickIssueOption | null {
     const norm = (code || '').trim().toUpperCase();
-    return ALL_QUICK_ISSUE_OPTIONS.find((opt) => opt.code === norm) || null;
+    const canonical = VANOHUB_CODE_ALIASES[norm] || norm;
+    return ALL_QUICK_ISSUE_OPTIONS.find((opt) => opt.code === norm || opt.code === canonical) || null;
 }
 
 export function getQuickSeverityFloor(code: string): QuickSeverityLevel {
@@ -217,6 +220,7 @@ export interface BuildQuickIssuePayloadInput {
     mode: QuickIssueMode;
     code: string;
     severity?: string | null;
+    verdict?: QuickIssueVerdict | null;
     description: string;
     frameStart?: number | null;
     frameEnd?: number | null;
@@ -229,6 +233,7 @@ export interface QuickIssueSubmissionPayload {
     message: string;
     code: string;
     severity: QuickSeverityLevel;
+    verdict: QuickIssueVerdict;
 }
 
 export function buildQuickIssuePayload(
@@ -253,30 +258,40 @@ export function buildQuickIssuePayload(
 
     const floor = getQuickSeverityFloor(effectiveCode);
     const effectiveSeverity = clampQuickSeverity(input.severity, floor);
+    const isMissingObject = effectiveCode === 'EXI-MISS';
+    const effectiveVerdict: QuickIssueVerdict =
+        effectiveMode === 'defect' && !isMissingObject && input.verdict === 'edge' ?
+            'edge' :
+            'fail';
     const is3d = typeof input.dimension === 'string' && input.dimension.trim().toLowerCase() === '3d';
 
     const position = is3d ?
         encode3dPositionSimple({
             dimension: input.dimension,
-            trackId: input.boundObject.trackId,
-            shapeId: input.boundObject.shapeId,
-            pose: input.boundObject.points,
+            trackId: isMissingObject ? null : input.boundObject.trackId,
+            shapeId: isMissingObject ? null : input.boundObject.shapeId,
+            pose: isMissingObject ? null : input.boundObject.points,
         }) :
         encode2dPosition({
-            shapeType: input.boundObject.shapeType,
-            points: input.boundObject.points,
-            rotation: input.boundObject.rotation,
+            shapeType: isMissingObject ? null : input.boundObject.shapeType,
+            points: isMissingObject ? null : input.boundObject.points,
+            rotation: isMissingObject ? 0 : input.boundObject.rotation,
             frameWidth: input.frameWidth ?? null,
             frameHeight: input.frameHeight ?? null,
         });
 
-    let paramsSuffix = '';
+    const params: Record<string, string> = {};
     if (effectiveCode === 'CLS-UNCL') {
         const aspect = input.unclearAspect && ['class', 'attribute', 'both'].includes(input.unclearAspect) ?
             input.unclearAspect :
             'both';
-        paramsSuffix = ` [PARAMS:sub_code=CLS-UNCL;unclear_aspect=${aspect}]`;
+        params.sub_code = 'CLS-UNCL';
+        params.unclear_aspect = aspect;
     }
+    if (effectiveVerdict === 'edge') {
+        params.verdict = 'edge';
+    }
+    const paramsSuffix = formatParamsTag(params);
 
     let frameSuffix = '';
     if (
@@ -297,6 +312,7 @@ export function buildQuickIssuePayload(
         message,
         code: effectiveCode,
         severity: effectiveSeverity,
+        verdict: effectiveVerdict,
     };
 }
 
@@ -310,7 +326,7 @@ export function formatQuickSubmissionError(error: unknown): string {
     const statusCode = (error as { code?: unknown; response?: { status?: unknown } } | null)?.code ??
         (error as { response?: { status?: unknown } } | null)?.response?.status;
     if (statusCode === 403 || /\b403\b|forbidden|permission/i.test(String(rawDetail))) {
-        return `Không đủ quyền ghi lỗi (403): ${rawDetail}`;
+        return `Không đủ quyền ghi lỗi trên CVAT (403): hãy kiểm tra tài khoản CVAT đã được giao (assignee) vào job này và job đang ở bước cho phép ghi issue chưa. Chi tiết: ${rawDetail}`;
     }
     return `Không thể ghi lỗi: ${rawDetail}`;
 }
@@ -397,7 +413,7 @@ export interface QuickIssueLoggerGateway {
 }
 
 export function shouldShowQuickIssueSliderTrigger(dimension?: string | null): boolean {
-    return String(dimension || '').trim().toLowerCase() !== '3d';
+    return String(dimension || '').trim().toLowerCase() !== 'audio';
 }
 
 // Pub-sub modal bus so plain menu factory (no React hooks) can open QuickIssueLoggerHost.

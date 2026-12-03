@@ -18,11 +18,20 @@ PARAMS_TAG_RE = re.compile(r"\[PARAMS:([^\]\r\n]+)\]")
 DISPUTE_WORD_RE = re.compile(r"\bdispute(?:d)?\b", re.IGNORECASE)
 
 TAXONOMY_SEVERITY_FLOOR: dict[str, str] = {
+    "EXI-MISS": "major",
+    "CLS-WRG": "major",
     "CLS-UNK": "major",
     "CLS-UNCL": "major",
-    "EXI-MISS": "major",
     "GEO-HDG": "major",
+    "POS-SHIFT": "major",
+    "DIM-SIZE": "major",
+    "ROT-YAW": "major",
+    "BND-DRIFT": "major",
+    "EXI-FP": "minor",
+    "ATR-WRG": "major",
     "OCC-WRG": "minor",
+    "TRK-IDSW": "major",
+    "TRK-BRK": "major",
     "E1": "major",
     "E2": "major",
     "E3": "major",
@@ -42,7 +51,7 @@ def infer_primary_category(defect_code: str) -> str:
         return c[:2]
     if c.startswith(("EXI-MISS", "BDD_MISSED")):
         return "E1"
-    if c.startswith(("CLS-ATTR", "ATR-", "OCC-", "DMS_OCC")):
+    if c.startswith(("CLS-ATTR", "ATR-", "OCC-", "ATT-", "DMS_OCC", "LOG-")):
         return "E5"
     if c.startswith(("CLS-", "BDD_INVALID_TAXONOMY")):
         return "E2"

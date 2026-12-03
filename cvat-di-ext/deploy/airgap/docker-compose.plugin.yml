@@ -1,0 +1,7 @@
+# Docker Compose override to enable the standalone CLIENT_PLUGINS Issue Logger UI (`cvat/ui:di-ext`).
+# Include `-f .../docker-compose.plugin.yml` to enable the plugin, or omit it to run stock `cvat/ui:dev`.
+
+services:
+  cvat_ui:
+    image: cvat/ui:di-ext
+    pull_policy: never

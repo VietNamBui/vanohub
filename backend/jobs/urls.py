@@ -8,6 +8,11 @@ router.register(r"projects/(?P<project_id>\d+)/jobs", views.JobViewSet, basename
 
 urlpatterns = [
     path("projects/<int:project_id>/job-queue/", views.JobQueueView.as_view(), name="job-queue"),
+    path(
+        "projects/<int:project_id>/jobs/<int:job_id>/issues/<int:cvat_issue_id>/resolve/",
+        views.JobIssueResolveView.as_view(),
+        name="job-issue-resolve",
+    ),
     # Màn hình Annotator: chỉ job của chính mình.
     path("projects/<int:project_id>/my/jobs/", anno_views.MyJobsView.as_view(), name="my-jobs"),
     path("projects/<int:project_id>/my/jobs/<int:pk>/", anno_views.MyJobDetailView.as_view(), name="my-job-detail"),

@@ -43,6 +43,7 @@ import {
     summarizeQuickIssues,
     type QuickIssueLoggerGateway,
     type QuickIssueMode,
+    type QuickIssueVerdict,
     type QuickSeverityLevel,
 } from './utils/quick-issue-logger-core';
 
@@ -90,6 +91,7 @@ export default function QuickIssueLoggerHost({
     const [clarificationCode, setClarificationCode] = useState<string>(QUICK_CLARIFICATION_OPTIONS[0].code);
     const [unclearAspect, setUnclearAspect] = useState<'class' | 'attribute' | 'both'>('both');
     const [severity, setSeverity] = useState<QuickSeverityLevel>('major');
+    const [verdict, setVerdict] = useState<QuickIssueVerdict>('fail');
     const [frameStart, setFrameStart] = useState<number | null>(null);
     const [frameEnd, setFrameEnd] = useState<number | null>(null);
     const [description, setDescription] = useState<string>('');
@@ -123,12 +125,16 @@ export default function QuickIssueLoggerHost({
     );
 
     const openModal = useCallback(() => {
-        const firstDefect = availableDefectOptions[0]?.code || QUICK_DEFECT_OPTIONS[0].code;
+        const preferredCode = boundObject.isBound ? 'CLS-WRG' : 'EXI-MISS';
+        const firstDefect = availableDefectOptions.find((opt) => opt.code === preferredCode)?.code ||
+            availableDefectOptions[0]?.code ||
+            QUICK_DEFECT_OPTIONS[0].code;
         setMode('defect');
         setCode(firstDefect);
         setClarificationCode(QUICK_CLARIFICATION_OPTIONS[0].code);
         setUnclearAspect('both');
         setSeverity(getQuickSeverityFloor(firstDefect));
+        setVerdict('fail');
         setFrameStart(null);
         setFrameEnd(null);
         setDescription('');
@@ -139,7 +145,7 @@ export default function QuickIssueLoggerHost({
             navBlockedRef.current = true;
             targetPropsRef.current?.switchNavigationBlocked?.(true);
         }
-    }, [availableDefectOptions]);
+    }, [availableDefectOptions, boundObject.isBound]);
 
     const closeModal = useCallback(() => {
         setModalOpen(false);
@@ -155,11 +161,15 @@ export default function QuickIssueLoggerHost({
     const effectiveCode = mode === 'clarification' ? clarificationCode : code;
     const severityFloor = getQuickSeverityFloor(effectiveCode);
     const effectiveSeverity = clampQuickSeverity(severity, severityFloor);
+    const canSelectVerdict = mode === 'defect' && effectiveCode !== 'EXI-MISS';
 
     const handleModeChange = useCallback((nextMode: QuickIssueMode) => {
         setMode(nextMode);
         const nextCode = nextMode === 'clarification' ? clarificationCode : code;
         setSeverity((prev) => clampQuickSeverity(prev, getQuickSeverityFloor(nextCode)));
+        if (nextMode !== 'defect') {
+            setVerdict('fail');
+        }
         setSubmitError(null);
     }, [clarificationCode, code]);
 
@@ -168,6 +178,9 @@ export default function QuickIssueLoggerHost({
             setClarificationCode(nextCode);
         } else {
             setCode(nextCode);
+            if (nextCode === 'EXI-MISS') {
+                setVerdict('fail');
+            }
         }
         setSeverity((prev) => clampQuickSeverity(prev, getQuickSeverityFloor(nextCode)));
         setSubmitError(null);
@@ -222,6 +235,7 @@ export default function QuickIssueLoggerHost({
                 mode,
                 code: effectiveCode,
                 severity: effectiveSeverity,
+                verdict: canSelectVerdict ? verdict : 'fail',
                 description,
                 frameStart: frameStart !== null && frameEnd !== null ? frameStart : null,
                 frameEnd: frameStart !== null && frameEnd !== null ? frameEnd : null,
@@ -262,6 +276,8 @@ export default function QuickIssueLoggerHost({
         mode,
         effectiveCode,
         effectiveSeverity,
+        canSelectVerdict,
+        verdict,
         description,
         frameStart,
         frameEnd,
@@ -277,8 +293,11 @@ export default function QuickIssueLoggerHost({
 
     const showSliderTrigger = shouldShowQuickIssueSliderTrigger(jobInstance.dimension);
     const tooltipTitle = summary.openCount > 0 ?
-        `Ghi lỗi / làm rõ (${summary.frameOpenCount} mở tại frame #${frameNumber}, ${summary.openCount} mở toàn job)` :
-        'Ghi lỗi / yêu cầu làm rõ nhanh (2D / 3D)';
+        `Ghi lỗi / hỏi làm rõ (${summary.frameOpenCount} mở tại frame #${frameNumber}, ${summary.openCount} mở toàn job)` :
+        'Ghi lỗi / hỏi làm rõ nhanh (2D / 3D)';
+    const effectiveObjectTag = effectiveCode === 'EXI-MISS' ?
+        'Toàn khung — Thiếu đối tượng (EXI-MISS)' :
+        boundObject.labelText;
 
     return (
         <>
@@ -320,7 +339,7 @@ export default function QuickIssueLoggerHost({
             )}
 
             <Modal
-                title='Ghi lỗi / Yêu cầu làm rõ'
+                title='Ghi lỗi / Hỏi làm rõ (E1–E6)'
                 open={modalOpen}
                 destroyOnClose
                 onCancel={closeModal}
@@ -344,13 +363,13 @@ export default function QuickIssueLoggerHost({
                 <Form layout='vertical' size='small'>
                     <Space wrap size={6} style={{ marginBottom: 12 }}>
                         <Tag>{`Frame #${frameNumber}`}</Tag>
-                        <Tag color={boundObject.isBound ? 'geekblue' : 'default'}>
-                            {boundObject.labelText}
+                        <Tag color={boundObject.isBound && effectiveCode !== 'EXI-MISS' ? 'geekblue' : 'default'}>
+                            {effectiveObjectTag}
                         </Tag>
                         <Tag>{String(jobInstance.dimension || '2d').toUpperCase()}</Tag>
                     </Space>
 
-                    {boundObject.unsavedClientId !== null && (
+                    {boundObject.unsavedClientId !== null && effectiveCode !== 'EXI-MISS' && (
                         <Alert
                             type='warning'
                             showIcon
@@ -367,10 +386,10 @@ export default function QuickIssueLoggerHost({
                             buttonStyle='solid'
                         >
                             <Radio.Button value='defect' data-testid='cvat-ext-quick-mode-defect'>
-                                Lỗi QC (E1–E6)
+                                Báo lỗi (E1–E6)
                             </Radio.Button>
                             <Radio.Button value='clarification' data-testid='cvat-ext-quick-mode-clarification'>
-                                Làm rõ (CLS-UNK / CLS-UNCL)
+                                Hỏi làm rõ (CLS-UNK)
                             </Radio.Button>
                         </Radio.Group>
                     </Form.Item>
@@ -431,6 +450,23 @@ export default function QuickIssueLoggerHost({
                         />
                     </Form.Item>
 
+                    {canSelectVerdict && (
+                        <Form.Item label='Phân loại tính FPY' style={{ marginBottom: 12 }}>
+                            <Radio.Group
+                                value={verdict}
+                                onChange={(event) => setVerdict(event.target.value as QuickIssueVerdict)}
+                                optionType='button'
+                            >
+                                <Radio.Button value='fail' data-testid='cvat-ext-quick-verdict-fail'>
+                                    Lỗi sai (Fail)
+                                </Radio.Button>
+                                <Radio.Button value='edge' data-testid='cvat-ext-quick-verdict-edge'>
+                                    Lệch biên (Edge Deviance)
+                                </Radio.Button>
+                            </Radio.Group>
+                        </Form.Item>
+                    )}
+
                     <Form.Item
                         label='Khoảng frame (tuỳ chọn)'
                         validateStatus={frameRangeError ? 'error' : undefined}
@@ -481,7 +517,7 @@ export default function QuickIssueLoggerHost({
                                 setDescription(event.target.value);
                                 if (submitError) setSubmitError(null);
                             }}
-                            placeholder='Mô tả ngắn gọn lỗi hoặc điểm chưa rõ...'
+                            placeholder='Mô tả ngắn gọn lỗi hoặc điểm cần làm rõ...'
                             autoFocus
                         />
                     </Form.Item>

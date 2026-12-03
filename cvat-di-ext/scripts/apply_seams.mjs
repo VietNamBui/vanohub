@@ -26,7 +26,10 @@ function getArg(flag, fallback) {
     return path.resolve(found ? found.slice(flag.length + 1) : fallback);
 }
 
-const cvatDir = getArg('--cvat-dir', process.env.CVAT_DIR || path.join(extRoot, '..', 'cvat-base'));
+const defaultCvatDir = fs.existsSync(path.join(extRoot, '..', 'cvat-base')) ?
+    path.join(extRoot, '..', 'cvat-base') :
+    path.join(extRoot, '..', '..', 'cvat-base');
+const cvatDir = getArg('--cvat-dir', process.env.CVAT_DIR || defaultCvatDir);
 const patchesDir = getArg('--patches-dir', path.join(extRoot, 'patches'));
 
 function parsePatchFile(content) {

@@ -95,20 +95,23 @@ test('mapToPrimaryCategory maps simplified and legacy codes correctly', () => {
     assert.equal(mapToPrimaryCategory('EXI-MISS'), 'E1');
     assert.equal(mapToPrimaryCategory('CLS-WRNG'), 'E2');
     assert.equal(mapToPrimaryCategory('GEO-POS'), 'E3');
-    assert.equal(mapToPrimaryCategory('ATT-MISS'), 'E4');
+    assert.equal(mapToPrimaryCategory('EXI-EXTRA'), 'E4');
+    assert.equal(mapToPrimaryCategory('EXI-DUP'), 'E4');
+    assert.equal(mapToPrimaryCategory('ATT-MISS'), 'E5');
+    assert.equal(mapToPrimaryCategory('CLS-ATTR'), 'E5');
     assert.equal(mapToPrimaryCategory('LOG-REL'), 'E5');
     assert.equal(mapToPrimaryCategory('TRK-SCALE'), 'E6');
     assert.equal(mapToPrimaryCategory('UNKNOWN'), 'E5');
 });
 
 test('subDefectsForCategory maps E1..E6 cleanly and excludes track codes on shapes', () => {
-    assert.deepEqual(subDefectsForCategory('E1', true).map((d) => d.code), ['EXI-EXTRA', 'EXI-DUP']);
-    assert.deepEqual(subDefectsForCategory('E2', true).map((d) => d.code), ['CLS-LABEL']);
-    assert.equal(subDefectsForCategory('E3', false).length, 7);
-    assert.deepEqual(subDefectsForCategory('E4', false).map((d) => d.code), ['CLS-ATTR']);
-    assert.deepEqual(subDefectsForCategory('E5', false).map((d) => d.code), ['LOG-REL', 'LOG-RULE']);
+    assert.deepEqual(subDefectsForCategory('E1', true).map((d) => d.code), []);
+    assert.deepEqual(subDefectsForCategory('E2', true).map((d) => d.code), ['CLS-WRG']);
+    assert.equal(subDefectsForCategory('E3', false).length, 5);
+    assert.deepEqual(subDefectsForCategory('E4', false).map((d) => d.code), ['EXI-FP']);
+    assert.deepEqual(subDefectsForCategory('E5', false).map((d) => d.code), ['ATR-WRG', 'OCC-WRG']);
     assert.equal(subDefectsForCategory('E6', false).length, 0);
-    assert.equal(subDefectsForCategory('E6', true).length, 5);
+    assert.equal(subDefectsForCategory('E6', true).length, 2);
 });
 
 test('parseIssueComment resolves params.sub_code fallback when server stores primary E5 code', () => {
@@ -133,11 +136,11 @@ test('parseIssueComment preserves Missing cuboid (Class) prose without stripping
     );
 });
 
-test('plain-English reviewer actions expose 6 cuboid actions + Missing Object and map cleanly to server codes', () => {
-    assert.equal(PLAIN_CUBOID_DEFECT_ACTIONS.length, 6);
+test('plain-English reviewer actions expose 11 canonical VanoHub cuboid actions + Missing Object and map cleanly to server codes', () => {
+    assert.equal(PLAIN_CUBOID_DEFECT_ACTIONS.length, 11);
     assert.deepEqual(
-        PLAIN_CUBOID_DEFECT_ACTIONS.map((a) => a.label),
-        ['Hộp ma / Vẽ thừa', 'Sai phân lớp', 'Sai kích thước / Độ ôm hộp', 'Ngược / Lệch hướng đầu xe', 'Sai thuộc tính', 'Sai Track / Tráo ID'],
+        PLAIN_CUBOID_DEFECT_ACTIONS.map((a) => a.preferredCode),
+        ['CLS-WRG', 'GEO-HDG', 'POS-SHIFT', 'DIM-SIZE', 'ROT-YAW', 'BND-DRIFT', 'EXI-FP', 'ATR-WRG', 'OCC-WRG', 'TRK-IDSW', 'TRK-BRK'],
     );
     const taxWithSubCodes = { codes: BUILT_IN, canFlag: true };
     assert.deepEqual(resolveServerDefectCode('GEO-HDG', 'E3', taxWithSubCodes), { code: 'GEO-HDG', severity: 'major' });
@@ -146,7 +149,7 @@ test('plain-English reviewer actions expose 6 cuboid actions + Missing Object an
         canFlag: true,
     };
     assert.deepEqual(resolveServerDefectCode('GEO-SIZE', 'E3', taxPrimaryOnly), { code: 'E3', severity: 'major' });
-    assert.equal(plainTitleForIssue(parseIssueComment('[GEO-HDG][major] flipped')), 'Ngược hướng đầu xe 180°');
+    assert.equal(plainTitleForIssue(parseIssueComment('[GEO-HDG][major] flipped')), 'Sai hướng đầu');
     assert.equal(plainTitleForIssue(parseIssueComment('[EXI-MISS][major] missing')), 'Thiếu đối tượng');
     assert.equal(plainTitleForIssue(parseIssueComment('[TRK-SIZE][major] drift')), 'Trôi kích thước dọc track');
     assert.equal(mapToPrimaryCategory('CLS-UNK'), 'E2');

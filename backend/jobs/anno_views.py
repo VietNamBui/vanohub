@@ -86,6 +86,29 @@ def last_return(job, issues=None):
     }
 
 
+def serialize_job_issue(issue):
+    """Biểu diễn một CvatIssue cho UI VanoHub (Anno / QC1 / QC2 / PM)."""
+    return {
+        "id": issue.cvat_issue_id,
+        "frame": issue.frame,
+        "message": issue.message,
+        "defect_code": issue.defect_code,
+        "primary_category": issue.primary_category,
+        "severity": issue.severity,
+        "frame_start": issue.frame_start,
+        "frame_end": issue.frame_end,
+        "track_id": issue.track_id,
+        "shape_id": issue.shape_id,
+        "resolved": issue.resolved,
+        "created_at": issue.created_at,
+        "by": (issue.owner.get_full_name() or issue.owner.username) if issue.owner else None,
+        "resolved_by": (issue.resolved_by.get_full_name() or issue.resolved_by.username)
+        if issue.resolved_by_id and issue.resolved_by
+        else None,
+        "resolved_at": issue.resolved_at,
+    }
+
+
 def job_issues(job):
     """Issue QC ghi trên CVAT vào job (không tính issue Auto QC hay issue Anno tự ghi): chưa sửa trước, rồi theo frame."""
     prefetched = getattr(job, "qc_issues", None)
@@ -100,19 +123,9 @@ def job_issues(job):
         qs = job.cvat_issues.filter(is_auto_qc=False).exclude(owner_id__isnull=False, owner_id=F("annotator_id"))
         if job.annotator_id:
             qs = qs.exclude(owner_id=job.annotator_id)
-        rows = list(qs.select_related("owner"))
+        rows = list(qs.select_related("owner", "resolved_by"))
     rows.sort(key=lambda i: (i.resolved, i.frame, i.created_at, i.cvat_issue_id))
-    return [
-        {
-            "id": i.cvat_issue_id,
-            "frame": i.frame,
-            "message": i.message,
-            "resolved": i.resolved,
-            "created_at": i.created_at,
-            "by": (i.owner.get_full_name() or i.owner.username) if i.owner else None,
-        }
-        for i in rows
-    ]
+    return [serialize_job_issue(i) for i in rows]
 
 
 def _my_jobs(view):

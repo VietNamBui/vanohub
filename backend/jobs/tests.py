@@ -504,3 +504,222 @@ class JobDetailIssuesTests(TestCase):
         flags = dict(CvatIssue.objects.filter(job=job).values_list("cvat_issue_id", "is_auto_qc"))
         self.assertEqual(flags, {11: True, 12: True, 13: True, 14: False})
         self.assertEqual([i["id"] for i in job_issues(job)], [14])
+
+    def test_vanohub_issue_resolve_rbac_four_eyes_and_sync_preservation(self):
+        from accounts.models import Role, RoleAssignment
+        from accounts.testing import ProjectFixture, make_user
+        from cvat_integration.issues import sync_issues
+        from cvat_integration.models import CvatAccount
+        from jobs.models import CvatIssue
+        from projects.models import ActivityLog
+        from quality.models import Audit, AuditSample, SamplingMethod
+
+        f = ProjectFixture()
+        f.project.cvat_org_slug = "acme"
+        f.project.save()
+        CvatAccount.objects.create(user=f.qc1, cvat_user_id=61, cvat_username="qc1")
+        other_qc1 = make_user("other_qc1", Role.QC1, project=f.project)
+        outsider = make_user("outsider_issue")
+
+        job = f.job(
+            status=JobStatus.QC1_REVIEWING,
+            cvat_job_id=701,
+            annotator=f.ann1,
+        )
+        issue = CvatIssue.objects.create(
+            job=job,
+            cvat_issue_id=901,
+            frame=4,
+            owner=f.qc1,
+            owner_cvat_id=61,
+            annotator=f.ann1,
+            message="[GEO-SIZE][major] Cuboid lệch",
+            resolved=False,
+            cvat_resolved=False,
+            created_at=timezone.now(),
+        )
+        endpoint = f.url(f"jobs/{job.id}/issues/{issue.cvat_issue_id}/resolve/")
+
+        # Cross-project outsider gets 404 isolation
+        self.assertEqual(f.client(outsider).post(endpoint, {"resolved": True}).status_code, 404)
+        # Annotator cannot resolve QC issues (403)
+        self.assertEqual(f.client(f.ann1).post(endpoint, {"resolved": True}).status_code, 403)
+        # Unassigned QC1 cannot resolve (403)
+        self.assertEqual(f.client(other_qc1).post(endpoint, {"resolved": True}).status_code, 403)
+
+        # Dual PM + Annotator on own annotated job blocked by four-eyes (403)
+        RoleAssignment.objects.create(user=f.pm, project=f.project, role=Role.ANNOTATOR)
+        own_job = f.job(status=JobStatus.QC1_REVIEWING, cvat_job_id=702, annotator=f.pm)
+        own_issue = CvatIssue.objects.create(
+            job=own_job,
+            cvat_issue_id=902,
+            frame=1,
+            owner=f.qc1,
+            annotator=f.pm,
+            message="[E2][major] Sai lớp",
+            created_at=timezone.now(),
+        )
+        self.assertEqual(
+            f.client(f.pm)
+            .post(f.url(f"jobs/{own_job.id}/issues/{own_issue.cvat_issue_id}/resolve/"), {"resolved": True})
+            .status_code,
+            403,
+        )
+
+        # Assigned QC1 resolves issue -> persisted + ActivityLog recorded
+        resp = f.client(f.qc1).post(endpoint, {"resolved": True})
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.data["resolved"])
+        self.assertIsNotNone(resp.data["resolved_by"])
+        issue.refresh_from_db()
+        self.assertTrue(issue.resolved)
+        self.assertEqual(issue.resolved_by_id, f.qc1.id)
+        self.assertTrue(ActivityLog.objects.filter(job=job, action="issue.resolve").exists())
+
+        # Subsequent CVAT sync where CVAT still reports resolved=False MUST NOT overwrite VanoHub resolved=True
+        class FakeCvat:
+            def _get_all(self, path, params=None):
+                return {
+                    "issues": [
+                        {
+                            "id": 901,
+                            "job": 701,
+                            "frame": 4,
+                            "owner": {"id": 61},
+                            "resolved": False,
+                            "created_date": timezone.now().isoformat(),
+                        }
+                    ],
+                    "comments": [{"id": 1, "issue": 901, "message": "[GEO-SIZE][major] Cuboid lệch"}],
+                }[path]
+
+        sync_issues(f.project, FakeCvat())
+        issue.refresh_from_db()
+        self.assertTrue(issue.resolved)
+        self.assertFalse(issue.cvat_resolved)
+
+        # Assigned QC2 auditor can reopen the issue
+        audit = Audit.objects.create(
+            project=f.project,
+            batch=job.batch,
+            method=SamplingMethod.RANDOM,
+            sampling_rate=50,
+            seed=1,
+            eligible_count=1,
+            created_by=f.pm,
+        )
+        AuditSample.objects.create(audit=audit, job=job, auditor=f.qc2, frames=[4])
+        reopen = f.client(f.qc2).post(endpoint, {"resolved": False})
+        self.assertEqual(reopen.status_code, 200)
+        self.assertFalse(reopen.data["resolved"])
+        self.assertTrue(ActivityLog.objects.filter(job=job, action="issue.reopen").exists())
+
+        # Delivered job cannot mutate issue resolution (400)
+        job.status = JobStatus.DELIVERED
+        job.save(update_fields=["status"])
+        self.assertEqual(f.client(f.pm).post(endpoint, {"resolved": True}).status_code, 400)
+
+    def test_sync_issues_extracts_3d_targets_envelope_fields_and_enforces_db_constraints(self):
+        from django.core.exceptions import ValidationError
+        from django.db import IntegrityError, transaction
+
+        from accounts.testing import ProjectFixture
+        from cvat_integration.issues import sync_issues
+        from cvat_integration.models import CvatAccount
+        from jobs.anno_views import job_issues
+        from jobs.models import CvatIssue
+
+        f = ProjectFixture()
+        f.project.cvat_org_slug = "lidar-org"
+        f.project.save()
+        CvatAccount.objects.create(user=f.qc1, cvat_user_id=88, cvat_username="qc1_lidar")
+        job = f.job(status=JobStatus.REWORK, cvat_job_id=801, annotator=f.ann1)
+
+        pos_track = [1.0, 2.0, 0.5, 0.0, 0.0, 1.2, 4.5, 1.9, 1.6, 0.0, 43.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        pos_shape = [3.0, 4.0, 0.2, 0.0, 0.0, 0.0, 1.0, 1.0, 1.7, 0.0, 0.0, 12.0, 0.0, 0.0, 0.0, 0.0]
+
+        class FakeLidarCvat:
+            def _get_all(self, path, params=None):
+                return {
+                    "issues": [
+                        {
+                            "id": 201,
+                            "job": 801,
+                            "frame": 5,
+                            "position": pos_track,
+                            "owner": {"id": 88},
+                            "resolved": False,
+                            "created_date": timezone.now().isoformat(),
+                        },
+                        {
+                            "id": 202,
+                            "job": 801,
+                            "frame": 8,
+                            "position": pos_shape,
+                            "owner": {"id": 88},
+                            "resolved": False,
+                            "created_date": timezone.now().isoformat(),
+                        },
+                        {
+                            "id": 203,
+                            "job": 801,
+                            "frame": 9,
+                            "position": [10.0, 20.0],
+                            "owner": {"id": 88},
+                            "resolved": False,
+                            "created_date": timezone.now().isoformat(),
+                        },
+                    ],
+                    "comments": [
+                        {"id": 1, "issue": 201, "message": "[TRK-BRK][minor] Đứt track xe tải [FRAMES:5-14]"},
+                        {"id": 2, "issue": 202, "message": "[OCC-WRG][minor] Sai cờ che khuất"},
+                        {"id": 3, "issue": 203, "message": "Ghi chú viết tay không theo mẫu"},
+                    ],
+                }[path]
+
+        sync_issues(f.project, FakeLidarCvat())
+        rows = {r.cvat_issue_id: r for r in CvatIssue.objects.filter(job=job)}
+        self.assertEqual(rows[201].defect_code, "TRK-BRK")
+        self.assertEqual(rows[201].primary_category, "E6")
+        self.assertEqual(rows[201].severity, "major")  # clamped up to E6 major floor
+        self.assertEqual((rows[201].frame_start, rows[201].frame_end), (5, 14))
+        self.assertEqual((rows[201].track_id, rows[201].shape_id), (42, None))
+
+        self.assertEqual(rows[202].defect_code, "OCC-WRG")
+        self.assertEqual(rows[202].primary_category, "E5")
+        self.assertEqual(rows[202].severity, "minor")
+        self.assertEqual((rows[202].track_id, rows[202].shape_id), (None, 11))
+
+        self.assertEqual(rows[203].defect_code, "")
+        self.assertEqual(rows[203].primary_category, "")
+        self.assertEqual(rows[203].severity, "minor")
+        self.assertEqual((rows[203].track_id, rows[203].shape_id), (None, None))
+
+        serialized = {item["id"]: item for item in job_issues(job)}
+        self.assertEqual(serialized[201]["track_id"], 42)
+        self.assertEqual(serialized[201]["primary_category"], "E6")
+        self.assertEqual((serialized[201]["frame_start"], serialized[201]["frame_end"]), (5, 14))
+
+        # Model clean() & PostgreSQL CheckConstraints reject invalid spans and dual 3D targets
+        bad_dual = CvatIssue(
+            job=job,
+            cvat_issue_id=9991,
+            frame=0,
+            track_id=1,
+            shape_id=2,
+            created_at=timezone.now(),
+        )
+        with self.assertRaises(ValidationError):
+            bad_dual.full_clean()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            bad_dual.save()
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CvatIssue.objects.create(
+                job=job,
+                cvat_issue_id=9992,
+                frame=0,
+                frame_start=10,
+                frame_end=3,
+                created_at=timezone.now(),
+            )

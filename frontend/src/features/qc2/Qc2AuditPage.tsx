@@ -18,8 +18,11 @@ import {
 import { Legend } from '../../shared/ui/widgets'
 import { cx } from '../../utils/cx'
 import { JobIssuesControl } from '../anno/components'
+import { parseIssueEnvelopeDisplay } from '../anno/issueEnvelope'
 import { useObjectUnit } from '../anno/useObjectUnit'
 import { SyncCvatJobsButton } from '../data/components'
+import { resolveJobIssue } from '../jobs/api'
+import type { JobIssue } from '../jobs/types'
 import { useProject } from '../projects/projectContext'
 import { getAudit, listAuditSamples, markFrame, startSample, type Qc2Audit, type Qc2Sample } from './api'
 import { AuditStatusBadge } from './Qc2AuditsPage'
@@ -205,6 +208,20 @@ function SamplePanel({
             onOpenCvat={() => {
               if (open) startSample(orgId, sample.id).catch(() => {})
             }}
+            onToggleResolve={
+              sample.job.status !== 'delivered'
+                ? async (issue: JobIssue, nextResolved: boolean) => {
+                    const updated = await resolveJobIssue(orgId, sample.job.id, issue.id, nextResolved)
+                    onSample({
+                      ...sample,
+                      job: {
+                        ...sample.job,
+                        issues: (sample.job.issues ?? []).map((item) => (item.id === updated.id ? updated : item)),
+                      },
+                    })
+                  }
+                : undefined
+            }
           />
           {sample.job.cvat_url && (
             <a
@@ -397,26 +414,34 @@ function FrameDialog({
               Issue QC trên frame #{frame} ({frameIssues.length})
             </p>
             <ul className="max-h-52 space-y-2 overflow-y-auto">
-              {frameIssues.map((issue) => (
-                <li key={issue.id} className="rounded-xl border border-[#ECEBEC] px-3 py-2 text-sm">
-                  <div className="flex items-center gap-2">
-                    <b>Issue #{issue.id}</b>
-                    <span
-                      className={cx(
-                        'ml-auto rounded-full px-2 py-0.5 text-xs font-semibold',
-                        issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
-                      )}>
-                      {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
-                    </span>
-                  </div>
-                  <p className="mt-1 whitespace-pre-line text-[#141414]">
-                    {issue.message || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
-                  </p>
-                  <p className="mt-1 text-xs text-[#6B6B6B]">
-                    {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
-                  </p>
-                </li>
-              ))}
+              {frameIssues.map((issue) => {
+                const parsed = parseIssueEnvelopeDisplay(issue.message)
+                return (
+                  <li key={issue.id} className="rounded-xl border border-[#ECEBEC] px-3 py-2 text-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <b>Issue #{issue.id}</b>
+                      {parsed.code && (
+                        <span className="rounded-md bg-[#F3F4F6] px-1.5 py-0.5 font-mono text-xs font-semibold text-[#344054]">
+                          {parsed.code}
+                        </span>
+                      )}
+                      <span
+                        className={cx(
+                          'ml-auto rounded-full px-2 py-0.5 text-xs font-semibold',
+                          issue.resolved ? 'bg-[#ECFDF3] text-[#067647]' : 'bg-[#FDEAF4] text-[#C11574]',
+                        )}>
+                        {issue.resolved ? 'Đã sửa' : 'Chưa sửa'}
+                      </span>
+                    </div>
+                    <p className="mt-1 whitespace-pre-line text-[#141414]">
+                      {parsed.text || <span className="text-[#A3A3A3]">Không có ghi chú</span>}
+                    </p>
+                    <p className="mt-1 text-xs text-[#6B6B6B]">
+                      {issue.by ?? 'QC'} · {dayMonth(issue.created_at)}
+                    </p>
+                  </li>
+                )
+              })}
             </ul>
           </div>
         )}

@@ -267,7 +267,7 @@ export function filter3DFrameIssues(issues: Issue[], frame: number, states: Obje
         const shapeServerID = getIssueShapeServerID(issue.position);
         if (trackServerID !== null) {
             const firstComment = String(issue.comments?.[0]?.message || '');
-            const isGapOrOutsideIssue = /\[(TRK-FRAG|EXI-MISS)\]/i.test(firstComment) ||
+            const isGapOrOutsideIssue = /\[(TRK-BRK|TRK-FRAG|EXI-MISS)\]/i.test(firstComment) ||
                 /\b(outside|gap|missing|truncat)\b/i.test(firstComment);
             if (isGapOrOutsideIssue) {
                 return (
