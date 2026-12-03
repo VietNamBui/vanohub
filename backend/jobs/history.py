@@ -233,12 +233,11 @@ def job_steps(job):
                 )
         elif log.action == "qc2.reject":
             returns += 1
-            to_qc1 = (log.after or {}).get("to") == "qc1"
             sub = error_near("qc2", log.created_at)
             steps.append(
                 {
-                    "label": "QC2 trả về QC1" if to_qc1 else "QC2 trả về",
-                    "sub": (f"{sub} · QC1 kiểm lại" if sub else "QC1 kiểm lại") if to_qc1 else sub,
+                    "label": "QC2 trả về",
+                    "sub": sub,
                     "at": log.created_at,
                     "who": _brief(log.actor),
                     "state": "returned",

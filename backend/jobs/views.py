@@ -461,13 +461,15 @@ class _IssueResolveSerializer(serializers.Serializer):
 
 
 class JobIssueResolveView(ProjectScopedViewMixin, APIView):
-    """POST /api/projects/{id}/jobs/{job_id}/issues/{cvat_issue_id}/resolve/ — VanoHub owns issue resolution state.
+    """POST /api/projects/{id}/jobs/{job_id}/issues/{cvat_issue_id}/resolve/ — Nghiệm thu kết quả sửa lỗi của Anno.
 
-    Chỉ QC1 phụ trách job, QC2 được giao mẫu audit job đó, hoặc PM mới được đánh dấu đã sửa / mở lại.
-    Chặn luật bốn mắt (không tự đóng lỗi của job mình annotate). Không ghi ngược sang CVAT.
+    Quy tắc bất biến:
+    - PM/QC1/QC2 không sửa hay đóng lỗi hộ Annotator; mọi lỗi phải trả về cho Annotator sửa rồi nộp lại.
+    - Chỉ QC1 phụ trách (khi job đang ở bước QC1) hoặc QC2 phụ trách mẫu audit đang mở (khi job đang ở bước QC2)
+      mới được nghiệm thu đạt / yêu cầu sửa lại. Chặn luật bốn mắt và chặn thao tác khi job đang ở bước Anno/Done.
     """
 
-    required_capabilities = {"*": [Cap.REVIEW_QC1, Cap.PERFORM_AUDIT, Cap.MANAGE_JOBS]}
+    required_capabilities = {"*": [Cap.REVIEW_QC1, Cap.PERFORM_AUDIT]}
 
     def post(self, request, project_id, job_id, cvat_issue_id):
         payload = _IssueResolveSerializer(data=request.data)
@@ -487,24 +489,43 @@ class JobIssueResolveView(ProjectScopedViewMixin, APIView):
                 is_auto_qc=False,
             )
 
-            is_pm = self.has_cap(Cap.MANAGE_JOBS)
-            if job.status == JobStatus.DELIVERED:
-                raise ValidationError(f"Job {job} đã bàn giao.")
-            if job.is_locked and not is_pm:
-                raise ValidationError(f"Job {job} đang bị khoá.")
-
-            # Luật bốn mắt: không cho phép người annotate job tự đóng / mở lại issue QC của chính mình.
+            # Luật bốn mắt: không cho phép người annotate job tự nghiệm thu issue QC của chính mình.
             if request.user.id in (job.annotator_id, issue.annotator_id):
-                raise PermissionDenied("Luật bốn mắt: không thể tự xác nhận issue trên job bạn trực tiếp gán nhãn.")
+                raise PermissionDenied("Luật bốn mắt: không thể tự nghiệm thu issue trên job bạn trực tiếp gán nhãn.")
 
-            if not is_pm:
-                is_assigned_qc1 = self.has_cap(Cap.REVIEW_QC1) and job.qc1_reviewer_id == request.user.id
-                is_assigned_qc2 = (
-                    self.has_cap(Cap.PERFORM_AUDIT)
-                    and AuditSample.objects.filter(job=job, auditor=request.user).exists()
+            is_assigned_qc1 = self.has_cap(Cap.REVIEW_QC1) and job.qc1_reviewer_id == request.user.id
+            is_assigned_qc2 = (
+                self.has_cap(Cap.PERFORM_AUDIT) and AuditSample.objects.filter(job=job, auditor=request.user).exists()
+            )
+            if not (is_assigned_qc1 or is_assigned_qc2):
+                raise PermissionDenied(
+                    "Chỉ QC1/QC2 trực tiếp phụ trách kiểm tra job mới được nghiệm thu issue (PM không đóng hộ)."
                 )
-                if not (is_assigned_qc1 or is_assigned_qc2):
-                    raise PermissionDenied("Bạn không được phân công kiểm tra job này.")
+
+            if job.status in STAGE_STATUSES["qc1"]:
+                if not is_assigned_qc1:
+                    raise PermissionDenied("Job đang ở bước QC1 — chỉ QC1 phụ trách mới được nghiệm thu issue.")
+            elif job.status == JobStatus.PENDING_QC2:
+                has_open_sample = (
+                    self.has_cap(Cap.PERFORM_AUDIT)
+                    and AuditSample.objects.filter(
+                        job=job,
+                        auditor=request.user,
+                        result=AuditSample.Result.PENDING,
+                        audit__status=Audit.Status.IN_PROGRESS,
+                    ).exists()
+                )
+                if not has_open_sample:
+                    raise PermissionDenied(
+                        "Job đang ở bước QC2 — chỉ QC2 được giao mẫu audit đang mở mới được nghiệm thu issue."
+                    )
+            else:
+                raise ValidationError(
+                    "Chỉ được nghiệm thu issue khi job đang ở bước kiểm tra QC1/QC2 (sau khi Annotator đã sửa và nộp lại)."
+                )
+
+            if job.is_locked:
+                raise ValidationError(f"Job {job} đang bị khoá.")
 
             old_resolved = issue.resolved
             now = timezone.now()

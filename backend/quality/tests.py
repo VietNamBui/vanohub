@@ -199,18 +199,28 @@ class Qc2WorkScreenTests(TestCase):
         self.job = self.f.job(frame_count=10)
         self.sample = _sample(self.job, auditor=self.f.qc2)
 
-    def test_mark_frames_ok_error_and_clear(self):
+    def test_mark_frames_ok_clear_and_error_immediately_rejects_entire_job_to_anno(self):
         frame = self.sample.frames[0]
         url = self.f.url(f"audit-samples/{self.sample.id}/mark/")
-        self.assertEqual(self.qc2.post(url, {"frame": frame, "state": "error"}, format="json").status_code, 400)
-        body = {"frame": frame, "state": "error", "category": self.f.category.id, "note": "cuboid dài"}
-        marks = self.qc2.post(url, body, format="json").data["frame_marks"]
-        self.assertEqual(marks[str(frame)]["category_name"], self.f.category.name)
         self.assertEqual(self.qc2.post(url, {"frame": 99999, "state": "ok"}, format="json").status_code, 400)
-        marks = self.qc2.post(url, {"frame": frame, "state": "none"}, format="json").data["frame_marks"]
-        self.assertEqual(marks, {})
+        ok_marks = self.qc2.post(url, {"frame": frame, "state": "ok"}, format="json").data["frame_marks"]
+        self.assertEqual(ok_marks[str(frame)]["state"], "ok")
+        cleared = self.qc2.post(url, {"frame": frame, "state": "none"}, format="json").data["frame_marks"]
+        self.assertEqual(cleared, {})
 
-    def test_return_to_qc1_for_recheck(self):
+        # Thiếu danh mục lỗi -> 400
+        self.assertEqual(self.qc2.post(url, {"frame": frame, "state": "error"}, format="json").status_code, 400)
+
+        # Có lỗi ở bất kỳ frame mẫu nào -> coi như reject cả job và trả thẳng về cho Annotator (REWORK)
+        body = {"frame": frame, "state": "error", "category": self.f.category.id, "note": "cuboid dài"}
+        res = self.qc2.post(url, body, format="json")
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(res.data["result"], "reject")
+        self.assertEqual(res.data["frame_marks"][str(frame)]["category_name"], self.f.category.name)
+        self.job.refresh_from_db()
+        self.assertEqual((self.job.status, self.job.rework_round), (JobStatus.REWORK, 1))
+
+    def test_qc2_reject_always_returns_to_anno_and_blocks_to_qc1(self):
         from django.utils import timezone
 
         from jobs.models import CvatIssue
@@ -223,24 +233,33 @@ class Qc2WorkScreenTests(TestCase):
             message="Cuboid lệch hướng",
             created_at=timezone.now(),
         )
+        # Quy tắc bất biến: không trả về QC1 sửa hộ ("to": "qc1" bị chặn 400)
+        bad_qc1_return = self.qc2.post(
+            self.f.url(f"audit-samples/{self.sample.id}/reject/"),
+            {
+                "errors": [{"category": self.f.category.id, "location": "#3", "description": "x"}],
+                "comment": "QC1 xem lại",
+                "to": "qc1",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_qc1_return.status_code, 400)
+
+        # Trả về thẳng cho Annotator sửa (REWORK)
         body = {
             "errors": [{"category": self.f.category.id, "location": "#3", "description": "x"}],
-            "comment": "QC1 xem lại",
-            "to": "qc1",
+            "comment": "Anno chỉnh lại hướng hộp",
         }
         response = self.qc2.post(self.f.url(f"audit-samples/{self.sample.id}/reject/"), body, format="json")
         self.assertEqual(response.status_code, 200, response.data)
         job = Job.objects.get(pk=self.job.pk)
-        self.assertEqual((job.status, job.rework_round), (JobStatus.PENDING_QC1, 1))
+        self.assertEqual((job.status, job.rework_round), (JobStatus.REWORK, 1))
         steps = self.f.client(self.f.pm).get(self.f.url(f"jobs/{job.id}/")).data["steps"]
-        self.assertIn("QC2 trả về QC1", [s["label"] for s in steps])
-        # Hàng đợi QC1: job vào nhóm "Cần kiểm lại", kèm lý do QC2 và danh sách issue.
-        qc1 = self.f.client(self.f.qc1)
-        row = next(r for r in qc1.get(self.f.url("qc1/jobs/")).data["results"] if r["id"] == job.id)
-        self.assertEqual(row["bucket"], "recheck")
-        detail = qc1.get(self.f.url(f"qc1/jobs/{job.id}/")).data
-        self.assertEqual((detail["last_return"]["stage"], detail["last_return"]["note"]), ("QC2", "QC1 xem lại"))
-        self.assertEqual([i["id"] for i in detail["last_return"]["issues"]], [701])
+        self.assertIn("QC2 trả về", [s["label"] for s in steps])
+        anno_detail = self.f.client(self.f.ann1).get(self.f.url(f"my/jobs/{job.id}/")).data
+        self.assertEqual(anno_detail["bucket"], "fix")
+        self.assertEqual(anno_detail["last_return"]["stage"], "QC2")
+        self.assertEqual([i["id"] for i in anno_detail["last_return"]["issues"]], [701])
 
     def test_audit_samples_include_job_qc_issues_prefetched(self):
         from django.db import connection

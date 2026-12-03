@@ -225,8 +225,15 @@ class ErrorInputSerializer(serializers.Serializer):
 class RejectSerializer(serializers.Serializer):
     errors = ErrorInputSerializer(many=True, allow_empty=False)  # type: ignore[assignment]  # pyright: ignore[reportIncompatibleMethodOverride, reportAssignmentType]  # DRF metaclass moves declared fields into _declared_fields, so Serializer.errors stays intact at runtime; "errors" is the JSON API field name
     comment = serializers.CharField(required=False, allow_blank=True, default="")
-    # Trả về cho: "anno" — Anno sửa nhãn rồi đi lại QC1; "qc1" — QC1 kiểm lại (job về bước QC1).
-    to = serializers.ChoiceField(choices=["anno", "qc1"], required=False, default="anno")
+    # Quy tắc bất biến: PM/QC1/QC2 không sửa nhãn hộ Annotator; mọi lỗi phát hiện đều trả thẳng về Annotator ("anno").
+    to = serializers.ChoiceField(
+        choices=["anno"],
+        required=False,
+        default="anno",
+        error_messages={
+            "invalid_choice": "Mọi lệnh trả về đều phải gửi thẳng cho Annotator sửa (to='anno'); không trả về QC1."
+        },
+    )
 
 
 class FrameMarkSerializer(serializers.Serializer):

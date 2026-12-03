@@ -311,6 +311,53 @@ class AuditSampleViewSet(
             sample.auditor = self.request.user
         sample.save()
 
+    def _reject_sample_to_anno(self, sample, comment: str, error_rows: list[dict]):
+        """Từ chối toàn bộ Job ở bước QC2 và trả thẳng về cho Annotator sửa lại (REWORK -> đi lại QC1 -> QC2)."""
+        job = sample.job
+        with transaction.atomic():
+            self._finish(sample, AuditSample.Result.REJECT, comment)
+            ReviewError.objects.bulk_create(
+                [
+                    ReviewError(
+                        job=job,
+                        stage=ReviewStage.QC2,
+                        rework_round=job.rework_round,
+                        audit_sample=sample,
+                        category=e["category"],
+                        severity=e.get("severity") or e["category"].severity,
+                        location=e.get("location", ""),
+                        description=e.get("description", ""),
+                        reported_by=self.request.user,
+                    )
+                    for e in error_rows
+                ]
+            )
+            job.status = JobStatus.REWORK
+            job.rework_round += 1
+            if job.rework_round > self.project.max_rework_rounds:
+                job.is_escalated = True
+            job.status_changed_at = timezone.now()
+            job.save(update_fields=["status", "rework_round", "is_escalated", "status_changed_at", "updated_at"])
+            push_stage_quietly(job.pk, stage="annotation", state="rejected")
+            schedule_assignee_push([job.pk])
+            maybe_close(sample.audit)
+            ActivityLog.record(
+                project=self.project,
+                actor=self.request.user,
+                action="qc2.reject",
+                target=job,
+                job=job,
+                before={"status": JobStatus.PENDING_QC2},
+                after={
+                    "status": job.status,
+                    "rework_round": job.rework_round,
+                    "to": "anno",
+                    "comment": comment,
+                    "errors": len(error_rows),
+                    "escalated": job.is_escalated,
+                },
+            )
+
     @action(detail=True, methods=["post"], url_path="pass")
     def pass_(self, request, project_id, pk=None):
         sample = self.get_object()
@@ -318,6 +365,17 @@ class AuditSampleViewSet(
         serializer = PassSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         job = sample.job
+        open_issues = (
+            CvatIssue.objects.filter(job=job, is_auto_qc=False, resolved=False)
+            .exclude(owner_id=job.annotator_id)
+            .count()
+            if job.annotator_id
+            else CvatIssue.objects.filter(job=job, is_auto_qc=False, resolved=False).count()
+        )
+        if open_issues > 0:
+            raise ValidationError(
+                f"Job còn {open_issues} issue QC chưa nghiệm thu — nếu có lỗi phải trả cả job về cho Annotator sửa."
+            )
         with transaction.atomic():
             self._finish(sample, AuditSample.Result.PASS, serializer.validated_data["comment"])
             job.status = JobStatus.APPROVED
@@ -338,62 +396,16 @@ class AuditSampleViewSet(
 
     @action(detail=True, methods=["post"])
     def reject(self, request, project_id, pk=None):
-        """Reject → ghi lỗi, job về Rework, tăng vòng rework, vượt ngưỡng thì Escalated.
-
-        Lưu ý: chưa đẩy trạng thái ngược về CVAT (chỉ đọc CVAT ở giai đoạn này).
-        """
+        """Reject → ghi lỗi, coi như từ chối cả job và trả thẳng về cho Annotator sửa (REWORK)."""
         sample = self.get_object()
         self._check_can_review(sample)
         serializer = RejectSerializer(data=request.data, context=self.get_serializer_context())
         serializer.is_valid(raise_exception=True)
-        job = sample.job
-        with transaction.atomic():
-            self._finish(sample, AuditSample.Result.REJECT, serializer.validated_data["comment"])
-            ReviewError.objects.bulk_create(
-                [
-                    ReviewError(
-                        job=job,
-                        stage=ReviewStage.QC2,
-                        rework_round=job.rework_round,
-                        audit_sample=sample,
-                        category=e["category"],
-                        severity=e.get("severity") or e["category"].severity,
-                        location=e["location"],
-                        description=e["description"],
-                        reported_by=request.user,
-                    )
-                    for e in serializer.validated_data["errors"]
-                ]
-            )
-            to_qc1 = serializer.validated_data["to"] == "qc1"
-            job.status = JobStatus.PENDING_QC1 if to_qc1 else JobStatus.REWORK
-            job.rework_round += 1
-            if job.rework_round > self.project.max_rework_rounds:
-                job.is_escalated = True
-            job.status_changed_at = timezone.now()
-            job.save(update_fields=["status", "rework_round", "is_escalated", "status_changed_at", "updated_at"])
-            if to_qc1:  # QC1 kiểm lại trên CVAT (stage validation)
-                push_stage_quietly(job.pk, stage="validation", state="new")
-            else:  # về Anno sửa trên CVAT
-                push_stage_quietly(job.pk, stage="annotation", state="rejected")
-            schedule_assignee_push([job.pk])  # người giữ job đổi theo bước mới
-            maybe_close(sample.audit)
-            ActivityLog.record(
-                project=self.project,
-                actor=request.user,
-                action="qc2.reject",
-                target=job,
-                job=job,
-                before={"status": JobStatus.PENDING_QC2},
-                after={
-                    "status": job.status,
-                    "rework_round": job.rework_round,
-                    "to": serializer.validated_data["to"],
-                    "comment": serializer.validated_data["comment"],
-                    "errors": len(serializer.validated_data["errors"]),
-                    "escalated": job.is_escalated,
-                },
-            )
+        self._reject_sample_to_anno(
+            sample,
+            comment=serializer.validated_data["comment"],
+            error_rows=serializer.validated_data["errors"],
+        )
         return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
 
     @action(detail=True, methods=["post"])
@@ -419,7 +431,7 @@ class AuditSampleViewSet(
 
     @action(detail=True, methods=["post"])
     def mark(self, request, project_id, pk=None):
-        """QC2 đánh dấu một frame mẫu đã xem / có lỗi (chưa kết luận job) — hiện ở lưới frame mẫu."""
+        """QC2 đánh dấu frame mẫu: `ok` / `none` cập nhật tiến độ xem; `error` từ chối ngay cả job về Annotator."""
         sample = self.get_object()
         self._check_can_review(sample)
         serializer = FrameMarkSerializer(data=request.data)
@@ -431,22 +443,39 @@ class AuditSampleViewSet(
         key = str(v["frame"])
         if v["state"] == "none":
             marks.pop(key, None)
-        else:
-            category = None
-            if v["state"] == "error":
-                category = ErrorCategory.objects.filter(
-                    project=self.project, pk=v.get("category"), is_active=True
-                ).first()
-                if category is None:
-                    raise ValidationError("Chọn danh mục lỗi.")
-            marks[key] = {
-                "state": v["state"],
-                "category": category.pk if category else None,
-                "category_name": category.name if category else None,
-                "note": v["note"],
-            }
+            sample.frame_marks = marks
+            sample.save(update_fields=["frame_marks"])
+            return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
+
+        category = None
+        if v["state"] == "error":
+            category = ErrorCategory.objects.filter(project=self.project, pk=v.get("category"), is_active=True).first()
+            if category is None or category.applies_to == ErrorCategory.AppliesTo.QC1:
+                raise ValidationError("Chọn danh mục lỗi hợp lệ của QC2.")
+
+        marks[key] = {
+            "state": v["state"],
+            "category": category.pk if category else None,
+            "category_name": category.name if category else None,
+            "note": v["note"],
+        }
         sample.frame_marks = marks
         sample.save(update_fields=["frame_marks"])
+
+        if v["state"] == "error":
+            assert category is not None
+            self._reject_sample_to_anno(
+                sample,
+                comment=v["note"] or f"Phát hiện lỗi tại frame mẫu #{v['frame']}",
+                error_rows=[
+                    {
+                        "category": category,
+                        "severity": category.severity,
+                        "location": f"#{v['frame']}",
+                        "description": v["note"] or category.name,
+                    }
+                ],
+            )
         return Response(self.get_serializer(self.get_queryset().get(pk=sample.pk)).data)
 
     @action(detail=True, methods=["post"])

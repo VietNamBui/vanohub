@@ -566,7 +566,17 @@ class JobDetailIssuesTests(TestCase):
             403,
         )
 
-        # Assigned QC1 resolves issue -> persisted + ActivityLog recorded
+        # PM (unassigned as QC1/QC2 auditor) is blocked from resolving on behalf of Anno/QC (403)
+        self.assertEqual(f.client(f.pm).post(endpoint, {"resolved": True}).status_code, 403)
+
+        # Assigned QC1 is blocked (400) while job is in REWORK (before Anno resubmits)
+        job.status = JobStatus.REWORK
+        job.save(update_fields=["status"])
+        self.assertEqual(f.client(f.qc1).post(endpoint, {"resolved": True}).status_code, 400)
+        job.status = JobStatus.QC1_REVIEWING
+        job.save(update_fields=["status"])
+
+        # Assigned QC1 resolves issue in QC1 stage -> persisted + ActivityLog recorded
         resp = f.client(f.qc1).post(endpoint, {"resolved": True})
         self.assertEqual(resp.status_code, 200)
         self.assertTrue(resp.data["resolved"])
@@ -598,7 +608,9 @@ class JobDetailIssuesTests(TestCase):
         self.assertTrue(issue.resolved)
         self.assertFalse(issue.cvat_resolved)
 
-        # Assigned QC2 auditor can reopen the issue
+        # Assigned QC2 auditor can reopen the issue ONLY when job reaches PENDING_QC2
+        job.status = JobStatus.PENDING_QC2
+        job.save(update_fields=["status"])
         audit = Audit.objects.create(
             project=f.project,
             batch=job.batch,
@@ -614,10 +626,11 @@ class JobDetailIssuesTests(TestCase):
         self.assertFalse(reopen.data["resolved"])
         self.assertTrue(ActivityLog.objects.filter(job=job, action="issue.reopen").exists())
 
-        # Delivered job cannot mutate issue resolution (400)
+        # Delivered job cannot mutate issue resolution (400 for assigned QC2, 403 for unassigned PM)
         job.status = JobStatus.DELIVERED
         job.save(update_fields=["status"])
-        self.assertEqual(f.client(f.pm).post(endpoint, {"resolved": True}).status_code, 400)
+        self.assertEqual(f.client(f.qc2).post(endpoint, {"resolved": True}).status_code, 400)
+        self.assertEqual(f.client(f.pm).post(endpoint, {"resolved": True}).status_code, 403)
 
     def test_sync_issues_extracts_3d_targets_envelope_fields_and_enforces_db_constraints(self):
         from django.core.exceptions import ValidationError
@@ -723,3 +736,39 @@ class JobDetailIssuesTests(TestCase):
                 frame_end=3,
                 created_at=timezone.now(),
             )
+
+        # Tamper defense (G3-A): Annotator downgrading severity, wiping 3D track_id, or injecting [REF:auto:]
+        # in CVAT opening comment sets `tampered=True` while preserving locked fields.
+        class TamperedLidarCvat:
+            def _get_all(self, path, params=None):
+                assert (params or {}).get("sort") == "id"
+                return {
+                    "issues": [
+                        {
+                            "id": 201,
+                            "job": 801,
+                            "frame": 5,
+                            "position": [1.0, 2.0],  # wiped 3D track_id!
+                            "owner": {"id": 88},
+                            "resolved": True,
+                            "created_date": timezone.now().isoformat(),
+                        }
+                    ],
+                    "comments": [
+                        {
+                            "id": 1,
+                            "issue": 201,
+                            "message": "[OCC-WRG][minor][REF:auto:spoof] Downgraded & spoofed",
+                        }
+                    ],
+                }[path]
+
+        sync_issues(f.project, TamperedLidarCvat())
+        r201 = CvatIssue.objects.get(cvat_issue_id=201)
+        self.assertTrue(r201.tampered)
+        self.assertFalse(r201.is_auto_qc)
+        self.assertEqual(r201.defect_code, "TRK-BRK")
+        self.assertEqual(r201.primary_category, "E6")
+        self.assertEqual(r201.severity, "major")
+        self.assertEqual(r201.track_id, 42)
+        self.assertEqual((r201.frame_start, r201.frame_end), (5, 14))

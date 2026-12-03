@@ -390,7 +390,7 @@ class MainConfigCrossModuleInteractionTests(TestCase):
         self.assertEqual(ret_res.status_code, 200, ret_res.data)
         self.assertTrue(ReviewError.objects.filter(job=job, stage=ReviewStage.QC1, category_id=used_id).exists())
 
-        # Anno resubmits -> QC1 passes -> QC2 rejects back to QC1 using custom category
+        # Anno resubmits -> QC1 passes -> QC2 rejects back to Anno using custom category -> Anno resubmits
         self.assertEqual(self.ann1.post(self.f.url(f"my/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
         self.assertEqual(self.qc1.post(self.f.url(f"qc1/jobs/{job.id}/pass/"), {}, format="json").status_code, 200)
         job.refresh_from_db()
@@ -400,15 +400,16 @@ class MainConfigCrossModuleInteractionTests(TestCase):
             self.f.url(f"audit-samples/{sample.id}/reject/"),
             {
                 "errors": [{"category": used_id, "location": "12", "description": "QC1 bỏ sót"}],
-                "to": "qc1",
-                "comment": "Kiểm lại",
+                "to": "anno",
+                "comment": "Anno sửa lại",
             },
             format="json",
         )
         self.assertEqual(qc2_rej.status_code, 200, qc2_rej.data)
         job.refresh_from_db()
-        self.assertEqual(job.status, JobStatus.PENDING_QC1)
+        self.assertEqual(job.status, JobStatus.REWORK)
         self.assertTrue(ReviewError.objects.filter(job=job, stage=ReviewStage.QC2, category_id=used_id).exists())
+        self.assertEqual(self.ann1.post(self.f.url(f"my/jobs/{job.id}/submit/"), {}, format="json").status_code, 200)
 
         # Delete unused -> hard delete; delete referenced -> soft deactivate & block reuse
         self.assertEqual(self.pm.delete(self.f.url(f"error-categories/{unused_id}/")).status_code, 204)
@@ -598,7 +599,7 @@ class MainConfigCrossModuleInteractionTests(TestCase):
         )
         self.assertEqual(rej.status_code, 200, rej.data)
 
-        # 3. QC2 reject to qc1 (pending_qc2 -> pending_qc1) must NOT inflate annotator submitted count
+        # 3. QC2 reject to qc1 is strictly disallowed (400) — all rejects return to Anno
         job2 = self.f.job(status=JobStatus.PENDING_QC2, annotator=self.f.ann1, frame_count=20)
         sample2 = ensure_qc2_sample(job2, auditor=self.f.qc2, actor=self.f.pm)
         assert sample2 is not None
@@ -607,7 +608,7 @@ class MainConfigCrossModuleInteractionTests(TestCase):
             {"errors": [{"category": self.f.category.id, "description": "QC1 sót"}], "to": "qc1"},
             format="json",
         )
-        self.assertEqual(rej_qc1.status_code, 200, rej_qc1.data)
+        self.assertEqual(rej_qc1.status_code, 400)
 
         # ann1 had 1 real submission (job1) and 1 rework return (job1) -> 100.0% return rate (not 50.0% or 0%)
         people = self.pm.get(self.f.url("quality/people/?days=7")).data["rows"]
