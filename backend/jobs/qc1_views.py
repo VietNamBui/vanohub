@@ -21,14 +21,15 @@ from rest_framework.views import APIView
 
 from accounts.permissions import Cap, ProjectScopedViewMixin
 from accounts.serializers import ProjectScopedPrimaryKeyRelatedField
-from cvat_integration.fpy_snapshot import capture_first_qc1_snapshot
+from cvat_integration.client import CvatError
+from cvat_integration.fpy_snapshot import capture_first_qc1_snapshot, prefetch_first_qc1_snapshot_inputs
 from cvat_integration.sync import sync_if_stale
 from projects.models import ActivityLog
 from quality.models import AuditSample, ErrorCategory, ReviewError, ReviewStage
 
 from .models import STAGE_STATUSES, FirstQc1Result, Job, JobStatus
 from .serializers import JobDetailSerializer, JobSerializer
-from .transitions import cvat_client_for, move_job, start_job
+from .transitions import CvatUnavailable, cvat_client_for, move_job, start_job
 
 QC1_STATUSES = set(STAGE_STATUSES["qc1"])
 
@@ -92,22 +93,6 @@ def _detail(view, job, processed):
         from .anno_views import last_return
 
         data["last_return"] = last_return(job, issues=data["issues"])
-        back = job.events.filter(action="qc2.reject", after__status=JobStatus.PENDING_QC1).order_by("-id").first()
-        if back and (data["last_return"] is None or back.created_at >= data["last_return"]["at"]):
-            data["last_return"] = {
-                "stage": "QC2",
-                "at": back.created_at,
-                "note": (back.after or {}).get("comment", ""),
-                "by": {
-                    "id": back.actor.id,
-                    "username": back.actor.username,
-                    "full_name": back.actor.get_full_name() or back.actor.username,
-                }
-                if back.actor
-                else None,
-                "to": "qc1",
-                "issues": data["issues"],
-            }
     return data
 
 
@@ -149,18 +134,48 @@ class Qc1DecisionView(ProjectScopedViewMixin, APIView):
             serializer = Qc1ErrorSerializer(data=request.data, context={"project": self.project})
             serializer.is_valid(raise_exception=True)
             errors = serializer.validated_data
+
+        # Prefetch dữ liệu FPY vòng 0 ngoài transaction để không giữ row lock PostgreSQL trong lúc chờ CVAT HTTP.
+        job_pre = get_object_or_404(Job.objects.filter(project=self.project), pk=pk)
+        if job_pre.qc1_reviewer_id != request.user.id:
+            raise PermissionDenied("Bạn không phải QC1 của job này.")
+        if job_pre.status not in QC1_STATUSES:
+            raise ValidationError("Job không còn ở bước QC1.")
+        if job_pre.is_locked:
+            raise ValidationError("Job đang bị khoá (quá hạn). Liên hệ PM.")
+
+        client = cvat_client_for(job_pre)
+        prefetched_snapshot = None
+        if client is not None and job_pre.cvat_job_id and not job_pre.first_qc1_result and job_pre.rework_round == 0:
+            try:
+                prefetched_snapshot = prefetch_first_qc1_snapshot_inputs(
+                    client,
+                    job_pre.cvat_job_id,
+                    timeout=10,
+                    max_duration_seconds=20,
+                )
+            except CvatError as exc:
+                raise CvatUnavailable() from exc
+
         with transaction.atomic():
-            job = get_object_or_404(Job.objects.select_for_update().filter(project=self.project), pk=pk)
+            job = get_object_or_404(Job.objects.select_for_update(of=("self",)).filter(project=self.project), pk=pk)
             if job.qc1_reviewer_id != request.user.id:
                 raise PermissionDenied("Bạn không phải QC1 của job này.")
             if job.status not in QC1_STATUSES:
                 raise ValidationError("Job không còn ở bước QC1.")
             if job.is_locked:
                 raise ValidationError("Job đang bị khoá (quá hạn). Liên hệ PM.")
-            client = cvat_client_for(job)
             now = timezone.now()
             if self.decision == "pass":
-                capture_first_qc1_snapshot(job, FirstQc1Result.PASS, client=client, actor=request.user, now=now)
+                capture_first_qc1_snapshot(
+                    job,
+                    FirstQc1Result.PASS,
+                    client=client,
+                    actor=request.user,
+                    now=now,
+                    prefetched=prefetched_snapshot,
+                    strict=True,
+                )
                 move_job(
                     job,
                     "validation",
@@ -172,7 +187,15 @@ class Qc1DecisionView(ProjectScopedViewMixin, APIView):
                 )
                 job.qc1_completed_at = now
             else:
-                capture_first_qc1_snapshot(job, FirstQc1Result.REJECT, client=client, actor=request.user, now=now)
+                capture_first_qc1_snapshot(
+                    job,
+                    FirstQc1Result.REJECT,
+                    client=client,
+                    actor=request.user,
+                    now=now,
+                    prefetched=prefetched_snapshot,
+                    strict=True,
+                )
                 errors = cast("dict[str, Any]", errors)  # decision == "return": validated_data đã gán ở trên
                 category = errors["category"]
                 ReviewError.objects.create(

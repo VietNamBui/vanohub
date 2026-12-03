@@ -874,11 +874,20 @@ class CvatIssueSyncTests(TestCase):
         self.assertEqual((data["total"], data["open"], data["resolved"]), (2, 1, 1))
         self.assertIn("Lông mày lệch", [e["message"] for e in data["recent"]])
 
-    def test_issue_deleted_on_cvat_is_removed(self):
+    def test_issue_deleted_on_cvat_is_soft_flagged_in_rework_and_removed_in_qc_stage(self):
         from cvat_integration.issues import sync_issues
         from jobs.models import CvatIssue
 
+        # Khi job đang ở REWORK (tay Annotator), xóa issue QC trên CVAT bị gắn cờ source_missing + tampered thay vì mất dấu
         sync_issues(self.f.project, self._fake([self._issue(1, 61), self._issue(2, 61)], []))
+        sync_issues(self.f.project, self._fake([self._issue(1, 61)], []))
+        flagged = CvatIssue.objects.get(cvat_issue_id=2)
+        self.assertTrue(flagged.source_missing)
+        self.assertTrue(flagged.tampered)
+
+        # Khi job đang ở bước kiểm duyệt QC (QC1_REVIEWING), QC xóa nháp trên CVAT thì xóa sạch bản ghi
+        self.job.status = JobStatus.QC1_REVIEWING
+        self.job.save(update_fields=["status"])
         sync_issues(self.f.project, self._fake([self._issue(1, 61)], []))
         self.assertEqual(list(CvatIssue.objects.values_list("cvat_issue_id", flat=True)), [1])
 

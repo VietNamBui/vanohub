@@ -840,3 +840,240 @@ class ThreeLevelFpyTests(TestCase):
         agg = aggregate_fpy(f.project, [job])
         self.assertEqual(agg["job_fpy"]["value"], 100.0)
         self.assertEqual(agg["track_fpy"]["edge_deviance"], 50.0)
+
+
+class CvatIssueMetricsFallbackTests(TestCase):
+    """severity_counts & error_counts: giữ ReviewError làm chuẩn, bổ sung CvatIssue QC hợp lệ không đếm trùng."""
+
+    def test_fallback_counts_cvat_issues_without_double_counting_review_errors(self):
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from accounts.models import Role, RoleAssignment
+        from accounts.testing import ProjectFixture
+        from analytics.metrics import error_counts, severity_counts
+        from jobs.models import CvatIssue, Job, JobStatus
+        from quality.models import ErrorCategory, ReviewError, ReviewStage, Severity
+
+        f = ProjectFixture()
+        now = timezone.now()
+        start = now - timedelta(days=1)
+
+        cat = ErrorCategory.objects.create(project=f.project, name="Custom Cat", severity=Severity.MAJOR)
+        # Job A: có cả ReviewError lẫn CvatIssue → CHỈ đếm ReviewError (không đếm trùng CvatIssue)
+        job_a = f.job(annotator=f.ann1, status=JobStatus.REWORK)
+        ReviewError.objects.create(
+            job=job_a,
+            stage=ReviewStage.QC1,
+            rework_round=0,
+            category=cat,
+            severity=Severity.MAJOR,
+            description="Trả về qua VanoHub",
+            reported_by=f.qc1,
+        )
+        CvatIssue.objects.create(
+            job=job_a,
+            cvat_issue_id=9001,
+            frame=0,
+            owner=f.qc1,
+            annotator=f.ann1,
+            message="[DIM-SIZE][critical] Không được đếm trùng",
+            defect_code="DIM-SIZE",
+            primary_category="E3",
+            severity="critical",
+            created_at=now,
+        )
+
+        # Job B: không có ReviewError (chấm thuần CVAT) → đếm CvatIssue QC hợp lệ, bỏ Auto-QC / Anno / unlinked
+        job_b = f.job(annotator=f.ann1, status=JobStatus.REWORK)
+        # Dual-role annotator+qc1 tự ghi issue trên job mình annotate → PHẢI bị loại (four-eyes)
+        RoleAssignment.objects.get_or_create(user=f.ann1, role=Role.QC1, project=f.project)
+
+        CvatIssue.objects.create(
+            job=job_b,
+            cvat_issue_id=9002,
+            frame=1,
+            owner=f.qc1,
+            annotator=f.ann1,
+            message="[DIM-SIZE][critical] Quá to",
+            defect_code="DIM-SIZE",
+            primary_category="E3",
+            severity="critical",
+            created_at=now,
+        )
+        CvatIssue.objects.create(
+            job=job_b,
+            cvat_issue_id=9003,
+            frame=2,
+            owner=f.qc2,
+            annotator=f.ann1,
+            message="Viết tay thường",
+            defect_code="",
+            primary_category="",
+            severity="minor",
+            created_at=now,
+        )
+        # Các issue PHẢI bị lọc bỏ:
+        CvatIssue.objects.create(
+            job=job_b,
+            cvat_issue_id=9004,
+            frame=3,
+            owner=f.qc1,
+            annotator=f.ann1,
+            message="[AUTO-QC] Bot",
+            defect_code="EXI-FP",
+            primary_category="E4",
+            severity="major",
+            is_auto_qc=True,
+            created_at=now,
+        )
+        CvatIssue.objects.create(
+            job=job_b,
+            cvat_issue_id=9005,
+            frame=4,
+            owner=f.ann1,
+            annotator=f.ann1,
+            message="[GEO-HDG][major] Anno tự ghi",
+            defect_code="GEO-HDG",
+            primary_category="E3",
+            severity="major",
+            created_at=now,
+        )
+        CvatIssue.objects.create(
+            job=job_b,
+            cvat_issue_id=9006,
+            frame=5,
+            owner=None,
+            annotator=f.ann1,
+            message="[EXI-MISS][major] Unlinked",
+            defect_code="EXI-MISS",
+            primary_category="E1",
+            severity="major",
+            created_at=now,
+        )
+
+        # Job C: annotator=None (NULL-safe check) + issue của PM (PM bao hàm QC2)
+        job_c = f.job(annotator=None, status=JobStatus.PENDING_QC2)
+        CvatIssue.objects.create(
+            job=job_c,
+            cvat_issue_id=9007,
+            frame=0,
+            owner=f.pm,
+            annotator=None,
+            message="[EXI-MISS][major] Thiếu xe",
+            defect_code="EXI-MISS",
+            primary_category="E1",
+            severity="major",
+            created_at=now,
+        )
+
+        jobs = Job.objects.filter(project=f.project)
+        # Expected:
+        # - job_a: 1 major (ReviewError "Custom Cat", qc1); critical CvatIssue #9001 skipped (no double count!)
+        # - job_b: 1 critical (E3, qc1) + 1 minor (Ghi chú CVAT khác, qc2); #9004/#9005/#9006 excluded
+        # - job_c: 1 major (E1, qc2 via PM)
+        sev = severity_counts(f.project, jobs, start)
+        self.assertEqual(sev, {"critical": 1, "major": 2, "minor": 1})
+
+        err_rows = {r["category"]: r for r in error_counts(f.project, jobs, start)}
+        self.assertEqual(err_rows["Custom Cat"], {"category": "Custom Cat", "qc1": 1, "qc2": 0, "total": 1})
+        self.assertEqual(
+            err_rows["E3 · Sai hình học 3D"], {"category": "E3 · Sai hình học 3D", "qc1": 1, "qc2": 0, "total": 1}
+        )
+        self.assertEqual(
+            err_rows["E1 · Thiếu đối tượng"], {"category": "E1 · Thiếu đối tượng", "qc1": 0, "qc2": 1, "total": 1}
+        )
+        self.assertEqual(
+            err_rows["Ghi chú CVAT khác"], {"category": "Ghi chú CVAT khác", "qc1": 0, "qc2": 1, "total": 1}
+        )
+
+        # Kiểm chứng qua REST API QualityOverviewView & DashboardAnalysisView
+        pm_client = f.client(f.pm)
+        ov = pm_client.get(f.url("quality/overview/?days=7"))
+        self.assertEqual(ov.status_code, 200)
+        self.assertEqual(ov.data["severity"], {"critical": 1, "major": 2, "minor": 1})
+
+        ana = pm_client.get(f.url("dashboard/analysis/?metric=errors&days=7"))
+        self.assertEqual(ana.status_code, 200)
+        self.assertEqual(ana.data["total"], 4)
+
+    def test_fpy_snapshot_strict_cvat_error_aborts_cleanly_and_cls_unk_does_not_fail_track(self):
+        from unittest import mock
+
+        from accounts.testing import ProjectFixture
+        from analytics.fpy import evaluate_job_fpy
+        from cvat_integration.client import CvatError
+        from cvat_integration.models import CvatAccount
+        from cvat_integration.workflow import apply_cvat_job
+        from jobs.models import FirstQc1Result, JobStatus
+
+        f = ProjectFixture()
+        CvatAccount.objects.create(user=f.qc1, cvat_user_id=202, cvat_username="qc1")
+        job = f.job(
+            cvat_job_id=601, frame_count=10, cvat_start_frame=0, annotator=f.ann1, status=JobStatus.QC1_REVIEWING
+        )
+
+        # 1. Transient CvatError on `list_job_issues` during sync MUST NOT stamp `first_qc1_result` with fake empty issues
+        flaky_client = mock.Mock()
+        flaky_client.get_job_annotations.return_value = {
+            "tracks": [{"id": 10, "shapes": [{"frame": 0, "outside": False}]}],
+            "shapes": [],
+        }
+        flaky_client.get_job_meta.return_value = {"start_frame": 0, "stop_frame": 9}
+        flaky_client.list_job_issues.side_effect = CvatError("CVAT timeout")
+
+        changed = apply_cvat_job(
+            job,
+            {"stage": "validation", "state": "rejected", "start_frame": 0, "frame_count": 10},
+            actor=f.qc1,
+            client=flaky_client,
+        )
+        self.assertFalse(changed)
+        self.assertEqual(job.first_qc1_result, "")
+        self.assertIsNone(job.first_qc1_fpy_snapshot)
+        self.assertEqual(job.status, JobStatus.QC1_REVIEWING)
+
+        # 2. Once CVAT recovers, CLS-UNK clarification does NOT count as `fail_tracks` (D2-A)
+        ok_client = mock.Mock()
+        ok_client.get_job_annotations.return_value = {
+            "tracks": [
+                {"id": 10, "shapes": [{"frame": 0, "outside": False}]},
+                {"id": 11, "shapes": [{"frame": 0, "outside": False}]},
+            ],
+            "shapes": [],
+        }
+        ok_client.get_job_meta.return_value = {"start_frame": 0, "stop_frame": 9}
+        ok_client.list_job_issues.return_value = [
+            {"id": 501, "frame": 2, "position": _pos_3d(track_id=10), "owner": {"id": 202, "username": "qc1"}},
+            {"id": 502, "frame": 3, "position": _pos_3d(track_id=11), "owner": {"id": 202, "username": "qc1"}},
+        ]
+        ok_client.list_job_comments.return_value = [
+            {
+                "id": 1,
+                "issue": 501,
+                "created_date": "2026-12-01T00:00:00Z",
+                "message": "[CLS-UNK][major] Hỏi làm rõ nhãn",
+            },
+            {
+                "id": 2,
+                "issue": 502,
+                "created_date": "2026-12-01T00:00:01Z",
+                "message": "[BND-DRIFT][major] Lệch biên [PARAMS:verdict=edge]",
+            },
+        ]
+
+        changed_ok = apply_cvat_job(
+            job,
+            {"stage": "validation", "state": "rejected", "start_frame": 0, "frame_count": 10},
+            actor=f.qc1,
+            client=ok_client,
+        )
+        self.assertTrue(changed_ok)
+        job.save()
+        self.assertEqual(job.first_qc1_result, FirstQc1Result.REJECT)
+        fpy_data = evaluate_job_fpy(job)
+        self.assertEqual(fpy_data["clarification_issues"], 1)
+        self.assertEqual(fpy_data["fail_tracks"], 0)
+        self.assertEqual(fpy_data["edge_tracks"], 1)
+        self.assertEqual(fpy_data["passed_tracks"], 1)

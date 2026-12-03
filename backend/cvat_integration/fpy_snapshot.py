@@ -222,6 +222,7 @@ def _default_issue_counts(raw_total: int = 0) -> dict[str, int]:
     return {
         "raw_total": raw_total,
         "valid_qc1": 0,
+        "clarification_issues": 0,
         "unmapped": 0,
         "skipped_resolved": 0,
         "skipped_auto_qc": 0,
@@ -290,12 +291,17 @@ def build_issue_snapshot_entries(
         eff_code = str(env.get("eff_code") or "")
         primary_category = str(env.get("primary_category") or "")
         severity = str(env.get("severity") or "minor")
+        is_clarification = eff_code in ("CLS-UNK", "CLS-UNCL") or bool(env.get("is_clarification"))
         is_missing = eff_code == "EXI-MISS" and tid is None and sid is None
         raw_verdict = str((env.get("params") or {}).get("verdict") or "").strip().lower()
-        verdict = "edge" if (raw_verdict == "edge" and not is_missing) else "fail"
-        unmapped = tid is None and sid is None and not is_missing
+        verdict = (
+            "clarification" if is_clarification else ("edge" if (raw_verdict == "edge" and not is_missing) else "fail")
+        )
+        unmapped = tid is None and sid is None and not is_missing and not is_clarification
 
         counts["valid_qc1"] += 1
+        if is_clarification:
+            counts["clarification_issues"] += 1
         if unmapped:
             counts["unmapped"] += 1
         valid_entries.append(
@@ -307,6 +313,7 @@ def build_issue_snapshot_entries(
                 "frame_start": f_start,
                 "frame_end": f_end,
                 "verdict": verdict,
+                "is_clarification": is_clarification,
                 "is_missing_object": is_missing,
                 "unmapped": unmapped,
                 "owner_id": owner_id,
@@ -320,13 +327,39 @@ def build_issue_snapshot_entries(
     return valid_entries, counts
 
 
-def _load_comments_by_issue(client: Any, job_id: int, raw_issues: list[dict[str, Any]]) -> dict[int, str]:
+def _call_cvat(fn: Any, *args: Any, **budget_kwargs: Any) -> Any:
+    """Truyền timeout/max_duration_seconds cho CvatClient thực, tự fallback nếu test stub không nhận kwargs."""
+    clean_kwargs = {k: v for k, v in budget_kwargs.items() if v is not None}
+    if not clean_kwargs:
+        return fn(*args)
+    try:
+        return fn(*args, **clean_kwargs)
+    except TypeError:
+        return fn(*args)
+
+
+def _load_comments_by_issue(
+    client: Any,
+    job_id: int,
+    raw_issues: list[dict[str, Any]],
+    *,
+    timeout: float | int | None = None,
+    max_duration_seconds: float | None = None,
+    strict: bool = False,
+) -> dict[int, str]:
     """Đọc comment đầu của mọi issue trong job ưu tiên bằng 1 lượt `list_job_comments` (fallback `list_issue_comments`)."""
     comments_by_issue: dict[int, str] = {}
+    batch_err: CvatError | None = None
     if hasattr(client, "list_job_comments"):
         try:
-            batch_comments = client.list_job_comments(job_id)
-        except CvatError:
+            batch_comments = _call_cvat(
+                client.list_job_comments,
+                job_id,
+                timeout=timeout,
+                max_duration_seconds=max_duration_seconds,
+            )
+        except CvatError as exc:
+            batch_err = exc
             batch_comments = None
         if isinstance(batch_comments, list):
             ordered = sorted(
@@ -345,39 +378,97 @@ def _load_comments_by_issue(client: Any, job_id: int, raw_issues: list[dict[str,
             if iid is None:
                 continue
             try:
-                per_issue = client.list_issue_comments(iid)
+                per_issue = _call_cvat(
+                    client.list_issue_comments,
+                    iid,
+                    timeout=timeout,
+                    max_duration_seconds=max_duration_seconds,
+                )
                 comments_by_issue[iid] = _first_comment_message(per_issue) if isinstance(per_issue, list) else ""
             except CvatError:
+                if strict:
+                    raise
                 comments_by_issue[iid] = ""
+        return comments_by_issue
+
+    if strict and batch_err is not None:
+        raise batch_err
     return comments_by_issue
 
 
-def _capture_snapshot_issues(job: Any, result: str, client: Any) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    issue_counts = _default_issue_counts()
-    if not hasattr(client, "list_job_issues"):
-        return [], issue_counts
-    try:
-        raw_issues = client.list_job_issues(job.cvat_job_id)
-        if not isinstance(raw_issues, list) or not raw_issues:
-            return [], issue_counts
-        comments_by_issue = _load_comments_by_issue(client, job.cvat_job_id, raw_issues)
-        qc1_user_ids = set(
-            RoleAssignment.objects.filter(project=job.project, role=Role.QC1).values_list("user_id", flat=True)
+def prefetch_first_qc1_snapshot_inputs(
+    client: Any,
+    cvat_job_id: int,
+    *,
+    annotations: dict[str, Any] | None = None,
+    timeout: float | int | None = None,
+    max_duration_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Đọc toàn bộ dữ liệu CVAT cần cho snapshot vòng 0 (gọi ngoài transaction DB để không giữ row lock).
+
+    Ném `CvatError` nếu `annotations`, `issues` hoặc `comments` lỗi mạng để tránh ghi snapshot rỗng giả.
+    """
+    ann_data = annotations
+    if ann_data is None:
+        ann_data = _call_cvat(client.get_job_annotations, cvat_job_id, timeout=timeout)
+
+    meta: dict[str, Any] | None = None
+    if hasattr(client, "get_job_meta"):
+        try:
+            raw_meta = _call_cvat(client.get_job_meta, cvat_job_id, timeout=timeout)
+            meta = raw_meta if isinstance(raw_meta, dict) else None
+        except CvatError:
+            meta = None
+
+    raw_issues: list[dict[str, Any]] = []
+    comments_by_issue: dict[int, str] = {}
+    if hasattr(client, "list_job_issues"):
+        fetched_issues = _call_cvat(
+            client.list_job_issues,
+            cvat_job_id,
+            timeout=timeout,
+            max_duration_seconds=max_duration_seconds,
         )
-        cvat_user_map = dict(CvatAccount.objects.values_list("cvat_user_id", "user_id"))
-        return build_issue_snapshot_entries(
-            job,
-            raw_issues,
-            comments_by_issue,
-            qc1_user_ids=qc1_user_ids,
-            cvat_user_map=cvat_user_map,
-            auto_qc_bot=getattr(settings, "AUTO_QC_BOT", "") or "",
-            skip_resolved=(result == FirstQc1Result.PASS),
-        )
-    except CvatError as exc:
-        logger.warning("FPY snapshot: không đọc được issues job %s: %s", job.cvat_job_id, exc)
-        issue_counts["fetch_error"] = 1
-        return [], issue_counts
+        if isinstance(fetched_issues, list) and fetched_issues:
+            raw_issues = fetched_issues
+            comments_by_issue = _load_comments_by_issue(
+                client,
+                cvat_job_id,
+                raw_issues,
+                timeout=timeout,
+                max_duration_seconds=max_duration_seconds,
+                strict=True,
+            )
+
+    return {
+        "annotations": ann_data,
+        "meta": meta,
+        "raw_issues": raw_issues,
+        "comments_by_issue": comments_by_issue,
+    }
+
+
+def _build_snapshot_issues_from_raw(
+    job: Any,
+    result: str,
+    raw_issues: list[dict[str, Any]],
+    comments_by_issue: dict[int, str],
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    if not raw_issues:
+        return [], _default_issue_counts()
+    qc1_user_ids = set(
+        RoleAssignment.objects.filter(project=job.project, role=Role.QC1).values_list("user_id", flat=True)
+    )
+    cvat_user_map = dict(CvatAccount.objects.values_list("cvat_user_id", "user_id"))
+    return build_issue_snapshot_entries(
+        job,
+        raw_issues,
+        comments_by_issue,
+        qc1_user_ids=qc1_user_ids,
+        cvat_user_map=cvat_user_map,
+        auto_qc_bot=getattr(settings, "AUTO_QC_BOT", "") or "",
+        skip_resolved=(result == FirstQc1Result.PASS),
+    )
 
 
 def capture_first_qc1_snapshot(
@@ -388,10 +479,14 @@ def capture_first_qc1_snapshot(
     actor: Any = None,
     now: Any = None,
     annotations: dict[str, Any] | None = None,
+    prefetched: dict[str, Any] | None = None,
+    strict: bool = False,
 ) -> bool:
     """Ghi 1 lần bất biến `first_qc1_result`, `first_qc1_decided_at` và `first_qc1_fpy_snapshot` ở vòng 0.
 
     Trả về True nếu vừa chốt quyết định vòng 0, False nếu job đã từng có kết quả QC1 đầu hoặc đã rework.
+    Khi `strict=True`, bất kỳ `CvatError` nào cũng được ném ra TRƯỚC khi gán `first_qc1_result` để không kẹt
+    bản ghi mất snapshot hoặc sinh FPY 100% giả do rỗng danh sách issue.
     """
     if job.first_qc1_result or job.rework_round > 0:
         return False
@@ -399,34 +494,43 @@ def capture_first_qc1_snapshot(
         return False
 
     decided_at = now or timezone.now()
-    job.first_qc1_result = result
-    job.first_qc1_decided_at = decided_at
 
-    if client is None or not job.cvat_job_id:
+    if prefetched is None and (client is None or not job.cvat_job_id):
+        job.first_qc1_result = result
+        job.first_qc1_decided_at = decided_at
         return True
 
-    ann_data = annotations
-    if ann_data is None:
-        if not hasattr(client, "get_job_annotations"):
+    if prefetched is not None:
+        ann_data = prefetched.get("annotations")
+        meta = prefetched.get("meta")
+        raw_issues = prefetched.get("raw_issues") or []
+        comments_by_issue = prefetched.get("comments_by_issue") or {}
+    else:
+        if annotations is None and not hasattr(client, "get_job_annotations"):
+            job.first_qc1_result = result
+            job.first_qc1_decided_at = decided_at
             return True
         try:
-            ann_data = client.get_job_annotations(job.cvat_job_id)
+            fetched = prefetch_first_qc1_snapshot_inputs(client, job.cvat_job_id, annotations=annotations)
         except CvatError as exc:
-            logger.warning("FPY snapshot: không đọc được annotations job %s: %s", job.cvat_job_id, exc)
+            logger.warning("FPY snapshot: không đọc đủ dữ liệu CVAT cho job %s: %s", job.cvat_job_id, exc)
+            if strict:
+                raise
+            job.first_qc1_result = result
+            job.first_qc1_decided_at = decided_at
             return True
+        ann_data = fetched["annotations"]
+        meta = fetched["meta"]
+        raw_issues = fetched["raw_issues"]
+        comments_by_issue = fetched["comments_by_issue"]
 
-    meta: dict[str, Any] | None = None
-    if hasattr(client, "get_job_meta"):
-        try:
-            raw_meta = client.get_job_meta(job.cvat_job_id)
-            meta = raw_meta if isinstance(raw_meta, dict) else None
-        except CvatError:
-            meta = None
+    job.first_qc1_result = result
+    job.first_qc1_decided_at = decided_at
 
     start_f = job.cvat_start_frame
     stop_f = (start_f + job.frame_count - 1) if job.frame_count else None
     geometry = extract_active_frame_spans(ann_data, meta, start_frame=start_f, stop_frame=stop_f)
-    issues_entries, issue_counts = _capture_snapshot_issues(job, result, client)
+    issues_entries, issue_counts = _build_snapshot_issues_from_raw(job, result, raw_issues, comments_by_issue)
 
     job.first_qc1_fpy_snapshot = {
         "version": 1,

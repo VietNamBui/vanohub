@@ -195,28 +195,63 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
                 job.object_count = client.count_job_objects(job.cvat_job_id)
             record_submission(job, job.annotation_completed_at, job.object_count)
         elif event == ("validation", "completed"):
-            job.qc1_completed_at = now
             if qc1_deciding:
-                capture_first_qc1_snapshot(job, FirstQc1Result.PASS, client=client, actor=actor, now=now)
+                try:
+                    capture_first_qc1_snapshot(
+                        job,
+                        FirstQc1Result.PASS,
+                        client=client,
+                        actor=actor,
+                        now=now,
+                        strict=True,
+                    )
+                except CvatError:
+                    return False  # chưa chụp đủ snapshot vòng 0 → giữ nguyên để lượt sync sau thử lại
+            job.qc1_completed_at = now
             in_qc2 = True  # QC1 xong → job ở lại validation, giờ là bước QC2
         elif event == ("acceptance", "rejected"):
             _close_qc2_sample(job, "reject", now)
         if event in (("validation", "rejected"), ("acceptance", "rejected")):
-            # Mốc khi QC trả về: object QC thêm / xoá trong lúc kiểm không tính cho Anno; Anno sửa tiếp
-            # thì chỉ phần chênh so với mốc này được tính.
+            # Mốc khi QC trả về: kiểm tra lệch số object nếu có can thiệp ngoài UI và chụp snapshot vòng 0 nguyên tử.
             ann_payload = None
+            prev_object_count = job.object_count
+            if (
+                event == ("validation", "rejected")
+                and qc1_deciding
+                and not job.first_qc1_result
+                and job.rework_round == 0
+            ):
+                try:
+                    if hasattr(client, "get_job_annotations"):
+                        ann_payload = client.get_job_annotations(job.cvat_job_id)
+                    capture_first_qc1_snapshot(
+                        job,
+                        FirstQc1Result.REJECT,
+                        client=client,
+                        actor=actor,
+                        now=now,
+                        annotations=ann_payload,
+                        strict=True,
+                    )
+                except CvatError:
+                    return False  # chưa chụp đủ snapshot vòng 0 → giữ nguyên trước khi chuyển stage về Anno
             try:
-                if (
-                    event == ("validation", "rejected")
-                    and qc1_deciding
-                    and not job.first_qc1_result
-                    and job.rework_round == 0
-                    and hasattr(client, "get_job_annotations")
-                ):
-                    ann_payload = client.get_job_annotations(job.cvat_job_id)
-                    job.object_count = len(ann_payload.get("shapes", [])) + len(ann_payload.get("tracks", []))
+                if ann_payload is not None:
+                    new_count = len(ann_payload.get("shapes", [])) + len(ann_payload.get("tracks", []))
                 else:
-                    job.object_count = client.count_job_objects(job.cvat_job_id)
+                    new_count = client.count_job_objects(job.cvat_job_id)
+                if prev_object_count and new_count != prev_object_count and job.pk:
+                    ActivityLog.record(
+                        project=job.project,
+                        actor=actor,
+                        action="job.qc_annotation_drift",
+                        target=job,
+                        job=job,
+                        before={"object_count": prev_object_count},
+                        after={"object_count": new_count},
+                        note="Phát hiện số lượng đối tượng thay đổi trên CVAT trong bước kiểm duyệt QC",
+                    )
+                job.object_count = new_count
                 log_object_count(
                     job,
                     job.object_count,
@@ -226,10 +261,6 @@ def apply_cvat_job(job, cvat_job, actor=None, client=None, qc2_phase=False, note
                 )
             except CvatError:
                 pass
-            if event == ("validation", "rejected") and qc1_deciding:
-                capture_first_qc1_snapshot(
-                    job, FirstQc1Result.REJECT, client=client, actor=actor, now=now, annotations=ann_payload
-                )
         try:
             stage, state = ADVANCE[event]
             client.update_job(job.cvat_job_id, stage=stage, state=state)

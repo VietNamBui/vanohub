@@ -311,6 +311,19 @@ class CvatIssue(models.Model):
     )
     resolved = models.BooleanField(default=False)
     cvat_resolved = models.BooleanField(default=False, help_text="Trạng thái resolved gốc trên CVAT (chỉ đọc)")
+    first_comment_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="ID bình luận mở đầu khóa bất biến ở lần đồng bộ đầu tiên",
+    )
+    tampered = models.BooleanField(
+        default=False,
+        help_text="True khi bình luận mở đầu hoặc vị trí đối tượng 3D trên CVAT bị sửa/xóa trái với mốc gốc",
+    )
+    source_missing = models.BooleanField(
+        default=False,
+        help_text="True khi issue QC bị xóa khỏi CVAT trong lúc job đang ở bước Annotator",
+    )
     resolved_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
@@ -357,6 +370,10 @@ class CvatIssue(models.Model):
                 condition=Q(severity__in=["minor", "major", "critical"]),
                 name="cvat_issue_severity_valid",
             ),
+            models.CheckConstraint(
+                condition=Q(first_comment_id__isnull=True) | Q(first_comment_id__gt=0),
+                name="cvat_issue_first_comment_id_positive",
+            ),
         ]
 
     def clean(self) -> None:
@@ -371,6 +388,8 @@ class CvatIssue(models.Model):
             raise ValidationError("primary_category phải thuộc E1..E6 hoặc chuỗi rỗng.")
         if self.severity not in ("minor", "major", "critical"):
             raise ValidationError("severity phải thuộc minor, major hoặc critical.")
+        if self.first_comment_id is not None and self.first_comment_id <= 0:
+            raise ValidationError("first_comment_id phải là số nguyên dương.")
 
     def __str__(self):
         return f"Issue #{self.cvat_issue_id} · {self.job}"

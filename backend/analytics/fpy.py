@@ -88,6 +88,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
             "passed_tracks": 0,
             "edge_tracks": 0,
             "fail_tracks": 0,
+            "clarification_issues": 0,
             "unmapped_issues": 0,
             "unlinked_owner_issues": 0,
             "tracks": [],
@@ -124,10 +125,14 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
     entity_has_edge: set[tuple[str, int]] = set()
     missing_issue_ids: set[int] = set()
     missing_fallback = 0
+    clarification_issues = 0
     unmapped_issues = 0
 
     for issue in raw_issues:
         if not isinstance(issue, dict):
+            continue
+        if issue.get("is_clarification") or issue.get("verdict") == "clarification":
+            clarification_issues += 1
             continue
         if issue.get("is_missing_object"):
             cid = issue.get("cvat_issue_id")
@@ -217,6 +222,7 @@ def evaluate_job_fpy(job: Job) -> dict[str, Any]:
         "passed_tracks": t_pass,
         "edge_tracks": t_edge,
         "fail_tracks": t_fail,
+        "clarification_issues": clarification_issues or int(counts_meta.get("clarification_issues") or 0),
         "unmapped_issues": unmapped_issues,
         "unlinked_owner_issues": int(counts_meta.get("unlinked_owner") or 0),
         "tracks": track_rows,
@@ -246,16 +252,18 @@ def _legacy_first_qc1_decisions(project: Any, job_ids: list[int]) -> dict[int, t
 
 
 def _is_job_edge_only_reject(job: Job) -> bool:
-    """True chỉ khi job bị QC1 reject vòng 0 với ≥ 1 issue hợp lệ và TOÀN BỘ đều là `verdict='edge'` (không fail/missing)."""
+    """True chỉ khi job bị QC1 reject vòng 0 với ≥ 1 issue lỗi hợp lệ (không tính câu hỏi làm rõ) và TOÀN BỘ đều là `verdict='edge'`."""
     snapshot = job.first_qc1_fpy_snapshot
     if not isinstance(snapshot, dict):
         return False
-    issues = snapshot.get("issues") or []
+    issues = [
+        iss
+        for iss in (snapshot.get("issues") or [])
+        if isinstance(iss, dict) and not iss.get("is_clarification") and iss.get("verdict") != "clarification"
+    ]
     if not issues:
         return False
-    return all(
-        isinstance(iss, dict) and not iss.get("is_missing_object") and iss.get("verdict") == "edge" for iss in issues
-    )
+    return all(not iss.get("is_missing_object") and iss.get("verdict") == "edge" for iss in issues)
 
 
 def _resolve_job_first_decision(job: Job, legacy_map: dict[int, tuple[str, Any]]) -> tuple[str | None, Any]:

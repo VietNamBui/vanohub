@@ -355,6 +355,7 @@ class CvatClient:
         """CVAT phân trang (results + next). Gom hết các trang an toàn, giới hạn MAX_PAGES, thời gian và tổng dung lượng."""
         query: dict[str, Any] = {**(params or {}), "page_size": 100, "page": 1}
         items: list[Any] = []
+        seen_ids: set[int] = set()
         started = time.monotonic()
         base_timeout = float(self.timeout) if timeout is None else float(timeout)
         budget = self.max_duration_seconds if max_duration_seconds is None else float(max_duration_seconds)
@@ -378,7 +379,13 @@ class CvatClient:
             cumulative_bytes += self._measure_page_bytes(data)
             if byte_budget > 0 and cumulative_bytes > byte_budget:
                 raise CvatError(f"Phản hồi CVAT vượt quá giới hạn dung lượng phân trang cho {path}.")
-            items.extend(data.get("results", []))
+            for entry in data.get("results", []):
+                entry_id = entry.get("id") if isinstance(entry, dict) else None
+                if isinstance(entry_id, int) and not isinstance(entry_id, bool):
+                    if entry_id in seen_ids:
+                        continue
+                    seen_ids.add(entry_id)
+                items.append(entry)
             if not data.get("next"):
                 return items
             query["page"] += 1
@@ -433,25 +440,58 @@ class CvatClient:
         """Đặt người được giao (assignee) của một CVAT job. None = bỏ giao."""
         return self._request("PATCH", f"jobs/{job_id}", json={"assignee": cvat_user_id})
 
-    def get_job_annotations(self, job_id):
+    def get_job_annotations(self, job_id, *, timeout: float | int | None = None):
         """Payload annotation thô (`shapes`, `tracks`) của một CVAT job."""
-        return self._get(f"jobs/{job_id}/annotations")
+        return self._get(f"jobs/{job_id}/annotations", timeout=timeout)
 
-    def get_job_meta(self, job_id):
+    def get_job_meta(self, job_id, *, timeout: float | int | None = None):
         """Metadata frame (`start_frame`, `stop_frame`, `frame_filter`, `deleted_frames`, `included_frames`)."""
-        return self._get(f"jobs/{job_id}/data/meta")
+        return self._get(f"jobs/{job_id}/data/meta", timeout=timeout)
 
-    def list_job_issues(self, job_id):
-        """Danh sách issue CVAT thuộc riêng một job."""
-        return self._get_all("issues", {"job_id": job_id})
+    def list_job_issues(
+        self,
+        job_id,
+        *,
+        timeout: float | int | None = None,
+        max_duration_seconds: float | None = None,
+    ):
+        """Danh sách issue CVAT thuộc riêng một job (tăng dần theo id để chống trượt trang)."""
+        return self._get_all(
+            "issues",
+            {"job_id": job_id, "sort": "id"},
+            timeout=timeout,
+            max_duration_seconds=max_duration_seconds,
+        )
 
-    def list_job_comments(self, job_id):
-        """Danh sách toàn bộ comment thuộc các issue của một CVAT job (gom trong 1 lượt phân trang)."""
-        return self._get_all("comments", {"job_id": job_id})
+    def list_job_comments(
+        self,
+        job_id,
+        *,
+        timeout: float | int | None = None,
+        max_duration_seconds: float | None = None,
+    ):
+        """Danh sách toàn bộ comment thuộc các issue của một CVAT job (gom trong 1 lượt phân trang tăng dần id)."""
+        return self._get_all(
+            "comments",
+            {"job_id": job_id, "sort": "id"},
+            timeout=timeout,
+            max_duration_seconds=max_duration_seconds,
+        )
 
-    def list_issue_comments(self, issue_id):
-        """Danh sách comment của một issue CVAT."""
-        return self._get_all("comments", {"issue_id": issue_id})
+    def list_issue_comments(
+        self,
+        issue_id,
+        *,
+        timeout: float | int | None = None,
+        max_duration_seconds: float | None = None,
+    ):
+        """Danh sách comment của một issue CVAT (tăng dần theo id)."""
+        return self._get_all(
+            "comments",
+            {"issue_id": issue_id, "sort": "id"},
+            timeout=timeout,
+            max_duration_seconds=max_duration_seconds,
+        )
 
     def count_job_objects(self, job_id):
         """Số object = số shape + số track trong annotation của job."""

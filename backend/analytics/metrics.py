@@ -15,7 +15,8 @@ from datetime import timedelta
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from jobs.models import Job, JobStatus
+from accounts.models import Role, RoleAssignment
+from jobs.models import CvatIssue, Job, JobStatus
 from projects.models import ActivityLog
 from quality.models import AuditSample, ReviewError
 
@@ -24,6 +25,15 @@ from .fpy import aggregate_fpy
 QC1_STATES = {JobStatus.PENDING_QC1, JobStatus.QC1_REVIEWING}
 ANNO_STATES = {JobStatus.PENDING_ANNOTATION, JobStatus.ANNOTATING, JobStatus.REWORK}
 STATUS_EVENT_ACTIONS = ("job.status", "qc2.pass", "qc2.reject")
+CVAT_CATEGORY_LABELS = {
+    "E1": "E1 · Thiếu đối tượng",
+    "E2": "E2 · Sai nhãn / mơ hồ",
+    "E3": "E3 · Sai hình học 3D",
+    "E4": "E4 · Gán thừa đối tượng",
+    "E5": "E5 · Sai thuộc tính / che khuất",
+    "E6": "E6 · Lỗi nối track",
+}
+QC2_OR_LATER_STATUSES = {JobStatus.PENDING_QC2, JobStatus.APPROVED, JobStatus.DELIVERED}
 
 
 def period_start(days):
@@ -122,20 +132,102 @@ def daily_quality(project, jobs, days):
     return rows
 
 
+def _reviewer_role_sets(project):
+    """Tập user_id có vai trò QC1 và QC2 (gồm cả PM vì PM bao hàm QC2)."""
+    qc1_ids: set[int] = set()
+    qc2_ids: set[int] = set()
+    for user_id, role in RoleAssignment.objects.filter(
+        project=project, role__in=(Role.QC1, Role.QC2, Role.PROJECT_MANAGER)
+    ).values_list("user_id", "role"):
+        if role == Role.QC1:
+            qc1_ids.add(user_id)
+        else:
+            qc2_ids.add(user_id)
+    return qc1_ids, qc2_ids
+
+
+def _fallback_cvat_issues(project, jobs, start, excluded_job_ids):
+    """Issue QC hợp lệ trên CVAT của các job chưa có ReviewError trong kỳ (tránh đếm trùng hai nguồn).
+
+    Loại Auto-QC, tác giả không có vai trò QC/PM và issue chính Annotator của job tự ghi.
+    """
+    qc1_ids, qc2_ids = _reviewer_role_sets(project)
+    reviewer_ids = qc1_ids | qc2_ids
+    if not reviewer_ids:
+        return [], qc1_ids, qc2_ids
+    qs = CvatIssue.objects.filter(
+        job__project=project,
+        job__in=jobs,
+        created_at__gte=start,
+        is_auto_qc=False,
+        owner_id__in=reviewer_ids,
+    )
+    if excluded_job_ids:
+        qs = qs.exclude(job_id__in=excluded_job_ids)
+    rows = []
+    for owner_id, issue_anno_id, job_anno_id, qc1_id, job_status, primary_cat, severity in qs.values_list(
+        "owner_id",
+        "annotator_id",
+        "job__annotator_id",
+        "job__qc1_reviewer_id",
+        "job__status",
+        "primary_category",
+        "severity",
+    ):
+        if owner_id is None or owner_id in (issue_anno_id, job_anno_id):
+            continue
+        rows.append((owner_id, qc1_id, job_status, primary_cat, severity))
+    return rows, qc1_ids, qc2_ids
+
+
+def _infer_cvat_issue_stage(owner_id, qc1_id, job_status, qc1_ids, qc2_ids):
+    if qc1_id is not None and owner_id == qc1_id:
+        return "qc1"
+    in_qc1 = owner_id in qc1_ids
+    in_qc2 = owner_id in qc2_ids
+    if in_qc1 and not in_qc2:
+        return "qc1"
+    if in_qc2 and not in_qc1:
+        return "qc2"
+    return "qc2" if job_status in QC2_OR_LATER_STATUSES else "qc1"
+
+
 def error_counts(project, jobs, start):
-    """Lỗi theo danh mục, tách QC1 / QC2: [{"category", "qc1", "qc2", "total"}] giảm dần."""
+    """Lỗi theo danh mục, tách QC1 / QC2: [{"category", "qc1", "qc2", "total"}] giảm dần.
+
+    Giữ ReviewError làm chuẩn; với các job chưa có ReviewError trong kỳ, bổ sung CvatIssue QC hợp lệ
+    nhóm theo E1–E6 (không đếm trùng).
+    """
     errors = ReviewError.objects.filter(job__in=jobs, created_at__gte=start)
     table = defaultdict(lambda: {"qc1": 0, "qc2": 0})
-    for name, stage, n in errors.values_list("category__name", "stage").annotate(n=Count("id")):
-        table[name][stage] += n
+    review_job_ids: set[int] = set()
+    for job_id, name, stage in errors.values_list("job_id", "category__name", "stage"):
+        review_job_ids.add(job_id)
+        table[name][stage] += 1
+
+    fallback_rows, qc1_ids, qc2_ids = _fallback_cvat_issues(project, jobs, start, review_job_ids)
+    for owner_id, qc1_id, job_status, primary_cat, _severity in fallback_rows:
+        label = CVAT_CATEGORY_LABELS.get(primary_cat, "Ghi chú CVAT khác")
+        stage = _infer_cvat_issue_stage(owner_id, qc1_id, job_status, qc1_ids, qc2_ids)
+        table[label][stage] += 1
+
     rows = [{"category": k, **v, "total": v["qc1"] + v["qc2"]} for k, v in table.items()]
     return sorted(rows, key=lambda r: -r["total"])
 
 
 def severity_counts(project, jobs, start):
-    counts = dict(
-        ReviewError.objects.filter(job__in=jobs, created_at__gte=start).values_list("severity").annotate(n=Count("id"))
-    )
+    """Đếm lỗi theo mức độ (critical / major / minor): ReviewError + CvatIssue QC hợp lệ ở job chưa có ReviewError."""
+    errors = ReviewError.objects.filter(job__in=jobs, created_at__gte=start)
+    counts: Counter[str] = Counter()
+    review_job_ids: set[int] = set()
+    for job_id, severity in errors.values_list("job_id", "severity"):
+        review_job_ids.add(job_id)
+        counts[severity] += 1
+
+    fallback_rows, _qc1_ids, _qc2_ids = _fallback_cvat_issues(project, jobs, start, review_job_ids)
+    for _owner_id, _qc1_id, _job_status, _primary_cat, severity in fallback_rows:
+        counts[severity] += 1
+
     return {key: counts.get(key, 0) for key in ("critical", "major", "minor")}
 
 

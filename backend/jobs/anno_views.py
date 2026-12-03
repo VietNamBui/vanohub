@@ -100,6 +100,9 @@ def serialize_job_issue(issue):
         "track_id": issue.track_id,
         "shape_id": issue.shape_id,
         "resolved": issue.resolved,
+        "cvat_resolved": issue.cvat_resolved,
+        "tampered": issue.tampered,
+        "source_missing": issue.source_missing,
         "created_at": issue.created_at,
         "by": (issue.owner.get_full_name() or issue.owner.username) if issue.owner else None,
         "resolved_by": (issue.resolved_by.get_full_name() or issue.resolved_by.username)
